@@ -15,6 +15,24 @@ struct SuggestResult {
         long double value;
         Candidate(ObservedBoard::CellId cell, long double value) : cell(cell), value(value) {}
     };
+    // 调用方按需接收明细；普通选招不分配这些记录。
+    struct Details {
+        struct Branch {
+            ObservedBoard::CellId cell;
+            int digit;
+            long double value;
+            Branch(ObservedBoard::CellId cell, int digit, long double value) : cell(cell), digit(digit), value(value) {}
+        };
+        struct Layer {
+            ObservedBoard::CellId cell;
+            int depth;
+            long double value;
+            Layer(ObservedBoard::CellId cell, int depth, long double value) : cell(cell), depth(depth), value(value) {}
+        };
+        vector<Branch> branches;
+        vector<Layer> history;
+        void clear() { branches.resize(0); history.resize(0); }
+    };
 
     vector<ObservedBoard::CellId> suggest;
     vector<Candidate> candidates;
@@ -22,7 +40,9 @@ struct SuggestResult {
     Reason reason;
     long long nodes;
 
-    explicit SuggestResult(Engine engine = Engine::None) : engine(engine), reason(engine == Engine::None ? Reason::Finished : Reason::ScoreWins), nodes(0) {}
+    // 空结果没有推荐格；算法结果同时提供实际引擎和原因。
+    SuggestResult() : SuggestResult(Engine::None, Reason::Finished) {}
+    SuggestResult(Engine engine, Reason reason) : engine(engine), reason(reason), nodes(0) {}
     void swap(SuggestResult &other) {
         suggest.swap(other.suggest);
         candidates.swap(other.candidates);
