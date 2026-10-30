@@ -34,10 +34,12 @@ inline const mss::GameControl::Config gameConfig{
         /* graphThreshold 切换 Graph 的 Box 数阈值 */ 24,
         /* order 消元顺序 */ mss::ShapeSolverConfig::Order::Auto,
         /* window3Threshold 尝试优化顺序的前沿阈值 */ 24,
-        /* saRounds 退火轮数 */ 4,
-        /* saIterations 每轮迭代次数 */ 1000,
-        /* saStartTemperature 起始温度 */ 4.0,
-        /* saEndTemperature 结束温度 */ 0.01
+        /* sa 模拟退火 */ {
+            /* rounds 退火轮数 */ 4,
+            /* iterations 每轮迭代次数 */ 1000,
+            /* startTemperature 起始温度 */ 4.0,
+            /* endTemperature 结束温度 */ 0.01
+        }
     }
 };
 inline const mss::JavaEval::Config javaEvalConfig{
@@ -103,13 +105,17 @@ void runGames(const Config &config, const mss::MovePolicy &policy, mss::U128 see
     const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
     mss::GameControl::Workspace workspace;
     mss::GameControl::SuggestPool suggestions;
-    mss::FiftyFifty::Pool fiftyPool;
-    mss::AnytimeSearch::Pool searchPool;
+    mss::TemplateSemi::Pool semiPool;
+    mss::TemplateLongTermRisk::Pool riskPool;
+    mss::FiftyFifty::Pool fiftyPool(semiPool, riskPool);
     mss::AnytimeSearch::Workspace searchWorkspace(workspace.basic, workspace.structure, workspace.probability);
     mss::BruteForce::Workspace bruteForce(workspace.probability.shapeSolver);
     mss::vector<mss::ObservedBoard::CellId> moves;
     mss::Random random(seed.lo, seed.hi);
     Game game(config.rows, config.cols, config.mines, {random.next(), random.next()}, workspace, gameConfig, suggestions);
+    mss::Probability::Pool pendingProbabilities(game.position().probabilityPool().shapes, game.position().probabilityPool().distributions);
+    mss::JavaLite::Pool pending(pendingProbabilities);
+    mss::AnytimeSearch::Pool searchPool(pending);
     const mss::ObservedBoard::CellId first = config.cols - 1;
     for (int games = 0; games < config.games && std::chrono::duration<long double>(std::chrono::steady_clock::now() - start).count() < config.time; ++games) {
         if (games != 0) game.reset({random.next(), random.next()});
