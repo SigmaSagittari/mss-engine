@@ -2,12 +2,12 @@
 
 #include <cstdio>
 
-#include "algo/ioe_engine/bruteforce/moves.h"
+#include "algo/thrp_engine/bruteforce/moves.h"
 #include "test/benchmark/performance.h"
 
 namespace test::cases {
 
-inline void ioeGroupOrder() {
+inline void thrpGroupOrder() {
     using namespace mss;
     // WR3 实盘根筛的 7 张雷图有 9 个共同雷位。第 10 个雷位给出下面的雷图编号。
     constexpr char visible[] =
@@ -16,38 +16,38 @@ inline void ioeGroupOrder() {
     constexpr int common[] = {8, 18, 22, 27, 28, 42, 48, 68, 77};
     constexpr int last[] = {36, 45, 55, 56, 65, 75, 76};
     constexpr int order[] = {4, 1, 6, 0, 2, 5, 3};
-    IoeView view{};
-    for (int cell = 0; cell < IoeBoard::cells; ++cell)
+    ThrPView view{};
+    for (int cell = 0; cell < ThrPBoard::cells; ++cell)
         if (visible[cell] != '?') view.revealed.set(cell);
-    vector<IoeStrategyBoard> boards;
+    vector<ThrPStrategyBoard> boards;
     for (int mine : last) {
-        IoeStrategyBoard board{};
+        ThrPStrategyBoard board{};
         for (int cell : common) board.mines.set(cell);
         board.mines.set(mine);
-        for (int cell = 0; cell < IoeBoard::cells; ++cell) {
-            board.digits[cell] = board.mines.test(cell) ? 9 : (board.mines & IoeBoard().neighbors()[cell]).popcount();
+        for (int cell = 0; cell < ThrPBoard::cells; ++cell) {
+            board.digits[cell] = board.mines.test(cell) ? 9 : (board.mines & ThrPBoard().neighbors()[cell]).popcount();
             if (!board.digits[cell]) board.zeros.set(cell);
         }
         boards.push_back(board);
     }
 
-    IoeMoves moves;
-    IoeMoves::Result result;
+    ThrPMoves moves;
+    ThrPMoves::Result result;
     for (int count : {3, 7}) {
         // 开 36 有踩雷和同格不同数字，开 46 还会遇到几种不同的零区展开。
         for (int cell : {36, 46}) {
-            const IoeMove move{IoeMove::Kind::Open, cell};
-            IoeCells shown[7];
+            const ThrPMove move{ThrPMove::Kind::Open, cell};
+            ThrPCells shown[7];
             bool safe[7]{}, seen[7]{};
             for (int i = 0; i < count; ++i) safe[order[i]] = moves.play(move, view, boards[order[i]], shown[order[i]]);
             moves.group(move, view, boards, {order, count}, result);
             auto check = [&](bool ok, int expected, int actual) {
                 if (ok) return;
                 std::fprintf(stderr, "WR3 %s, prefix=%d, open=%d, expected=%d, actual=%d\n", visible, count, cell, expected, actual);
-                assert_(false, "IOE 扩批后的观测分组或组内顺序错误");
+                assert_(false, "ThrP 扩批后的观测分组或组内顺序错误");
             };
             for (std::size_t g = 0; g < result.groups.size; ++g) {
-                const IoeMoves::Group &group = result.groups[g];
+                const ThrPMoves::Group &group = result.groups[g];
                 check(group.layouts.count > 0, 1, 0);
                 const auto ids = result.layouts.span(group.layouts);
                 const int first = ids[0];
@@ -70,7 +70,7 @@ inline void ioeGroupOrder() {
             for (int id : order) check(safe[id] == seen[id], safe[id], seen[id]);
         }
     }
-    std::puts("IOE WR3: group order passed (3/7 layouts, open 36/46)");
+    std::puts("ThrP WR3: group order passed (3/7 layouts, open 36/46)");
 }
 
 inline void lowRiskPerformance() {

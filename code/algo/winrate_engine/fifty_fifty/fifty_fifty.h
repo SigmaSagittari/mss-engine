@@ -12,9 +12,15 @@ struct FiftyFifty {
         int prefix; // Semi 和正式 LTR 使用的模板前缀。
         const int *eventLimit; // 启用模板 LTR 时借用事件上限。其余情况传 nullptr。
 
+        int coarsePrefix;
+        int coarseLimit;
+
+        Config(int prefix, const int *eventLimit, int coarsePrefix, int coarseLimit)
+            : prefix(prefix), eventLimit(eventLimit), coarsePrefix(coarsePrefix), coarseLimit(coarseLimit) {}
+
         void hash(U128Hasher &hasher, bool longTermRisk) const {
             hasher.mix(prefix);
-            if (longTermRisk) hasher.mix(*eventLimit);
+            if (longTermRisk) hasher.mix(*eventLimit, coarsePrefix, coarseLimit);
         }
     };
 
@@ -30,14 +36,13 @@ struct FiftyFifty {
     FiftyFiftyKind detect(vector<ObservedBoard::CellId> &cells, const Position::Result &position, const Position::ProbabilityResult &probability,
                           const Probability::Pool &probabilities, const Config &config, Pool &pool);
 
-    // 扫描当前盘面的正式 LTR。传入 coarse 时同时计算前缀 100、事件上限 1 的粗 LTR。
+    // 扫描当前盘面的正式 LTR。传入 coarse 时同时按配置计算粗 LTR。
     // 返回正式 LTR 使用的模板表。表重新编译或池销毁后，该引用失效。
     const FiftyFiftyData::Pool &prepareRisk(TemplateLongTermRisk::Result &result, Position::Result &position, Position::Pool &positions,
                                           const Position::ProbabilityResult &probability, Probability::Pool &probabilities,
                                           const Config &config, Pool &pool, Grid<long double> *coarse = nullptr);
 
   private:
-    static constexpr int coarsePrefix = 100;
     const FiftyFiftyData::Pool &prepareTemplates(Pool &pool, int prefix);
 };
 

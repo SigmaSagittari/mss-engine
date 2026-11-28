@@ -120,7 +120,7 @@ int Selection::removeExchange(Candidate &candidate, span<Cell> following, Range 
 
 void Selection::collect(vector<Cell> &cells, Position::Result &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
                         const Probability::Pool &probabilities, const Config &config, const vector<ObservedBoard::CellId> &requested,
-                        const Grid<long double> *influences) {
+                        const Grid<long double> *influences, int *rootNodes) {
     cells.resize(0);
 
     const ObservedBoard::Result &board = position.board;
@@ -128,12 +128,14 @@ void Selection::collect(vector<Cell> &cells, Position::Result &position, Positio
     const Structure::Result &structure = position.structure;
     const bool specified = requested.size != 0;
     const long double offEdgeMine = probability.boxes.tCellProbability;
+    const bool hasOffEdge = basic.unknownSum != 0 && offEdgeMine != 1.0L;
     auto isOffEdge = [&](ObservedBoard::CellId cell) {
         const auto [row, col] = board.pos(cell);
         return basic.marks[row][col] == Basic::Mark::T;
     };
     const bool useLongTermRisk = influences != nullptr;
     long double lowestBoardMine = basic.unknownSum == 0 ? 1.0L : offEdgeMine;
+    bool shiftedThresholds = false;
     auto influence = [&](ObservedBoard::CellId cell) {
         const auto [row, col] = board.pos(cell);
         return (*influences)[row][col];
@@ -158,7 +160,28 @@ void Selection::collect(vector<Cell> &cells, Position::Result &position, Positio
             lowestBoardMine = (std::min)(lowestBoardMine, mine);
             cells.push_back({cell, mine, true, Range::First, false});
         });
-        if (basic.unknownSum != 0 && offEdgeMine != 1.0L) {
+        if (rootNodes && lowestBoardMine > 0.0L) {
+            if (cells.size > 1) std::sort(cells.data, cells.data + cells.size, [](const Cell &a, const Cell &b) {
+                return a.mine != b.mine ? a.mine < b.mine : a.cell < b.cell;
+            });
+            bool foundLive = false;
+            auto observe = [&](ObservedBoard::CellId cell) {
+                if (foundLive) return;
+                Observe::Result observation;
+                Position().observe(position, probability, probabilities, cell, observation);
+                ++*rootNodes;
+                if (isDead(observation)) return;
+                foundLive = true;
+                shiftedThresholds = observation.probability[9] > lowestBoardMine;
+                lowestBoardMine = observation.probability[9];
+            };
+            // T 格共享一个雷率，在雷率更高的前沿格之前检查。
+            int next = 0;
+            for (; next < (int)cells.size && !foundLive && (!hasOffEdge || cells[next].mine < offEdgeMine); ++next) observe(cells[next].cell);
+            if (hasOffEdge && !foundLive) basic.tCells(observe);
+            for (; next < (int)cells.size && !foundLive; ++next) observe(cells[next].cell);
+        }
+        if (hasOffEdge) {
             const long double safetyGap = (1.0L - lowestBoardMine) * 0.95L - (1.0L - offEdgeMine);
             const bool offEdgeAllowed = lowestBoardMine != 0.0L && safetyGap < 0.0L;
             const bool compensateT = useLongTermRisk && lowestBoardMine != 0.0L && safetyGap >= 0.0L;
@@ -209,7 +232,7 @@ void Selection::collect(vector<Cell> &cells, Position::Result &position, Positio
         }
     }
     if (!specified) {
-        const long double lowestMine = std::min_element(cells.data, cells.data + cells.size, [](const Selection::Cell &a, const Selection::Cell &b) {
+        const long double lowestMine = shiftedThresholds ? lowestBoardMine : std::min_element(cells.data, cells.data + cells.size, [](const Selection::Cell &a, const Selection::Cell &b) {
             return a.mine < b.mine;
         })->mine;
         const long double secondMineLimit = lowestBoardMine == 0.0L ? 0.0L : lowestBoardMine + config.filter.selectionThreshold2;
@@ -235,9 +258,9 @@ void Selection::select(Result &result, Position::Result &position, Position::Poo
                        const vector<ObservedBoard::CellId> &requested, const Grid<long double> *influences) {
     Workspace &workspace = getWorkspace();
     vector<Cell> &cells = workspace.cells;
-    collect(cells, position, positions, probability, probabilities, config, requested, influences);
     result.candidates.resize(0);
     result.nodes = 0;
+    collect(cells, position, positions, probability, probabilities, config, requested, influences, &result.nodes);
     Frontier &frontier = workspace.frontier;
     frontier.knownSafe = -1;
     const bool specified = requested.size != 0;
@@ -274,7 +297,7 @@ void Selection::select(Result &result, Position::Result &position, Position::Poo
                                            frontier, position, positions, probability, probabilities, config.exchange);
         }
         result.candidates.push_back(candidate);
-        if (range == Range::Fallback) break;
+        if (range == Range::Fallback && result.candidates.size >= 2) break;
     }
 }
 

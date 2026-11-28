@@ -85,8 +85,9 @@ struct Selection {
     // 写出筛完的候选及每格点开后出现各个数字或踩雷的概率。
     // probability 对应当前盘面，切片来自 probabilities。positions 用于临时改盘，返回时盘面已恢复。
     // requested 为空时先筛常规候选，不足两格才筛第二档。
-    // 第二档筛完仍不足两格时，再从更外面按雷率补一个可用的前沿格。
-    // T 格安全率须高于全盘最高安全率的 95%，有必安时跳过这批 T 格。
+    // 第二档筛完仍不足两格时，再从更外面按雷率补到两格，或扫完剩余候选。
+    // 最低雷率的格子全是死格时，用全盘最低非死格重算两档阈值和 T 格准入门槛。
+    // T 格安全率须高于基准安全率的 95%，有必安时跳过这批 T 格。
     // influences 可借用与盘面同尺寸的粗 LTR。网格保存每格的补偿概率。
     // requested 非空时只在这组互异的 Hidden 或 ForcedSafe 格内按三个开关筛选，启用支配剪枝时先按雷率排序。
     // result.nodes 记录计算数字概率和重算条件概率的次数。
@@ -100,7 +101,7 @@ struct Selection {
     // 用当前盘面的雷率筛选并排序，覆盖 cells。每格保留常规范围、第二范围或兜底的归属，供调用方逐格筛选。
     void collect(vector<Cell> &cells, Position::Result &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
                  const Probability::Pool &probabilities, const Config &config, const vector<ObservedBoard::CellId> &requested,
-                 const Grid<long double> *influences);
+                 const Grid<long double> *influences, int *rootNodes = nullptr);
     bool offEdgeCandidate(const ObservedBoard::Result &board, ObservedBoard::CellId cell);
     bool isDead(const Observe::Result &observation);
     bool interchangeable(const Position::Result &position, const Position::ProbabilityResult &probability,

@@ -33,15 +33,15 @@ struct Session {
         SolverOrder = 10, // 概率求解器的计算顺序只接受 auto 或 autoSA。
         AnalysisExpired = 11, // 分析编号格式有误，或与 Session 保存的最近一次分析的编号不符。
         CellIndex = 12, // 开局首点或查询详情的格子编号须为 0 到格数减 1 的整数。
-        IoeBeginner = 13, // IOE 分析要求初级盘面（9 行 9 列、10 雷）。
-        IoeClicks = 14, // IOE 的累计点击数须为非负整数，包含插旗和拔旗。
-        IoeMissingClicks = 15, // 盘面已有揭开的格子，累计点击数却为 0。
+        ThrPBeginner = 13, // ThrP 分析要求初级盘面（9 行 9 列、10 雷）。
+        ThrPClicks = 14, // ThrP 的累计点击数须为非负整数，包含插旗和拔旗。
+        ThrPMissingClicks = 15, // 盘面已有揭开的格子，累计点击数却为 0。
         PlayerFlags = 16, // 旗位串须与盘面串等长，每格用 0（无旗）或 1（有旗）表示。
-        IoeCandidateLimit = 17, // 若传入根筛候选摆法上限，须为正整数。
-        IoeDomLimit = 18, // 若传入后续搜索的首次查询上限，须为正整数。
-        IoeFlagOnOpen = 19, // 玩家旗落在已揭开的格子上。
-        IoeUnsolvable = 20, // 不存在同时满足已揭数字、已知雷格、安全格和总雷数的摆法。
-        EffThreshold = 21, // Eff Board 的最低 ZNE 须为有限的正数。
+        ThrPCandidateLimit = 17, // 若传入根筛候选摆法上限，须为正整数。
+        ThrPDomLimit = 18, // 若传入后续搜索的首次查询上限，须为正整数。
+        ThrPFlagOnOpen = 19, // 玩家旗落在已揭开的格子上。
+        ThrPUnsolvable = 20, // 不存在同时满足已揭数字、已知雷格、安全格和总雷数的摆法。
+        EffThreshold = 21, // Eff Board 的最低 ZNT 须为有限的正数。
         Seed = 22, // 普通开局和 Eff Board 接收的种子须恰好 32 个十六进制字符，高 64 位在前。
         Minefield = 23, // 自动开格接收的实际雷位须每格一个字符，用 0（安全）或 1（雷）表示。
         MineCount = 24, // 自动开格收到的实际雷位所含雷数与盘面填写的总雷数不符。
@@ -54,8 +54,9 @@ struct Session {
         BoardComponentConflict = 31, // 至少一个连通块找不到满足该块所有数字约束的摆法。
         HttpMethod = 32, // 原生 HTTP 接口收到 POST 以外的请求方法。
         RequestOrigin = 33, // 请求来源与原生服务地址不符，或会话令牌有误。
-        IoeRootMemoryLimit = 35, // 若传入根筛前沿表内存上限（MiB），须为正整数。
-        IoeMinPercent = 36 // 若传入最低 IOE 百分比，须为正整数。
+        ThrPRootMemoryLimit = 35, // 若传入根筛前沿表内存上限（MiB），须为正整数。
+        ThrPMinPercent = 36, // 若传入最低 ThrP 百分比，须为正整数。
+        ThrPFallback = 37 // 若传入 ThrP 回退策略，只接受 none 或 javaSafeEff。
     };
 
     Session();
@@ -64,7 +65,7 @@ struct Session {
     const std::string &token() const;
     bool stopped() const;
     std::string handle(const std::string &path, const std::string &body);
-    std::string analyzeIoe(const std::string &body, const std::function<void(const std::string &)> &publish = {});
+    std::string analyzeThrP(const std::string &body, const std::function<void(const std::string &)> &publish = {});
     bool startSearch(const std::string &body, std::string &response);
     std::string searchUpdate() const;
     void stopAnalysis();
@@ -127,7 +128,7 @@ struct Session {
     // 用已校验的盘面字符构造已知盘面。? 和 G 都表示未揭开的格子，搜索目标由搜索入口另行读取。
     ObservedBoard::Result decodeBoardCells(int rows, int cols, int mines, const std::string &encodedCells) const;
     // 为表单中的固定盘面创建带编号的分析，并检查是否存在可行摆法。失败时把错误 JSON 写入 response。
-    bool createAnalysis(const std::vector<FormField> &fields, std::unique_ptr<Analysis> &analysis, std::string &response, bool reuseIoe = false);
+    bool createAnalysis(const std::vector<FormField> &fields, std::unique_ptr<Analysis> &analysis, std::string &response, bool reuseThrP = false);
 
     // 分析新盘面，或用 analysisId 查本会话最近一次分析。返回摆法数和请求的雷率、分组或格子详情。
     std::string analyze(const std::vector<FormField> &fields);
@@ -142,7 +143,7 @@ struct Session {
 
     // 普通分析由请求串行访问，前端引用最近一次普通分析的 id。
     std::unique_ptr<Analysis> analysis_;
-    std::unique_ptr<Analysis> ioeAnalysis_; // IOE 先算的盘面，随后可由同盘的普通分析接管。
+    std::unique_ptr<Analysis> thrpAnalysis_; // ThrP 先算的盘面，随后可由同盘的普通分析接管。
     int nextAnalysis_;
     bool stopped_;
     std::string token_;

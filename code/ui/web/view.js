@@ -61,10 +61,10 @@ function renderAnalysisResult() {
     searchCount.textContent = result?.nodes > 0 ? tr("nodeCount", formatCount(result.nodes)) : "";
     searchSpeed.textContent = speed > 0 ? tr("nodeSpeed", formatCount(Math.round(speed))) : "";
     searchDepth.textContent = result?.completedDepth > 0 ? tr("completedDepth", result.completedDepth) : "";
-    const hasIoeDetails = !ioeResultPanel.hidden && !ioeResultDetails.hidden;
-    const count = hasIoeDetails ? ioeResult.candidateCount : candidateCount;
+    const hasThrPDetails = !thrpResultPanel.hidden && !thrpResultDetails.hidden;
+    const count = hasThrPDetails ? thrpResult.candidateCount : candidateCount;
     boardCountRow.hidden = !count;
-    boardCount.textContent = count ? (hasIoeDetails ? Number(count).toLocaleString(locale) : formatCount(count)) : "";
+    boardCount.textContent = count ? (hasThrPDetails ? Number(count).toLocaleString(locale) : formatCount(count)) : "";
     analysisRecommendation.hidden = recommended.length === 0;
     const state = activeState();
     analysisRecommendation.textContent = safe ? tr("safeCells", recommended.length) :
@@ -183,35 +183,35 @@ function clearDetail() {
     detailPanel.hidden = true;
 }
 
-let ioeResult = null;
-let ioeDetailsRequest = null;
-const ioeDetailsButton = document.getElementById("ioe-calculate-details");
-const ioeResultDetails = document.getElementById("ioe-result-details");
+let thrpResult = null;
+let thrpDetailsRequest = null;
+const thrpDetailsButton = document.getElementById("thrp-calculate-details");
+const thrpResultDetails = document.getElementById("thrp-result-details");
 
-function clearIoeResult() {
-    ioeResult = null;
-    ioeDetailsRequest = null;
-    ioeMove = null;
-    ioeResultPanel.hidden = true;
+function clearThrPResult() {
+    thrpResult = null;
+    thrpDetailsRequest = null;
+    thrpMove = null;
+    thrpResultPanel.hidden = true;
     setMessage(analysisMessage, "");
 }
 
-const ioeBars = document.querySelector("#ioe-distribution ul");
+const thrpBars = document.querySelector("#thrp-distribution ul");
 
-function fitIoeLabels() {
-    const count = ioeBars.children.length;
-    const width = ioeBars.clientWidth;
+function fitThrPLabels() {
+    const count = thrpBars.children.length;
+    const width = thrpBars.clientWidth;
     if (!count || !width) return;
     const maxLabels = Math.max(2, Math.floor(width / 64));
     const dense = count > maxLabels;
-    ioeBars.classList.toggle("ioe-dense", dense);
+    thrpBars.classList.toggle("thrp-dense", dense);
     const labels = new Set();
     if (dense)
         for (let i = 0; i < maxLabels; ++i)
             labels.add(Math.round(i * (count - 1) / (maxLabels - 1)));
     let previousRight = -Infinity;
     for (let i = 0; i < count; ++i) {
-        const label = ioeBars.children[i].lastElementChild;
+        const label = thrpBars.children[i].lastElementChild;
         label.hidden = dense && !labels.has(i);
         if (label.hidden) continue;
         const { left, right } = label.getBoundingClientRect();
@@ -220,55 +220,55 @@ function fitIoeLabels() {
     }
 }
 
-window.addEventListener("resize", fitIoeLabels);
+window.addEventListener("resize", fitThrPLabels);
 
-function showIoeResult(result) {
-    if (result.status === IoeStatus.ProofOnly || result.status === IoeStatus.TooManyLayouts) {
-        ioeResult = result;
-        ioeResultDetails.hidden = true;
-        ioeDetailsButton.hidden = false;
-        ioeResultPanel.hidden = false;
+function showThrPResult(result) {
+    if (result.status === ThrPStatus.ProofOnly || result.status === ThrPStatus.TooManyLayouts) {
+        thrpResult = result;
+        thrpResultDetails.hidden = true;
+        thrpDetailsButton.hidden = false;
+        thrpResultPanel.hidden = false;
         return;
     }
-    const buckets = result.winningIoe;
+    const buckets = result.winningThrP;
     if (!Number.isInteger(result.completedLayouts) || buckets.some(bucket => bucket.length !== 5 || !Array.isArray(bucket[2]))) {
-        clearIoeResult();
+        clearThrPResult();
         throw new UiError("outdatedWasm");
     }
-    ioeResult = result;
+    thrpResult = result;
     const formatRate = count => {
         const percent = (count / result.candidateCount).toLocaleString(locale, { style: "percent", maximumFractionDigits: 2 });
         return `${count.toLocaleString(locale)}(${percent})`;
     };
-    setLocalizedText(document.getElementById("ioe-rate"), "ioeRate", result.minIoePercent);
-    document.getElementById("ioe-wins").textContent = `${formatRate(result.wins)}\u00a0/\u00a0${formatRate(result.rootEligible)}`;
-    document.getElementById("ioe-completed-layouts").textContent = `${numberText(result.completedLayouts)}\u00a0/\u00a0${numberText(result.rootEligible)}`;
-    document.getElementById("ioe-unsearched-legend").hidden = result.completedLayouts === result.rootEligible;
+    setLocalizedText(document.getElementById("thrp-rate"), "thrpRate", result.minThrPPercent);
+    document.getElementById("thrp-wins").textContent = `${formatRate(result.wins)}\u00a0/\u00a0${formatRate(result.rootEligible)}`;
+    document.getElementById("thrp-completed-layouts").textContent = `${numberText(result.completedLayouts)}\u00a0/\u00a0${numberText(result.rootEligible)}`;
+    document.getElementById("thrp-unsearched-legend").hidden = result.completedLayouts === result.rootEligible;
     const score = result.expectedScore === null ? Infinity : result.expectedScore;
     const notation = score >= 1e8 ? "scientific" : "standard";
-    document.getElementById("ioe-score").textContent = result.rootEligible && !result.completedLayouts
+    document.getElementById("thrp-score").textContent = result.rootEligible && !result.completedLayouts
         ? "—" : score.toLocaleString(locale, { notation, maximumSignificantDigits: 8 });
-    const figure = document.getElementById("ioe-distribution");
-    setLocalizedText(figure.querySelector("figcaption"), "ioeDistribution", result.minIoePercent);
+    const figure = document.getElementById("thrp-distribution");
+    setLocalizedText(figure.querySelector("figcaption"), "thrpDistribution", result.minThrPPercent);
     const maxExtra = Math.max(0, ...buckets.map(([, , wins]) => wins.length - 1));
-    document.getElementById("ioe-extra-legend").hidden = maxExtra === 0;
+    document.getElementById("thrp-extra-legend").hidden = maxExtra === 0;
     if (buckets.length) {
         const clickColors = Array.from({ length: maxExtra + 1 }, (_, extra) =>
-            `color-mix(in hsl, var(--ioe-won-color), var(--ioe-extra-color) ${100 * extra / Math.max(1, maxExtra)}%)`);
+            `color-mix(in hsl, var(--thrp-won-color), var(--thrp-extra-color) ${100 * extra / Math.max(1, maxExtra)}%)`);
         const chips = clickColors.slice(1).map((color, index) => {
             const chip = document.createElement("span");
-            chip.className = "ioe-extra-chip";
-            chip.style.setProperty("--ioe-color", color);
+            chip.className = "thrp-extra-chip";
+            chip.style.setProperty("--thrp-color", color);
             chip.textContent = numberText(index + 1);
             return chip;
         });
-        document.getElementById("ioe-extra-colors").replaceChildren(...chips);
+        document.getElementById("thrp-extra-colors").replaceChildren(...chips);
         buckets.sort(([a, b], [c, d]) => a / b - c / d);
         const totals = buckets.map(([, , wins, discarded, unsearched]) => wins.reduce((sum, count) => sum + count, discarded + unsearched));
         const maxCount = Math.max(...totals);
         const axisMax = 10 ** Math.ceil(Math.log10(maxCount));
         const height = count => 100 * Math.log1p(count) / Math.log1p(axisMax);
-        const axis = figure.querySelector(".ioe-y-axis");
+        const axis = figure.querySelector(".thrp-y-axis");
         const ticks = document.createDocumentFragment();
         const maxLabel = axisMax.toLocaleString(locale);
         axis.style.minWidth = `${maxLabel.length + 1}ch`;
@@ -285,47 +285,45 @@ function showIoeResult(result) {
             const label = document.createElement("span");
             label.textContent = (numerator / denominator).toLocaleString(locale, { style: "percent", maximumFractionDigits: 2 });
             const track = document.createElement("div");
-            track.className = "ioe-bar-track";
+            track.className = "thrp-bar-track";
             const total = totals[index];
             const totalHeight = height(total);
-            track.style.setProperty("--ioe-bar-height", `${totalHeight}%`);
-            let bottom = 0;
+            track.style.setProperty("--thrp-bar-height", `${totalHeight}%`);
+            const stack = document.createElement("div");
+            stack.className = "thrp-bar-stack";
             const segments = [
-                ...wins.map((count, extra) => [count, extra ? tr("ioeExtraClicks", extra) : tr("ioeFeasible"), clickColors[extra]]),
-                [discarded, tr("ioeDiscarded"), "var(--ioe-discarded-color)"],
-                [unsearched, tr("ioeUnsearched"), "var(--ioe-unsearched-color)"]
+                ...wins.map((count, extra) => [count, extra ? tr("thrpExtraClicks", extra) : tr("thrpFeasible"), clickColors[extra]]),
+                [discarded, tr("thrpDiscarded"), "var(--thrp-discarded-color)"],
+                [unsearched, tr("thrpUnsearched"), "var(--thrp-unsearched-color)"]
             ];
             const details = [];
             for (const [count, description, color] of segments) {
                 if (!count) continue;
-                const barHeight = totalHeight * count / total;
                 const bar = document.createElement("span");
-                bar.className = "ioe-bar";
-                bar.style.setProperty("--ioe-color", color);
+                bar.className = "thrp-bar";
+                bar.style.setProperty("--thrp-color", color);
+                bar.style.flexGrow = count;
                 details.push(`${description} · ${numberText(count)}`);
-                bar.style.bottom = `${bottom}%`;
-                bar.style.height = `${barHeight}%`;
-                track.append(bar);
-                bottom += barHeight;
+                stack.append(bar);
             }
             const value = document.createElement("span");
-            value.className = "ioe-bar-value";
+            value.className = "thrp-bar-value";
             value.textContent = total.toLocaleString(locale);
-            track.append(value);
+            track.append(stack, value);
             const row = document.createElement("li");
-            row.title = [tr("ioeBar", label.textContent, value.textContent), ...details].join("\n");
+            row.title = [tr("thrpBar", label.textContent, value.textContent), ...details].join("\n");
             row.setAttribute("aria-label", row.title);
             row.append(track, label);
             rows.append(row);
         }
-        ioeBars.replaceChildren(rows);
+        thrpBars.replaceChildren(rows);
     }
     figure.hidden = !buckets.length;
-    ioeDetailsButton.hidden = true;
-    ioeResultDetails.hidden = false;
-    ioeResultPanel.hidden = false;
+    thrpDetailsButton.hidden = true;
+    thrpResultDetails.hidden = false;
+    thrpResultPanel.hidden = false;
     renderAnalysisResult();
-    if (buckets.length) fitIoeLabels();
+    if (buckets.length) fitThrPLabels();
 }
 
 function clearPressedCells() {
@@ -365,10 +363,10 @@ function updateCell(button, cell, state) {
     const isHidden = value === "?" || value === "G";
     const searchMove = search.moves.get(cell);
     const showSearch = (isHidden || value === "S") && searchMove;
-    const ioeTarget = ioeMove?.cell === cell;
+    const thrpTarget = thrpMove?.cell === cell;
     const playerFlag = mode === "play" ? isHidden && flags.has(cell) : state.playerFlags.has(cell);
-    const ioeFlag = !playerFlag && ioeMove?.kind === IoeAction.Chord && ioeMove.addFlags.includes(cell);
-    const ioeUnflag = ioeMove?.kind === IoeAction.Chord && ioeMove.removeFlags.includes(cell);
+    const thrpFlag = !playerFlag && thrpMove?.kind === ThrPAction.Chord && thrpMove.addFlags.includes(cell);
+    const thrpUnflag = thrpMove?.kind === ThrPAction.Chord && thrpMove.removeFlags.includes(cell);
     // 先算出最终样式和文字；概率刷新时只写变化项，不清空再恢复整格。
     let className = "cell";
     let text = "";
@@ -386,8 +384,8 @@ function updateCell(button, cell, state) {
         className += " forced-safe";
     else if (value === "M")
         className += " forced-mine";
-    if (ioeFlag)
-        className += " ioe-flag";
+    if (thrpFlag)
+        className += " thrp-flag";
     if (playerFlag) {
         className += " flagged";
         text = "⚑";
@@ -429,19 +427,19 @@ function updateCell(button, cell, state) {
         className += " selected";
     if (mode === "analysis" && hoveredCell === cell)
         className += " hovered";
-    if (best || ioeTarget)
+    if (best || thrpTarget)
         className += " analysis-best";
     if (mode === "play" && state.firstMove && isHidden && state.effOpening?.has(cell)) {
         className += " eff-opening";
         button.setAttribute("aria-label", tr("cellDescription", button.getAttribute("aria-label"), tr("recommendedOpening")));
     }
-    if (ioeTarget) {
-        const action = { [IoeAction.Open]: "ioeOpen", [IoeAction.Chord]: "ioeChord", [IoeAction.Unflag]: "ioeUnflag" }[ioeMove.kind];
+    if (thrpTarget) {
+        const action = { [ThrPAction.Open]: "thrpOpen", [ThrPAction.Chord]: "thrpChord", [ThrPAction.Unflag]: "thrpUnflag" }[thrpMove.kind];
         button.setAttribute("aria-label", tr("cellDescription", button.getAttribute("aria-label"), tr(action)));
-    } else if (ioeFlag) {
-        button.setAttribute("aria-label", tr("cellDescription", button.getAttribute("aria-label"), tr("ioeFlag")));
-    } else if (ioeUnflag) {
-        button.setAttribute("aria-label", tr("cellDescription", button.getAttribute("aria-label"), tr("ioeUnflag")));
+    } else if (thrpFlag) {
+        button.setAttribute("aria-label", tr("cellDescription", button.getAttribute("aria-label"), tr("thrpFlag")));
+    } else if (thrpUnflag) {
+        button.setAttribute("aria-label", tr("cellDescription", button.getAttribute("aria-label"), tr("thrpUnflag")));
     }
     if (button.className !== className)
         button.className = className;
@@ -497,12 +495,12 @@ function render() {
     const autoPlay = document.getElementById("play-until-no-safe");
     autoPlay.hidden = !playing;
     autoPlay.disabled = operationBusy || finished;
-    const ioeAnalysis = document.getElementById("ioe-analysis");
-    ioeAnalysis.hidden = !isBeginner(state);
-    ioeAnalysis.dataset.i18n = ioeController ? "stopIoe" : "analyzeIoe";
-    ioeAnalysis.textContent = tr(ioeAnalysis.dataset.i18n);
-    ioeAnalysis.disabled = (operationBusy && !ioeController) || finished;
-    ioeDetailsButton.disabled = operationBusy || finished;
+    const thrpAnalysis = document.getElementById("thrp-analysis");
+    thrpAnalysis.hidden = !isBeginner(state);
+    thrpAnalysis.dataset.i18n = thrpController ? "stopThrP" : "analyzeThrP";
+    thrpAnalysis.textContent = tr(thrpAnalysis.dataset.i18n);
+    thrpAnalysis.disabled = (operationBusy && !thrpController) || finished;
+    thrpDetailsButton.disabled = operationBusy || finished;
     document.getElementById("board-status").textContent = tr(playing ? state.lost ? "gameOver" : state.won ? "victory" : "playBoard" : "analysisDraft");
     const boardMeta = document.getElementById("board-meta");
     boardMeta.hidden = playing;

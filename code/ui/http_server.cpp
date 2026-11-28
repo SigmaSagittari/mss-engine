@@ -225,7 +225,7 @@ void HttpServer::run(bool openBrowser) {
         }
         if (request.host != host) {
             sendResponse(client, 403, "text/plain; charset=utf-8", "Forbidden");
-        } else if (request.path == "/" || request.path == "/i18n.js" || request.path == "/state.js" || request.path == "/game.js" || request.path == "/view.js" || request.path == "/analysis.js" || request.path == "/anytime_search.js" || request.path == "/main.js" || request.path == "/style.css") {
+        } else if (request.path == "/" || request.path == "/i18n.js" || request.path == "/state.js" || request.path == "/game.js" || request.path == "/view.js" || request.path == "/analysis.js" || request.path == "/anytime_search.js" || request.path == "/main.js" || request.path == "/znt.js" || request.path == "/znt_data.js" || request.path == "/style.css") {
             if (request.method != "GET") {
                 sendResponse(client, 405, "text/plain; charset=utf-8", "Method Not Allowed");
             } else {
@@ -240,17 +240,17 @@ void HttpServer::run(bool openBrowser) {
                 sendResponse(client, 405, "application/json; charset=utf-8", session_.error(Session::Error::HttpMethod));
             } else if (request.origin != origin || request.token != session_.token()) {
                 sendResponse(client, 403, "application/json; charset=utf-8", session_.error(Session::Error::RequestOrigin));
-            } else if (request.path == "/api/analyze-ioe/stream") {
+            } else if (request.path == "/api/analyze-thrp/stream") {
                 DWORD sendTimeout = 1000;
                 setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, (const char *)&sendTimeout, sizeof(sendTimeout));
                 if (sendAll(client, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n")) {
-                    struct IoeClientClosed {};
+                    struct ThrPClientClosed {};
                     auto update = [&](const std::string &event) {
-                        if (!sendAll(client, "data: " + event + "\n\n")) throw IoeClientClosed{};
+                        if (!sendAll(client, "data: " + event + "\n\n")) throw ThrPClientClosed{};
                     };
                     try {
-                        update(session_.analyzeIoe(request.body, update));
-                    } catch (const IoeClientClosed &) {
+                        update(session_.analyzeThrP(request.body, update));
+                    } catch (const ThrPClientClosed &) {
                         // 页面结束分析后，直接离开本次请求。
                     }
                 }

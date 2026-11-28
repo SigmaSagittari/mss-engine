@@ -5,7 +5,7 @@
 namespace mss {
 
 const FiftyFiftyData::Pool &FiftyFifty::prepareTemplates(Pool &pool, int prefix) {
-    if (prefix == coarsePrefix) {
+    if (prefix == 100) {
         if (pool.prefix100.patterns.size == 0) FiftyFiftyData().compile(pool.prefix100, prefix);
         return pool.prefix100;
     }
@@ -28,14 +28,15 @@ const FiftyFiftyData::Pool &FiftyFifty::prepareRisk(TemplateLongTermRisk::Result
     const FiftyFiftyData::Pool &table = prepareTemplates(pool, prefix);
     TemplateLongTermRisk risk;
     if (coarse) {
-        const bool shared = prefix == coarsePrefix;
-        const FiftyFiftyData::Pool &coarseTable = shared ? table : prepareTemplates(pool, coarsePrefix);
-        risk.update(result, position, probability, probabilities, coarseTable, shared ? eventLimit : 1);
+        const bool shared = prefix == config.coarsePrefix && eventLimit == config.coarseLimit;
+        const FiftyFiftyData::Pool &coarseTable = shared ? table : prepareTemplates(pool, config.coarsePrefix);
+        risk.update(result, position, probability, probabilities, coarseTable, config.coarseLimit);
         risk.coarse(*coarse, result, position, positions, probability, probabilities, coarseTable);
         if (shared) return table;
     }
-    risk.update(result, position, probability, probabilities, table, eventLimit);
-    return table;
+    const FiftyFiftyData::Pool &fine = prepareTemplates(pool, prefix);
+    risk.update(result, position, probability, probabilities, fine, eventLimit);
+    return fine;
 }
 
 } // 命名空间 mss
