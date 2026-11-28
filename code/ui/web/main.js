@@ -116,14 +116,15 @@ boardElement.addEventListener("click", (event) => {
 
 const newDialog = document.getElementById("new-dialog");
 const dataDialog = document.getElementById("data-dialog");
-const ioeDialog = document.getElementById("ioe-dialog");
+const thrpDialog = document.getElementById("thrp-dialog");
 const rowsInput = document.getElementById("rows");
 const colsInput = document.getElementById("cols");
 const minesInput = document.getElementById("mines");
 const newForm = document.getElementById("new-form");
-const effInput = document.getElementById("eff-zne");
+const effInput = document.getElementById("eff-znt");
 const effDom = document.getElementById("eff-dom");
-const effWarning = document.getElementById("eff-zne-warning");
+const effWarning = document.getElementById("eff-znt-warning");
+const effInfo = document.getElementById("eff-znt-info");
 const effProgress = document.getElementById("eff-progress");
 const reuseSeed = document.getElementById("reuse-seed");
 const effDefaults = { beginner: 200, intermediate: 180, advanced: 160 };
@@ -142,6 +143,7 @@ function updateGameForm() {
 
 function updateEffInputFeedback() {
     effInput.setCustomValidity(effThreshold && !(effInput.valueAsNumber > 0) ? tr("invalidEffInput") : "");
+    effInfo.hidden = effDifficulty === "custom";
     effWarning.hidden = !(effInput.valueAsNumber > effDefaults[effDifficulty]);
 }
 
@@ -199,7 +201,7 @@ async function generateNewGame(size, level, seed, threshold, dom) {
     try {
         await pauseSearch();
         while (newDialog.open && !controller.signal.aborted) {
-            const result = await post("/api/eff-board", { rows, cols, mines, zne: threshold, seed: nextSeed, difficulty: level, dom }, controller.signal);
+            const result = await post("/api/eff-board", { rows, cols, mines, znt: threshold, seed: nextSeed, difficulty: level, dom }, controller.signal);
             if (!newDialog.open || controller.signal.aborted) return;
             attempts += result.attempts;
             domCalls += result.domCalls;
@@ -246,6 +248,9 @@ effInput.addEventListener("input", () => {
     effThreshold = effInput.value;
     updateEffInputFeedback();
 });
+document.getElementById("open-znt").addEventListener("click", () => {
+    showZntDistribution(effDifficulty, effWarning.hidden ? undefined : effInput.valueAsNumber);
+});
 customSettings.addEventListener("input", updateGameForm);
 reuseSeed.addEventListener("click", () => {
     rngSeedInput.value = playState.seed;
@@ -268,7 +273,7 @@ const language = document.getElementById("language");
 language.addEventListener("change", () => {
     applyLanguage(language.value);
     updateEffForm();
-    if (ioeResult) showIoeResult(ioeResult);
+    if (thrpResult) showThrPResult(thrpResult);
     render();
 });
 applyLanguage(language.value);
@@ -336,7 +341,7 @@ function importBoardString(text) {
         if (value !== "?" && value !== "M" && value !== "S" && value !== "G" && !(value >= "0" && value <= "8"))
             throw new UiError("invalidCellState");
     }
-    clearIoeResult();
+    clearThrPResult();
     boardPresses.clear();
     analysisState = { rows: board.rows, cols: board.cols, mines: board.mines, cells: board.cells, clicks: null, playerFlags: new Set() };
     hoveredCell = -1;
@@ -372,7 +377,7 @@ document.addEventListener("paste", (event) => {
 });
 window.addEventListener("resize", render);
 probabilityDisplay.addEventListener("change", () => {
-    clearIoeResult();
+    clearThrPResult();
     scheduleProbabilityUpdate(true);
     render();
 });
@@ -389,7 +394,7 @@ highlightDisplay.addEventListener("change", async () => {
     }
 });
 shapeAlgo.addEventListener("change", () => {
-    clearIoeResult();
+    clearThrPResult();
     scheduleProbabilityUpdate(true);
     if (!probabilityDisplay.checked && !highlightDisplay.value && mode === "analysis" && selectedCell >= 0) requestDetail(selectedCell);
     render();
@@ -403,7 +408,7 @@ function updatePolicySettings() {
 cellSizeSetting.addEventListener("change", render);
 for (const input of [templatePrefix, ltrEventLimit, policyNodeBudget, bruteEnabled, endgameCandidateLimit, endgameCheckAllMoves, endgameMultithread, endgameMaxThreads, ...searchWidths]) input.addEventListener("change", () => {
     stopAnalysis();
-    clearIoeResult();
+    clearThrPResult();
     updatePolicySettings();
     if ((input === templatePrefix || input === ltrEventLimit) && mode === "analysis" && selectedCell >= 0) requestDetail(selectedCell);
     render();
@@ -412,7 +417,7 @@ bruteEnabled.checked = Number(endgameCandidateLimit.value) > 0;
 endgameCheckAllMoves.value = endgameCheckAllMoves.dataset.all === "checked" ? "all" : "best";
 updatePolicySettings();
 document.getElementById("play-mode").addEventListener("change", () => {
-    clearIoeResult();
+    clearThrPResult();
     boardPresses.clear();
     mode = "play";
     hoveredCell = -1;
@@ -432,24 +437,24 @@ document.getElementById("cell-editor").addEventListener("click", event => {
     boardElement.children[selectedCell].focus({ preventScroll: true });
 });
 document.getElementById("play-until-no-safe").addEventListener("click", playUntilNoSafe);
-document.getElementById("ioe-analysis").addEventListener("click", () => {
-    if (ioeController) {
-        ioeController.abort();
+document.getElementById("thrp-analysis").addEventListener("click", () => {
+    if (thrpController) {
+        thrpController.abort();
         return;
     }
     const clicks = activeState().clicks;
-    if (clicks !== null) return requestIoeAnalysis(ioeSnapshot(clicks));
-    const input = document.getElementById("ioe-clicks");
+    if (clicks !== null) return requestThrPAnalysis(thrpSnapshot(clicks));
+    const input = document.getElementById("thrp-clicks");
     input.value = "";
-    ioeDialog.showModal();
+    thrpDialog.showModal();
     input.focus();
 });
-document.getElementById("ioe-form").addEventListener("submit", event => {
+document.getElementById("thrp-form").addEventListener("submit", event => {
     event.preventDefault();
-    ioeDialog.close();
-    requestIoeAnalysis(ioeSnapshot(document.getElementById("ioe-clicks").valueAsNumber));
+    thrpDialog.close();
+    requestThrPAnalysis(thrpSnapshot(document.getElementById("thrp-clicks").valueAsNumber));
 });
-ioeDetailsButton.addEventListener("click", () => requestIoeAnalysis(ioeDetailsRequest, true));
+thrpDetailsButton.addEventListener("click", () => requestThrPAnalysis(thrpDetailsRequest, true));
 searchButton.addEventListener("click", requestSearch);
 
 document.addEventListener("keydown", (event) => {

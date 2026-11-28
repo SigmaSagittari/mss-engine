@@ -15,8 +15,8 @@
 #include <emscripten/bind.h>
 #endif
 
-#include "algo/ioe_engine/ioe.h"
-#include "algo/ioe_engine/effboard_finder/eff_opening.h"
+#include "algo/thrp_engine/thrp.h"
+#include "algo/thrp_engine/effboard_finder/eff_opening.h"
 #include "algo/winrate_engine/fifty_fifty/templates/long_term_risk.h"
 #include "core/algorithm/rng.h"
 #include "core/config.h"
@@ -86,7 +86,7 @@ struct Session::SearchTask {
     SuggestResult initialize(const Config &settings, const vector<ObservedBoard::CellId> &targets) {
         config.nodeLimit = 0;
         const MovePolicy::Config::Guess guess{settings.anytime.selection.filter, settings.anytime.selection.exchange, settings.longTermRisk,
-                                             {settings.fiftyFifty.prefix, settings.longTermRisk ? &settings.fiftyFifty.eventLimit : nullptr}, &config};
+                                             {settings.fiftyFifty.prefix, settings.longTermRisk ? &settings.fiftyFifty.eventLimit : nullptr, 100, 1}, &config};
         const MovePolicy::Config policy{MovePolicy::Algorithm::Anytime, &guess, settings.brute.limit != 0 ? &settings.brute : nullptr};
         return MovePolicy().suggest(analysis->checked.result, analysis->positions, policy, analysis->suggestions, targets, result, details);
     }
@@ -331,7 +331,7 @@ ObservedBoard::Result Session::decodeBoardCells(int rows, int cols, int mines, c
     return board;
 }
 
-bool Session::createAnalysis(const std::vector<FormField> &fields, std::unique_ptr<Analysis> &analysis, std::string &response, bool reuseIoe) {
+bool Session::createAnalysis(const std::vector<FormField> &fields, std::unique_ptr<Analysis> &analysis, std::string &response, bool reuseThrP) {
     ShapeSolverConfig::Order algo;
     if (!parseOrderAlgo(fields, algo)) {
         response = error(Error::SolverOrder);
@@ -345,8 +345,8 @@ bool Session::createAnalysis(const std::vector<FormField> &fields, std::unique_p
     config.shapeSolver.order = algo;
     config.shapeSolver.sa = algo == ShapeSolverConfig::Order::AutoSA ? &config_.annealing : nullptr;
     const ObservedBoard::Result board = decodeBoardCells(rows, cols, mines, cells);
-    if (reuseIoe && ioeAnalysis_ && ioeAnalysis_->matches(board)) {
-        analysis.reset(ioeAnalysis_.release());
+    if (reuseThrP && thrpAnalysis_ && thrpAnalysis_->matches(board)) {
+        analysis.reset(thrpAnalysis_.release());
         analysis->checked.result.setShapeSolverConfig(config.shapeSolver);
     } else
         analysis.reset(new Analysis(nextAnalysis_++, config, board));
@@ -493,7 +493,7 @@ std::string Session::analyze(const std::vector<FormField> &fields) {
             else {
                 Config config = config_;
                 if (!parseFiftyFifty(fields, config, response)) return response;
-                const FiftyFifty::Config fifty{config.fiftyFifty.prefix, &config.fiftyFifty.eventLimit};
+                const FiftyFifty::Config fifty{config.fiftyFifty.prefix, &config.fiftyFifty.eventLimit, 100, 1};
                 TemplateLongTermRisk::Result risk;
                 FiftyFifty::Pool &pool = analysis_->suggestions.fiftyFifty;
                 const FiftyFiftyData::Pool &table = FiftyFifty().prepareRisk(risk, position, positions, probability, positions.probabilities, fifty, pool);
@@ -525,7 +525,7 @@ std::string Session::analyze(const std::vector<FormField> &fields) {
     return result.str();
 }
 
-std::string Session::analyzeIoe(const std::string &body, const std::function<void(const std::string &)> &publish) {
+std::string Session::analyzeThrP(const std::string &body, const std::function<void(const std::string &)> &publish) {
     const std::vector<FormField> fields = parseForm(body);
     std::string response;
     int rows, cols, mines;
@@ -533,39 +533,39 @@ std::string Session::analyzeIoe(const std::string &body, const std::function<voi
     if (!parseBoard(fields, rows, cols, mines, cells, response))
         return response;
     if (rows != 9 || cols != 9 || mines != 10)
-        return error(Error::IoeBeginner);
+        return error(Error::ThrPBeginner);
     int clicks;
     if (!parseInteger(formFieldText(fields, "clicks"), clicks) || clicks < 0)
-        return error(Error::IoeClicks);
+        return error(Error::ThrPClicks);
     if (clicks == 0 && cells.find_first_of("012345678") != std::string::npos)
-        return error(Error::IoeMissingClicks);
+        return error(Error::ThrPMissingClicks);
     const std::string mask = formFieldText(fields, "playerFlags");
     if (mask.size() != cells.size() || mask.find_first_not_of("01") != std::string::npos)
         return error(Error::PlayerFlags);
     int candidateLimit = 10'000'000;
-    int rootMemoryMiB = Ioe::defaultJointMemory / (1024 * 1024);
+    int rootMemoryMiB = ThrP::defaultJointMemory / (1024 * 1024);
     int domLimit = 1'000'000;
-    int minIoePercent = Ioe::defaultMinIoePercent;
+    int minThrPPercent = ThrP::defaultMinThrPPercent;
     const std::string candidateLimitText = formFieldText(fields, "candidateLimit");
     const std::string rootMemoryText = formFieldText(fields, "rootMemoryMiB");
     const std::string domLimitText = formFieldText(fields, "domLimit");
-    const std::string minIoeText = formFieldText(fields, "minIoePercent");
+    const std::string minThrPText = formFieldText(fields, "minThrPPercent");
     if ((!candidateLimitText.empty() && !parseInteger(candidateLimitText, candidateLimit)) || candidateLimit < 1)
-        return error(Error::IoeCandidateLimit);
+        return error(Error::ThrPCandidateLimit);
     if ((!rootMemoryText.empty() && !parseInteger(rootMemoryText, rootMemoryMiB)) || rootMemoryMiB < 1)
-        return error(Error::IoeRootMemoryLimit);
+        return error(Error::ThrPRootMemoryLimit);
     if ((!domLimitText.empty() && !parseInteger(domLimitText, domLimit)) || domLimit < 1)
-        return error(Error::IoeDomLimit);
-    if ((!minIoeText.empty() && !parseInteger(minIoeText, minIoePercent)) || minIoePercent < 1)
-        return error(Error::IoeMinPercent);
-    IoeCells playerFlags;
+        return error(Error::ThrPDomLimit);
+    if ((!minThrPText.empty() && !parseInteger(minThrPText, minThrPPercent)) || minThrPPercent < 1)
+        return error(Error::ThrPMinPercent);
+    ThrPCells playerFlags;
     for (int cell = 0; cell < rows * cols; ++cell) {
         if (mask[cell] == '1' && cells[cell] >= '0' && cells[cell] <= '8')
-            return error(Error::IoeFlagOnOpen);
+            return error(Error::ThrPFlagOnOpen);
         if (mask[cell] == '1') playerFlags.set(cell);
     }
     std::chrono::steady_clock::time_point nextUpdate = std::chrono::steady_clock::now();
-    auto report = [&](const Ioe::Progress &state) {
+    auto report = [&](const ThrP::Progress &state) {
         const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
         if (now < nextUpdate) return;
         nextUpdate = now + std::chrono::milliseconds(100);
@@ -575,28 +575,34 @@ std::string Session::analyzeIoe(const std::string &body, const std::function<voi
                << ",\"rootAnalyzed\":" << state.filtered.analyzed << ",\"rootEligible\":" << state.filtered.eligible
                << ",\"rootDomCalls\":" << state.filtered.domCalls << ",\"rootNodes\":" << state.filtered.nodes
                << ",\"searchDomCalls\":" << state.searchQueries
-               << ",\"domLimit\":" << domLimit << ",\"minIoePercent\":" << minIoePercent << "}}";
+               << ",\"domLimit\":" << domLimit << ",\"minThrPPercent\":" << minThrPPercent << "}}";
         publish(update.str());
     };
     const std::uint64_t frontierBytes = rootMemoryMiB * std::uint64_t{1024} * 1024;
     const bool stopAfterProof = formFieldText(fields, "stopAfterProof") == "true";
-    const Ioe::Config config{{(size_t)candidateLimit, frontierBytes, minIoePercent}, (size_t)domLimit, stopAfterProof};
+    const bool useCeff = formFieldText(fields, "useCeff") == "true";
+    ThrP::Fallback fallback = ThrP::Fallback::None;
+    const std::string fallbackText = formFieldText(fields, "fallback");
+    if (fallbackText == "javaSafeEff") fallback = ThrP::Fallback::JavaSafeEff;
+    else if (!fallbackText.empty() && fallbackText != "none") return error(Error::ThrPFallback);
+    const ThrP::Config config{{(size_t)candidateLimit, frontierBytes, minThrPPercent}, (size_t)domLimit, stopAfterProof, useCeff, fallback};
     const ObservedBoard::Result board = decodeBoardCells(rows, cols, mines, cells);
     Analysis *root = analysis_.get();
     if (!root || !root->matches(board)) {
-        if (!ioeAnalysis_ || !ioeAnalysis_->matches(board))
-            ioeAnalysis_.reset(new Analysis(nextAnalysis_++, Ioe::defaultPositionConfig, board));
-        root = ioeAnalysis_.get();
+        if (!thrpAnalysis_ || !thrpAnalysis_->matches(board))
+            thrpAnalysis_.reset(new Analysis(nextAnalysis_++, ThrP::defaultPositionConfig, board));
+        root = thrpAnalysis_.get();
     }
-    const Ioe::Result analysis = Ioe().analyze(root->checked, root->positions, playerFlags, clicks, config,
-        publish ? IoeObserver<Ioe::Progress>(report) : IoeObserver<Ioe::Progress>{});
-    if (analysis.status == Ioe::Status::InvalidBoard)
-        return error(Error::IoeUnsolvable);
+    const ThrP::Result analysis = ThrP().analyze(root->checked, root->positions, playerFlags, clicks, config,
+        publish ? ThrPObserver<ThrP::Progress>(report) : ThrPObserver<ThrP::Progress>{});
+    if (analysis.status == ThrP::Status::InvalidBoard)
+        return error(Error::ThrPUnsolvable);
     std::ostringstream result;
     result << std::setprecision(18) << "{\"ok\":true,\"status\":" << (int)analysis.status
-           << ",\"reason\":" << (int)analysis.reason << ",\"minIoePercent\":" << minIoePercent;
-    if (analysis.status != Ioe::Status::ProofOnly) result << ",\"candidateCount\":" << analysis.legal;
-    if (analysis.status == Ioe::Status::Exact || analysis.status == Ioe::Status::QueryLimit) {
+           << ",\"reason\":" << (int)analysis.reason << ",\"engine\":" << (int)analysis.engine
+           << ",\"minThrPPercent\":" << minThrPPercent;
+    if (analysis.status != ThrP::Status::ProofOnly) result << ",\"candidateCount\":" << analysis.legal;
+    if (analysis.status == ThrP::Status::Exact || analysis.status == ThrP::Status::QueryLimit) {
         result << ",\"rootEligible\":" << analysis.eligible << ",\"wins\":" << analysis.strategy.won
                << ",\"completedLayouts\":" << analysis.strategy.completed
                << ",\"rootDomCalls\":" << analysis.rootDomCalls << ",\"rootNodes\":" << analysis.rootNodes
@@ -604,10 +610,10 @@ std::string Session::analyzeIoe(const std::string &body, const std::function<voi
                << ",\"expectedScore\":";
         if (std::isfinite(analysis.expectedScore())) result << analysis.expectedScore();
         else result << "null";
-        result << ",\"winningIoe\":[";
+        result << ",\"winningThrP\":[";
         for (size_t i = 0; i < analysis.strategy.distribution.size; ++i) {
             if (i != 0) result << ',';
-            const IoeStrategy::Result::Ratio &entry = analysis.strategy.distribution[i];
+            const ThrPStrategy::Result::Ratio &entry = analysis.strategy.distribution[i];
             result << '[' << entry.numerator << ',' << entry.denominator << ",[";
             for (std::size_t j = 0; j < entry.won.count; ++j) {
                 if (j != 0) result << ',';
@@ -618,11 +624,11 @@ std::string Session::analyzeIoe(const std::string &body, const std::function<voi
         result << ']';
     }
     result << ",\"move\":";
-    const IoeMove &move = analysis.move;
-    if (move.kind == IoeMove::Kind::None) {
+    const ThrPMove &move = analysis.move;
+    if (move.kind == ThrPMove::Kind::None) {
         result << "null";
     } else {
-        auto writeFlags = [&](const IoeCells &flags) {
+        auto writeFlags = [&](const ThrPCells &flags) {
             bool first = true;
             flags.forEachSetBit([&](int cell) {
                 if (!first) result << ',';
@@ -697,7 +703,7 @@ std::string Session::generateEffBoard(const std::vector<FormField> &fields) {
     if (size - mines < (std::min)(rows, 2) * (std::min)(cols, 2))
         return error(Error::BoardRange);
 
-    const std::string input = formFieldText(fields, "zne");
+    const std::string input = formFieldText(fields, "znt");
     char *end;
     const double threshold = std::strtod(input.c_str(), &end);
     if (end == input.c_str() || end != input.c_str() + input.size() || !std::isfinite(threshold) || threshold <= 0)
@@ -946,8 +952,8 @@ std::string Session::searchUpdate() const {
 #endif
 
 std::string Session::handle(const std::string &path, const std::string &body) {
-    if (path == "/api/analyze-ioe")
-        return analyzeIoe(body);
+    if (path == "/api/analyze-thrp")
+        return analyzeThrP(body);
 #ifdef __EMSCRIPTEN__
     if (path == "/api/anytime-search/update") return advanceSearch();
     if (path == "/api/anytime-search/start") {
@@ -988,8 +994,8 @@ EMSCRIPTEN_BINDINGS(mss) {
         .constructor<>()
         .function("index", &mss::UI::Session::index)
         .function("handle", &mss::UI::Session::handle)
-        .function("analyzeIoeStream", emscripten::optional_override([](mss::UI::Session &session, const std::string &body, emscripten::val publish) {
-            return session.analyzeIoe(body, [&](const std::string &update) { publish(update); });
+        .function("analyzeThrPStream", emscripten::optional_override([](mss::UI::Session &session, const std::string &body, emscripten::val publish) {
+            return session.analyzeThrP(body, [&](const std::string &update) { publish(update); });
         }));
 }
 #endif

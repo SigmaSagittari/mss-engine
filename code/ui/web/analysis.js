@@ -122,7 +122,7 @@ class AnalysisStream {
     }
 
     async start(fields, update) {
-        clearIoeResult();
+        clearThrPResult();
         this.result = null;
         this.moves.clear();
         this.samples = [{ time: performance.now(), count: 0 }];
@@ -159,7 +159,7 @@ function stopAnalysis() {
 }
 
 function openAnalysis() {
-    clearIoeResult();
+    clearThrPResult();
     analysisState = { ...boardSnapshot(playState), clicks: playState.clicks, playerFlags: new Set(flags) };
     mode = "analysis";
     hoveredCell = -1;
@@ -213,7 +213,7 @@ function scheduleProbabilityUpdate(preserveSelection = false) {
 function editAnalysisCell(cell, state) {
     if (cell < 0 || analysisState.cells[cell] === state)
         return;
-    clearIoeResult();
+    clearThrPResult();
     const previous = analysisState.cells[cell];
     const cells = analysisState.cells.split("");
     cells[cell] = state;
@@ -229,93 +229,104 @@ function editAnalysisCell(cell, state) {
     setMessage(boardMessage, "editedBoard", "success");
 }
 
-function showIoeProgress(progress) {
-    const key = { [IoePhase.Enumeration]: "ioeEnumerating", [IoePhase.Filtering]: progress.rootAnalyzed ? "ioeRoot" : "ioeRootNodes", [IoePhase.Search]: "ioeSearching" }[progress.phase];
+function showThrPProgress(progress) {
+    const key = { [ThrPPhase.Enumeration]: "thrpEnumerating", [ThrPPhase.Filtering]: progress.rootAnalyzed ? "thrpRoot" : "thrpRootNodes", [ThrPPhase.Search]: "thrpSearching" }[progress.phase];
     if (key === undefined) throw new UiError("outdatedWasm");
     setMessage(analysisMessage, key, "", progress);
 }
 
-function lockAnalysis(message, keepIoeResult) {
+function lockAnalysis(message, keepThrPResult) {
     operationBusy = true;
     stopAnalysis();
-    if (!keepIoeResult) clearIoeResult();
+    if (!keepThrPResult) clearThrPResult();
     ++probabilityRevision;
     probabilityPending = false;
     setMessage(analysisMessage, message);
     render();
 }
 
-function ioeSnapshot(clicks) {
+function thrpSnapshot(clicks) {
     const state = activeState();
     const playerFlags = mode === "play" ? flags : state.playerFlags;
     const mask = Array.from(state.cells, (_, cell) => playerFlags.has(cell) ? "1" : "0").join("");
     return { ...boardSnapshot(state, /[G*]/g), playerFlags: mask, clicks };
 }
 
-async function requestIoeAnalysis(fields, details = false) {
+async function requestThrPAnalysis(fields, details = false) {
     const state = activeState();
     if (operationBusy || !isBeginner(state) || (mode === "play" && (state.lost || state.won)))
         return;
     if (!fields) return;
-    const candidateLimitInput = document.getElementById("ioe-candidate-limit");
-    const rootMemoryInput = document.getElementById("ioe-root-memory-limit");
-    const domLimitInput = document.getElementById("ioe-dom-limit");
-    const minIoeInput = document.getElementById("ioe-min-percent");
-    const minIoePercent = minIoeInput.valueAsNumber;
-    if (!Number.isInteger(minIoePercent) || !minIoeInput.validity.valid) {
-        setMessage(analysisMessage, ApiError.IoeMinPercent, "error");
+    const candidateLimitInput = document.getElementById("thrp-candidate-limit");
+    const rootMemoryInput = document.getElementById("thrp-root-memory-limit");
+    const domLimitInput = document.getElementById("thrp-dom-limit");
+    const minThrPInput = document.getElementById("thrp-min-percent");
+    const useCeff = document.getElementById("thrp-score-table").value === "ceff";
+    const fallback = document.getElementById("thrp-fallback").value;
+    const minThrPPercent = minThrPInput.valueAsNumber;
+    if (!Number.isInteger(minThrPPercent) || !minThrPInput.validity.valid) {
+        setMessage(analysisMessage, ApiError.ThrPMinPercent, "error");
         return;
     }
     const candidateLimit = candidateLimitInput.valueAsNumber;
     const rootMemoryMiB = rootMemoryInput.valueAsNumber;
     const domLimit = domLimitInput.valueAsNumber;
     if ([candidateLimitInput, rootMemoryInput, domLimitInput].some(input => !Number.isInteger(input.valueAsNumber) || !input.validity.valid)) {
-        setMessage(analysisMessage, "invalidIoeLimits", "error");
+        setMessage(analysisMessage, "invalidThrPLimits", "error");
         return;
     }
     const controller = new AbortController();
-    ioeController = controller;
+    thrpController = controller;
     lockAnalysis("countingLayouts", details);
     try {
         await search.stopQueue;
         controller.signal.throwIfAborted();
-        const result = await analyzeIoeWithProgress(
-            { ...fields, candidateLimit, rootMemoryMiB, domLimit, minIoePercent, stopAfterProof: !details },
-            showIoeProgress, controller.signal);
+        const result = await analyzeThrPWithProgress(
+            { ...fields, candidateLimit, rootMemoryMiB, domLimit, minThrPPercent, useCeff, fallback, stopAfterProof: !details },
+            showThrPProgress, controller.signal);
         controller.signal.throwIfAborted();
-        if (![IoeStatus.Exact, IoeStatus.QueryLimit, IoeStatus.ProofOnly, IoeStatus.TooManyLayouts].includes(result.status))
+        if (![ThrPStatus.Exact, ThrPStatus.QueryLimit, ThrPStatus.ProofOnly, ThrPStatus.TooManyLayouts].includes(result.status))
             throw new UiError("outdatedWasm");
-        if (result.move && !Object.values(IoeAction).includes(result.move.kind))
+        if (!Object.values(ThrPEngine).includes(result.engine))
             throw new UiError("outdatedWasm");
-        ioeMove = result.move;
-        if (result.status === IoeStatus.ProofOnly || result.status === IoeStatus.TooManyLayouts) {
-            if (result.move) {
-                ioeDetailsRequest = fields;
-                showIoeResult(result);
-            } else clearIoeResult();
-            if (result.status === IoeStatus.TooManyLayouts)
-                setMessage(analysisMessage, result.move ? "ioeProvedTooManyLayouts" : "tooManyLayouts", "", result.candidateCount);
-            else setMessage(analysisMessage, "ioeProvedOptimal");
+        if (result.move && !Object.values(ThrPAction).includes(result.move.kind))
+            throw new UiError("outdatedWasm");
+        if (result.status === ThrPStatus.ProofOnly || result.status === ThrPStatus.TooManyLayouts) {
+            if (result.move && result.engine !== ThrPEngine.JavaSafeEff) {
+                thrpMove = result.move;
+                thrpDetailsRequest = fields;
+                showThrPResult(result);
+            } else {
+                clearThrPResult();
+                thrpMove = result.move;
+            }
+            if (result.status === ThrPStatus.TooManyLayouts) {
+                const key = result.engine === ThrPEngine.JavaSafeEff ? "thrpFallbackTooManyLayouts"
+                    : result.move ? "thrpProvedTooManyLayouts" : "tooManyLayouts";
+                setMessage(analysisMessage, key, "", result.candidateCount);
+            } else setMessage(analysisMessage, "thrpProvedOptimal");
             return;
         }
+        thrpMove = result.move;
         let status = "";
-        if (result.status === IoeStatus.QueryLimit) {
-            if (result.reason === IoeReason.Proved) status = "ioeProvedOptimalAtLimit";
-            else status = result.move ? "ioeLimitReached" : "ioeLimitNoMove";
+        if (result.status === ThrPStatus.QueryLimit) {
+            if (result.reason === ThrPReason.Proved) status = "thrpProvedOptimalAtLimit";
+            else if (result.engine === ThrPEngine.JavaSafeEff) status = "thrpFallbackAtLimit";
+            else status = result.move ? "thrpLimitReached" : "thrpLimitNoMove";
         } else if (!result.move)
-            status = result.wins > 0 ? "ioeBoardComplete" : "ioeNoOpening";
+            status = result.wins > 0 ? "thrpBoardComplete" : "thrpNoOpening";
         else {
-            status = { [IoeReason.Proved]: "ioeProvedOptimal", [IoeReason.Searched]: "ioeBruteforcedOptimal" }[result.reason];
+            status = { [ThrPReason.Proved]: "thrpProvedOptimal", [ThrPReason.Searched]: "thrpBruteforcedOptimal" }[result.reason];
             if (status === undefined) throw new UiError("outdatedWasm");
         }
-        ioeDetailsRequest = null;
-        showIoeResult(result);
-        setMessage(analysisMessage, "ioeWork", "", status, result.rootNodes, result.rootDomCalls, result.searchDomCalls, result.minIoePercent);
+        thrpDetailsRequest = null;
+        showThrPResult(result);
+        setMessage(analysisMessage, "thrpWork", "", status, result.rootNodes, result.rootDomCalls, result.searchDomCalls, result.minThrPPercent);
     } catch (error) {
-        if (controller.signal.aborted) setMessage(analysisMessage, "ioeStopped");
+        if (controller.signal.aborted) setMessage(analysisMessage, "thrpStopped");
         else setErrorMessage(analysisMessage, error);
     } finally {
-        ioeController = null;
+        thrpController = null;
         operationBusy = false;
         render();
     }

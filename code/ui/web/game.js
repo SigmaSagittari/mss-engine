@@ -171,7 +171,7 @@ async function revealCell(cell) {
         }
         operationBusy = false;
     }
-    clearIoeResult();
+    clearThrPResult();
     playState = { ...playState, startedAt, clicks: playState.clicks + 1 };
     flags.delete(cell);
     revealLocally(cell);
@@ -187,7 +187,7 @@ function chord(cell) {
     const targets = around.filter((next) => playState.cells[next] === "?" && !flags.has(next));
     if (targets.length === 0)
         return;
-    clearIoeResult();
+    clearThrPResult();
     playState = { ...playState, clicks: playState.clicks + 1 };
     for (const target of targets) {
         if (playState.cells[target] !== "?" || flags.has(target))
@@ -212,7 +212,7 @@ function activatePlayCell(cell) {
 }
 
 function toggleFlag(cell) {
-    clearIoeResult();
+    clearThrPResult();
     const state = activeState();
     if (mode === "play")
         state.startedAt ??= performance.now();
@@ -235,7 +235,7 @@ function startNewGame(rows, cols, mines, seed = null, generated = null) {
     playState = createPlayState(rows, cols, mines, generated);
     mode = "play";
     clearDetail();
-    clearIoeResult();
+    clearThrPResult();
     flags = new Set();
     boardPresses.clear();
     hoveredCell = -1;
@@ -256,7 +256,7 @@ async function playUntilNoSafe() {
     stopAnalysis();
     operationBusy = true;
     ++probabilityRevision;
-    clearIoeResult();
+    clearThrPResult();
     clearDetail();
     const highlight = highlightDisplay.value;
     const startedAt = playState.startedAt ?? performance.now();

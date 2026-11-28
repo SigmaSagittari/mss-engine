@@ -5,7 +5,7 @@
 namespace test {
 
 inline void harness() {
-    cases::ioeGroupOrder();
+    cases::thrpGroupOrder();
     cases::lowRiskPerformance();
 }
 

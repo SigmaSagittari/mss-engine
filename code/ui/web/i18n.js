@@ -1,9 +1,10 @@
 const SearchEngine = { Safe: 1, Anytime: 3, BruteForce: 4 };
 const SearchAction = { Pause: 1, Resume: 2 };
-const IoePhase = { Enumeration: 0, Filtering: 1, Search: 2 };
-const IoeStatus = { Exact: 0, TooManyLayouts: 1, QueryLimit: 2, InvalidBoard: 3, ProofOnly: 4 };
-const IoeReason = { None: 0, Proved: 1, Searched: 2 };
-const IoeAction = { Open: 1, Unflag: 2, Chord: 3 };
+const ThrPPhase = { Enumeration: 0, Filtering: 1, Search: 2 };
+const ThrPStatus = { Exact: 0, TooManyLayouts: 1, QueryLimit: 2, InvalidBoard: 3, ProofOnly: 4 };
+const ThrPReason = { None: 0, Proved: 1, Searched: 2 };
+const ThrPEngine = { None: 0, MoveProof: 1, BruteForce: 2, JavaSafeEff: 3 };
+const ThrPAction = { Open: 1, Unflag: 2, Chord: 3 };
 
 // 前端校验和接口失败响应共用这些编号来查找翻译提示，对应 code/ui/internal/session.h 的 Session::Error。
 const ApiError = {
@@ -19,15 +20,15 @@ const ApiError = {
     SolverOrder: 10, // 概率求解器只接受 auto 或 autoSA。
     AnalysisExpired: 11, // 请求的分析编号格式有误，或该编号的结果已不在会话中。
     CellIndex: 12, // 开局首点或查询详情的格子编号须为 0 到格数减 1 的整数。
-    IoeBeginner: 13, // IOE 分析要求 9 行 9 列、10 雷。
-    IoeClicks: 14, // IOE 的累计点击数须为非负整数。
-    IoeMissingClicks: 15, // 盘面已有揭开的格子，累计点击数却为 0。
+    ThrPBeginner: 13, // ThrP 分析要求 9 行 9 列、10 雷。
+    ThrPClicks: 14, // ThrP 的累计点击数须为非负整数。
+    ThrPMissingClicks: 15, // 盘面已有揭开的格子，累计点击数却为 0。
     PlayerFlags: 16, // 旗位串须与盘面串等长，每格只接受 0 或 1。
-    IoeCandidateLimit: 17, // 根筛候选摆法上限须为正整数。
-    IoeDomLimit: 18, // 后续搜索的首次查询上限须为正整数。
-    IoeFlagOnOpen: 19, // 已揭开的格子上有旗。
-    IoeUnsolvable: 20, // 给 IOE 的盘面没有符合所有已知条件的摆法。
-    EffThreshold: 21, // Eff Board 的最低 ZNE 须为有限的正数。
+    ThrPCandidateLimit: 17, // 根筛候选摆法上限须为正整数。
+    ThrPDomLimit: 18, // 后续搜索的首次查询上限须为正整数。
+    ThrPFlagOnOpen: 19, // 已揭开的格子上有旗。
+    ThrPUnsolvable: 20, // 给 ThrP 的盘面没有符合所有已知条件的摆法。
+    EffThreshold: 21, // Eff Board 的最低 ZNT 须为有限的正数。
     Seed: 22, // 生成盘面的种子须恰好 32 个十六进制字符，高 64 位在前。
     Minefield: 23, // 自动开格使用的实际雷位须每格用一个 0 或 1 表示。
     MineCount: 24, // 实际雷位中的雷数与盘面的总雷数不符。
@@ -41,8 +42,9 @@ const ApiError = {
     HttpMethod: 32, // 原生 HTTP 接口要求 POST。
     RequestOrigin: 33, // 请求来源或会话令牌未通过原生服务校验。
     WorkerFailed: 34, // solver_worker.js 启动或执行求解失败时返回，异常细节见控制台。
-    IoeRootMemoryLimit: 35, // 根筛前沿表内存上限须为正整数，单位为 MiB。
-    IoeMinPercent: 36, // IOE 的最低百分比须为正整数。
+    ThrPRootMemoryLimit: 35, // 根筛前沿表内存上限须为正整数，单位为 MiB。
+    ThrPMinPercent: 36, // ThrP 的最低百分比须为正整数。
+    ThrPFallback: 37, // ThrP 回退策略只接受 none 或 javaSafeEff。
 };
 
 const messages = {
@@ -51,9 +53,9 @@ const messages = {
     analysis: ["分析", "Analysis", "Phân tích"],
     openSafe: ["开到无安全格", "Open all safe cells", "Mở hết ô an toàn"],
     startSearch: ["开始搜索", "Start search", "Bắt đầu tìm kiếm"],
-    analyzeIoe: ["分析 IOE", "Analyze IOE", "Phân tích IOE"],
-    stopIoe: ["结束 IOE", "Stop IOE", "Dừng phân tích IOE"],
-    ioeStopped: ["已结束 IOE 分析。", "IOE analysis stopped.", "Đã dừng phân tích IOE."],
+    analyzeThrP: ["分析 ThrP", "Analyze ThrP", "Phân tích ThrP"],
+    stopThrP: ["结束 ThrP", "Stop ThrP", "Dừng phân tích ThrP"],
+    thrpStopped: ["已结束 ThrP 分析。", "ThrP analysis stopped.", "Đã dừng phân tích ThrP."],
     newGame: ["新游戏", "New game", "Ván mới"],
     boardData: ["导入/导出", "Import / Export", "Nhập / Xuất"],
     settings: ["设置", "Settings", "Cài đặt"],
@@ -67,17 +69,17 @@ const messages = {
     boardStatus: ["棋盘状态", "Board status", "Trạng thái bàn chơi"],
     layoutCount: ["可行摆法数", "Possible layouts", "Số cách bố trí mìn hợp lệ"],
     results: ["求解结果", "Solver results", "Kết quả giải"],
-    ioeRate: [percent => `IOE ≥ ${percent}%（实际 / 可达）`, percent => `IOE ≥ ${percent}% (achieved / achievable)`, percent => "IOE ≥ " + percent + "% (thực tế / có thể đạt)"],
-    ioeCompletedLayouts: ["完整求解的摆法", "Layouts in completed search", "Số cách bố trí đã tìm kiếm xong"],
+    thrpRate: [percent => `ThrP ≥ ${percent}%（实际 / 可达）`, percent => `ThrP ≥ ${percent}% (achieved / achievable)`, percent => "ThrP ≥ " + percent + "% (thực tế / có thể đạt)"],
+    thrpCompletedLayouts: ["完整求解的摆法", "Layouts in completed search", "Số cách bố trí đã tìm kiếm xong"],
     weightedScore: ["加权评分", "Weighted score", "Điểm có trọng số"],
-    ioeDistribution: [percent => `最高 IOE 分布（≥ ${percent}%）`, percent => `Best possible IOE distribution (≥ ${percent}%)`, percent => "Phân bố IOE tối đa (≥ " + percent + "%)"],
-    ioeMaximum: ["最高 IOE", "Best possible IOE", "IOE tối đa"],
-    ioeFeasible: ["可行", "Achieved", "Đạt mục tiêu"],
-    ioeExtraPrefix: ["多", "Extra clicks", "Thêm"],
-    ioeExtraSuffix: ["次点击", "", "lượt bấm"],
-    ioeExtraClicks: [count => `多 ${count} 次点击`, count => count === 1 ? "1 extra click" : `${count} extra clicks`, count => "Thêm " + count + " lượt bấm"],
-    ioeDiscarded: ["未达标或踩雷", "Missed target or hit a mine", "Không đạt mục tiêu hoặc trúng mìn"],
-    ioeUnsearched: ["未纳入已完成搜索", "Outside completed search", "Chưa tìm kiếm xong"],
+    thrpDistribution: [percent => `最高 ThrP 分布（≥ ${percent}%）`, percent => `Best possible ThrP distribution (≥ ${percent}%)`, percent => "Phân bố ThrP tối đa (≥ " + percent + "%)"],
+    thrpMaximum: ["最高 ThrP", "Best possible ThrP", "ThrP tối đa"],
+    thrpFeasible: ["可行", "Achieved", "Đạt mục tiêu"],
+    thrpExtraPrefix: ["多", "Extra clicks", "Thêm"],
+    thrpExtraSuffix: ["次点击", "", "lượt bấm"],
+    thrpExtraClicks: [count => `多 ${count} 次点击`, count => count === 1 ? "1 extra click" : `${count} extra clicks`, count => "Thêm " + count + " lượt bấm"],
+    thrpDiscarded: ["未达标或踩雷", "Missed target or hit a mine", "Không đạt mục tiêu hoặc trúng mìn"],
+    thrpUnsearched: ["未纳入已完成搜索", "Outside completed search", "Chưa tìm kiếm xong"],
     layoutLog: ["摆法数（对数）", "Layouts (log scale)", "Số cách bố trí (thang log)"],
     cellDetails: ["格子详情", "Cell details", "Chi tiết ô"],
     mineProbability: ["雷率", "Mine probability", "Xác suất có mìn"],
@@ -100,10 +102,21 @@ const messages = {
     intermediate: ["中级 16 × 16（40 雷）", "Intermediate 16 × 16 (40 mines)", "Trung bình 16 × 16 (40 mìn)"],
     advanced: ["高级 30 × 16（99 雷）", "Expert 30 × 16 (99 mines)", "Khó 30 × 16 (99 mìn)"],
     custom: ["自定义", "Custom", "Tùy chỉnh"],
-    minimumZne: ["Eff Board 最低 ZNE (%)", "Eff Board minimum ZNE (%)", "ZNE tối thiểu của Eff Board (%)"],
+    minimumZnt: ["Eff Board 最低 ZNT (%)", "Eff Board minimum ZNT (%)", "ZNT tối thiểu của Eff Board (%)"],
     effDom: ["精确 DOM", "Exact DOM", "DOM chính xác"],
-    effZneWarning: ["过于高的 ZNE 要求可能导致筛选器无法找到盘面，具体概率见", "A high ZNE requirement may prevent the filter from finding a board. See the odds in the ", "ZNE yêu cầu quá cao có thể khiến bộ lọc không tìm được bàn phù hợp. Xem xác suất trong "],
-    effZneWarningEnd: ["。", ".", "."],
+    effZntWarning: ["ZNT 门槛过高时，符合条件的盘面可能很少。", "Few boards may meet a high ZNT threshold.", "Có thể có rất ít bàn đạt ngưỡng ZNT cao."],
+    zntDistribution: ["ZNT 分布", "ZNT distribution", "Phân bố ZNT"],
+    zntAverage: ["频率与筛选张数", "Frequency and screening", "Tần suất và số bàn cần lọc"],
+    zntHeatmap: ["热力图", "Heatmap", "Bản đồ nhiệt"],
+    zntOneIn: ["达到此门槛（1 in N）", "At or above (1 in N)", "Đạt ngưỡng (1 in N)"],
+    zntFrequency: ["恰好为此值", "Exact frequency", "Tần suất đúng giá trị"],
+    zntBoardCount: ["盘面数", "Boards", "Số bàn"],
+    zntSampleSize: [n => "精确 DOM 样本 " + numberText(n) + " 张", n => numberText(n) + " boards measured with exact DOM", n => numberText(n) + " bàn được đo bằng DOM chính xác"],
+    zntHeatmapLabel: ["盘面数热力图", "Board count heatmap", "Bản đồ nhiệt số bàn"],
+    zntLogCount: ["盘面数（对数色阶）", "Boards (log scale)", "Số bàn (thang log)"],
+    zntXAxis: ["横轴", "X axis", "Trục X"],
+    zntZoomOut: ["缩小热力图", "Zoom out of heatmap", "Thu nhỏ bản đồ nhiệt"],
+    zntZoomIn: ["放大热力图", "Zoom in on heatmap", "Phóng to bản đồ nhiệt"],
     customBoard: ["自定义盘面", "Custom board", "Bàn chơi tùy chỉnh"],
     rows: ["行", "Rows", "Số hàng"],
     cols: ["列", "Columns", "Số cột"],
@@ -122,7 +135,7 @@ const messages = {
     startAnalysis: ["开始分析", "Start analysis", "Bắt đầu phân tích"],
     settingsOptions: ["设置选项", "Settings options", "Tùy chọn cài đặt"],
     winrateSolver: ["胜率求解", "Winrate Solver", "Bộ giải tỷ lệ thắng"],
-    ioeSolver: ["IOE 求解", "IOE Solver", "Bộ giải IOE"],
+    thrpSolver: ["ThrP 求解", "ThrP Solver", "Bộ giải ThrP"],
     display: ["显示", "Display", "Hiển thị"],
     interaction: ["交互", "Interaction", "Thao tác"],
     longPressFlag: ["长按标雷", "Long-press to flag", "Nhấn giữ để cắm cờ"],
@@ -140,10 +153,16 @@ const messages = {
     allCandidates: ["全部候选", "All candidates", "Tất cả ứng viên"],
     multithreading: ["多线程", "Multithreading", "Đa luồng"],
     threadLimit: ["线程上限", "Thread limit", "Giới hạn số luồng"],
-    ioeMinPercent: ["最低 IOE（%）", "Minimum IOE (%)", "IOE tối thiểu (%)"],
-    ioeCandidateLimit: ["根筛候选摆法上限", "Root candidate layout limit", "Giới hạn số cách bố trí khi lọc ở gốc"],
-    ioeRootMemoryLimit: ["根筛前沿表内存上限（MiB）", "Root frontier memory limit (MiB)", "Giới hạn bộ nhớ bảng biên khi lọc ở gốc (MiB)"],
-    ioeDomLimit: ["后续搜索首次查询上限", "Search first-time query limit", "Giới hạn số truy vấn lần đầu khi tìm kiếm tiếp"],
+    thrpScoreTable: ["评分表", "Scoring table", "Bảng chấm điểm"],
+    thrpScoreExponential: ["指数表", "Exponential", "Bảng hàm mũ"],
+    thrpScoreCeff: ["CEFF 表", "CEFF", "Bảng CEFF"],
+    thrpMinPercent: ["最低 ThrP（%）", "Minimum ThrP (%)", "ThrP tối thiểu (%)"],
+    thrpCandidateLimit: ["根筛候选摆法上限", "Root candidate layout limit", "Giới hạn số cách bố trí khi lọc ở gốc"],
+    thrpRootMemoryLimit: ["根筛前沿表内存上限（MiB）", "Root frontier memory limit (MiB)", "Giới hạn bộ nhớ bảng biên khi lọc ở gốc (MiB)"],
+    thrpDomLimit: ["后续搜索首次查询上限", "Search first-time query limit", "Giới hạn số truy vấn lần đầu khi tìm kiếm tiếp"],
+    thrpFallback: ["回退策略", "Fallback solver", "Thuật toán dự phòng"],
+    thrpFallbackNone: ["不回退", "None", "Không dùng"],
+    thrpFallbackJavaSafeEff: ["Java SafeEFF", "Java SafeEFF", "Java SafeEFF"],
     showProbability: ["棋盘概率", "Board probabilities", "Xác suất trên bàn chơi"],
     groupHighlight: ["分组高亮", "Highlight groups", "Tô nổi nhóm"],
     noHighlight: ["不高亮", "None", "Không tô nổi"],
@@ -160,14 +179,15 @@ const messages = {
     riskEventTip: ["计算长期风险时，优先计入最可能发生的情况。", "Start with the most likely events when calculating long-term risk.", "Ưu tiên các sự kiện có khả năng xảy ra cao nhất khi tính rủi ro dài hạn."],
     probabilitySolver: ["概率求解器", "Probability solver", "Bộ giải xác suất"],
     solverOrderTip: ["autoSA 会为复杂局面多试几种计算顺序，算出的雷率相同。", "autoSA tries more evaluation orders for complex boards and returns the same mine probabilities.", "autoSA thử thêm thứ tự tính toán cho bàn phức tạp và cho cùng xác suất có mìn."],
-    ackChatgpt: ["chatGPT，帮我实现所有代码，倾听我的所有胡说八道，帮我制作所有的 BUG。", "chatGPT, for implementing all my code, listening to all my nonsense, and helping me create all my bugs.", "chatGPT, vì đã viết toàn bộ mã cho tôi, lắng nghe mọi lời nói linh tinh của tôi và giúp tôi tạo ra mọi lỗi."],
-    ackDom: ["DOM，完成了 Zini-IOE Algo 的最后一环，使用了很有启发式的 dp。", "DOM, for completing the final piece of the Zini-IOE algorithm with an insightful dynamic programming approach.", "DOM, vì đã hoàn thiện phần cuối của thuật toán Zini-IOE bằng một cách quy hoạch động rất gợi mở."],
+    ackChatgpt: ["chatGPT，帮我实现所有代码，编写了所有的 BUG。", "chatGPT, for helping me implement all the code and writing all the BUGs.", "chatGPT, giúp tôi triển khai toàn bộ mã và viết ra tất cả các BUG."],
+    ackGemini: ["gemini，打回 GPT 的所有胡说八道，使项目遵从我原本的设计。", "gemini, for rejecting all of GPT's nonsense and keeping the project faithful to my original design.", "gemini, bác bỏ mọi lời nói nhảm của GPT, giúp dự án tuân theo thiết kế ban đầu của tôi."],
+    ackDom: ["DOM，完成了 Zini-ThrP Algo 的最后一环，使用了很有启发式的 dp。", "DOM, for completing the final piece of the Zini-ThrP algorithm with an insightful dynamic programming approach.", "DOM, vì đã hoàn thiện phần cuối của thuật toán Zini-ThrP bằng một cách quy hoạch động rất gợi mở."],
     ackDavid: ["davidhill Solver，我的几乎所有工作都基于此，给予了巨大的启发。", "davidhill Solver, for inspiring and serving as the basis of nearly all my work.", "davidhill Solver, vì đã truyền cảm hứng và là nền tảng cho gần như toàn bộ công việc của tôi."],
 
     httpFailed: [status => "请求失败（HTTP " + status + "）。", status => "Request failed (HTTP " + status + ").", status => "Yêu cầu thất bại (HTTP " + status + ")."],
     requestFailed: ["请求失败。", "Request failed.", "Yêu cầu thất bại."],
     unknownErrorCode: [code => "请求失败（错误码 " + code + "）。", code => "Request failed (error code " + code + ").", code => "Yêu cầu thất bại (mã lỗi " + code + ")."],
-    ioeDisconnected: ["IOE 分析连接已中断。", "The IOE analysis connection was interrupted.", "Kết nối phân tích IOE đã bị gián đoạn."],
+    thrpDisconnected: ["ThrP 分析连接已中断。", "The ThrP analysis connection was interrupted.", "Kết nối phân tích ThrP đã bị gián đoạn."],
     outdatedWasm: ["载入的 Wasm 版本过旧，请刷新页面后重新分析。", "The loaded Wasm version is outdated. Reload and try again.", "Phiên bản Wasm đang dùng đã cũ. Hãy tải lại trang rồi thử lại."],
     exactComplete: ["精确枚举已完成", "Exact enumeration complete", "Đã liệt kê chính xác xong"],
     searchComplete: ["搜索已完成", "Search complete", "Đã tìm kiếm xong"],
@@ -192,7 +212,7 @@ const messages = {
     safeChance: ["安全率", "Safety probability", "Xác suất an toàn"],
     currentScore: ["当前评分", "Current score", "Điểm hiện tại"],
     exactWinRate: ["精确胜率", "Exact win probability", "Xác suất thắng chính xác"],
-    ioeBar: [
+    thrpBar: [
         (rate, total) => `${rate}，共 ${total} 张`,
         (rate, total) => `${rate}, ${total} layouts`,
         (rate, total) => rate + ", " + total + " cách bố trí"
@@ -202,19 +222,19 @@ const messages = {
     moveScore: [(score, detail) => "评分 " + score + "%，" + detail, (score, detail) => "Score " + score + "%, " + detail, (score, detail) => "Điểm " + score + "%, " + detail],
     cellDescription: [(position, detail) => position + "，" + detail, (position, detail) => position + ", " + detail, (position, detail) => position + ", " + detail],
     recommendedOpening: ["推荐首点", "Recommended first click", "Ô nên mở đầu tiên"],
-    ioeOpen: ["IOE 推荐左键开格", "IOE recommends opening this cell", "IOE đề xuất mở ô này"],
-    ioeChord: ["IOE 推荐左键点数字联开", "IOE recommends chording this number", "IOE đề xuất mở các ô lân cận bằng ô số này"],
-    ioeFlag: ["IOE 推荐插旗", "IOE recommends placing a flag", "IOE đề xuất cắm cờ"],
-    ioeUnflag: ["IOE 推荐拔旗", "IOE recommends removing the flag", "IOE đề xuất gỡ cờ"],
+    thrpOpen: ["ThrP 推荐左键开格", "ThrP recommends opening this cell", "ThrP đề xuất mở ô này"],
+    thrpChord: ["ThrP 推荐左键点数字联开", "ThrP recommends chording this number", "ThrP đề xuất mở các ô lân cận bằng ô số này"],
+    thrpFlag: ["ThrP 推荐插旗", "ThrP recommends placing a flag", "ThrP đề xuất cắm cờ"],
+    thrpUnflag: ["ThrP 推荐拔旗", "ThrP recommends removing the flag", "ThrP đề xuất gỡ cờ"],
     gameOver: ["本局结束", "Game over", "Kết thúc ván"],
     victory: ["已获胜", "Won", "Đã thắng"],
     analysisDraft: ["分析草稿", "Analysis draft", "Bản nháp phân tích"],
     boardDimensions: [(cols, rows, mines) => cols + " 列 × " + rows + " 行，" + mines + " 雷", (cols, rows, mines) => cols + " columns × " + rows + " rows, " + mines + (mines === 1 ? " mine" : " mines"), (cols, rows, mines) => cols + " cột × " + rows + " hàng, " + mines + " mìn"],
     remainingMines: [count => "剩余雷数　" + count, count => "Mines remaining: " + count, count => "Số mìn còn lại: " + count],
     victoryStats: [
-        (seconds, threeBV, speed, cls, ioe) => "已获胜\n时间 " + seconds + " s\n3BV " + threeBV + "\n3BV/s " + speed + "\nCLS " + cls + "\nIOE " + ioe + "%",
-        (seconds, threeBV, speed, cls, ioe) => "Won\nTime " + seconds + " s\n3BV " + threeBV + "\n3BV/s " + speed + "\nCLS " + cls + "\nIOE " + ioe + "%",
-        (seconds, threeBV, speed, cls, ioe) => "Đã thắng\nThời gian " + seconds + " giây\n3BV " + threeBV + "\n3BV/s " + speed + "\nCLS " + cls + "\nIOE " + ioe + "%"
+        (seconds, threeBV, speed, cls, thrp) => "已获胜\n时间 " + seconds + " s\n3BV " + threeBV + "\n3BV/s " + speed + "\nCLS " + cls + "\nThrP " + thrp + "%",
+        (seconds, threeBV, speed, cls, thrp) => "Won\nTime " + seconds + " s\n3BV " + threeBV + "\n3BV/s " + speed + "\nCLS " + cls + "\nThrP " + thrp + "%",
+        (seconds, threeBV, speed, cls, thrp) => "Đã thắng\nThời gian " + seconds + " giây\n3BV " + threeBV + "\n3BV/s " + speed + "\nCLS " + cls + "\nThrP " + thrp + "%"
     ],
     lostMessage: ["踩到地雷，本局结束。", "You hit a mine. Game over.", "Bạn đã trúng mìn. Ván chơi kết thúc."],
     openingSafe: ["正在揭开确定安全格…", "Opening confirmed safe cells…", "Đang mở các ô chắc chắn an toàn…"],
@@ -222,39 +242,41 @@ const messages = {
     positiveBruteLimit: ["暴力接管阈值必须是正整数。", "The brute-force takeover threshold must be a positive integer.", "Ngưỡng chuyển sang vét cạn phải là số nguyên dương."],
     reading: ["正在读取…", "Loading…", "Đang tải…"],
     editedBoard: ["盘面已修改。", "Board updated.", "Đã cập nhật bàn chơi."],
-    ioeEnumerating: [
+    thrpEnumerating: [
         p => "正在枚举候选摆法，已完成 " + numberText(p.enumerated) + " / " + numberText(p.candidateCount) + " 张",
         p => "Enumerating layouts: " + numberText(p.enumerated) + " / " + numberText(p.candidateCount),
         p => "Đang liệt kê cách bố trí: " + numberText(p.enumerated) + " / " + numberText(p.candidateCount)
     ],
-    ioeRoot: [
-        p => "正在筛选根部，已分析 " + numberText(p.rootAnalyzed) + " / " + numberText(p.candidateCount) + " 张。已找到 " + numberText(p.rootEligible) + " 张可达 " + p.minIoePercent + "% 的摆法。根筛节点 " + numberText(p.rootNodes) + " 个，逐盘 DOM 调用 " + numberText(p.rootDomCalls) + " 次。",
-        p => "Checking root layouts: " + numberText(p.rootAnalyzed) + " / " + numberText(p.candidateCount) + ". " + numberText(p.rootEligible) + " can reach " + p.minIoePercent + "% IOE. Root nodes: " + numberText(p.rootNodes) + ". Per-layout DOM calls: " + numberText(p.rootDomCalls) + ".",
-        p => "Đang lọc ở gốc: " + numberText(p.rootAnalyzed) + " / " + numberText(p.candidateCount) + ". Có " + numberText(p.rootEligible) + " cách bố trí có thể đạt " + p.minIoePercent + "% IOE. Số nút lọc ở gốc: " + numberText(p.rootNodes) + ". Số lần gọi DOM trên từng bàn: " + numberText(p.rootDomCalls) + "."
+    thrpRoot: [
+        p => "正在筛选根部，已分析 " + numberText(p.rootAnalyzed) + " / " + numberText(p.candidateCount) + " 张。已找到 " + numberText(p.rootEligible) + " 张可达 " + p.minThrPPercent + "% 的摆法。根筛节点 " + numberText(p.rootNodes) + " 个，逐盘 DOM 调用 " + numberText(p.rootDomCalls) + " 次。",
+        p => "Checking root layouts: " + numberText(p.rootAnalyzed) + " / " + numberText(p.candidateCount) + ". " + numberText(p.rootEligible) + " can reach " + p.minThrPPercent + "% ThrP. Root nodes: " + numberText(p.rootNodes) + ". Per-layout DOM calls: " + numberText(p.rootDomCalls) + ".",
+        p => "Đang lọc ở gốc: " + numberText(p.rootAnalyzed) + " / " + numberText(p.candidateCount) + ". Có " + numberText(p.rootEligible) + " cách bố trí có thể đạt " + p.minThrPPercent + "% ThrP. Số nút lọc ở gốc: " + numberText(p.rootNodes) + ". Số lần gọi DOM trên từng bàn: " + numberText(p.rootDomCalls) + "."
     ],
-    ioeRootNodes: [
+    thrpRootNodes: [
         p => "正在联合筛选根部，已处理 " + numberText(p.rootNodes) + " 个节点。",
         p => "Checking root layouts jointly. Nodes processed: " + numberText(p.rootNodes) + ".",
         p => "Đang lọc chung ở gốc. Số nút đã xử lý: " + numberText(p.rootNodes) + "."
     ],
-    ioeSearching: [
-        p => "正在后续搜索，首次查询 " + numberText(p.searchDomCalls) + " / " + numberText(p.domLimit) + " 次。根部找到 " + numberText(p.rootEligible) + " 张可达 " + p.minIoePercent + "% 的摆法。",
-        p => "Searching: " + numberText(p.searchDomCalls) + " / " + numberText(p.domLimit) + " first-time queries. " + numberText(p.rootEligible) + " root layouts can reach " + p.minIoePercent + "% IOE.",
-        p => "Đang tìm kiếm tiếp: " + numberText(p.searchDomCalls) + " / " + numberText(p.domLimit) + " truy vấn lần đầu. Có " + numberText(p.rootEligible) + " cách bố trí ở gốc có thể đạt " + p.minIoePercent + "% IOE."
+    thrpSearching: [
+        p => "正在后续搜索，首次查询 " + numberText(p.searchDomCalls) + " / " + numberText(p.domLimit) + " 次。根部找到 " + numberText(p.rootEligible) + " 张可达 " + p.minThrPPercent + "% 的摆法。",
+        p => "Searching: " + numberText(p.searchDomCalls) + " / " + numberText(p.domLimit) + " first-time queries. " + numberText(p.rootEligible) + " root layouts can reach " + p.minThrPPercent + "% ThrP.",
+        p => "Đang tìm kiếm tiếp: " + numberText(p.searchDomCalls) + " / " + numberText(p.domLimit) + " truy vấn lần đầu. Có " + numberText(p.rootEligible) + " cách bố trí ở gốc có thể đạt " + p.minThrPPercent + "% ThrP."
     ],
-    invalidIoeLimits: ["请在设置中填写有效的 IOE 上限。", "Enter valid IOE limits in Settings.", "Nhập các giới hạn IOE hợp lệ trong Cài đặt."],
+    invalidThrPLimits: ["请在设置中填写有效的 ThrP 上限。", "Enter valid ThrP limits in Settings.", "Nhập các giới hạn ThrP hợp lệ trong Cài đặt."],
     countingLayouts: ["正在计算候选摆法数…", "Counting possible layouts…", "Đang đếm số cách bố trí hợp lệ…"],
     tooManyLayouts: [count => "有 " + numberText(count) + " 张候选摆法，超过根筛上限。", count => numberText(count) + " possible layouts exceed the root candidate limit.", count => numberText(count) + " cách bố trí hợp lệ vượt giới hạn lọc ở gốc."],
-    ioeProvedTooManyLayouts: [count => "已证明首招最优。" + numberText(count) + " 张候选摆法超过根筛上限，详情未计算。", count => "First move proved optimal. Details skipped because " + numberText(count) + " possible layouts exceed the root candidate limit.", count => "Đã chứng minh nước đầu tối ưu. Bỏ qua chi tiết vì " + numberText(count) + " cách bố trí hợp lệ vượt giới hạn lọc ở gốc."],
-    ioeLimitReached: ["已到搜索上限。", "Search limit reached.", "Đã đạt giới hạn tìm kiếm."],
-    ioeLimitNoMove: ["已到搜索上限，尚未完成任何首招。", "Search limit reached before any first move was fully evaluated.", "Đã đạt giới hạn tìm kiếm trước khi đánh giá xong bất kỳ nước đầu nào."],
-    ioeProvedOptimalAtLimit: ["已证明首招最优，后续搜索已到上限。", "First move proved optimal. Search limit reached.", "Đã chứng minh nước đầu tối ưu. Tìm kiếm tiếp đã đạt giới hạn."],
-    ioeProvedOptimal: ["已证明首招最优。", "Proved optimal.", "Đã chứng minh tối ưu."],
-    calculateIoeDetails: ["计算详细信息", "Calculate details", "Tính chi tiết"],
-    ioeBruteforcedOptimal: ["暴力搜索得出最优。", "Bruteforced optimal.", "Đã tìm được phương án tối ưu bằng vét cạn."],
-    ioeBoardComplete: ["当前盘面已完成。", "This board is complete.", "Bàn chơi này đã hoàn thành."],
-    ioeNoOpening: [percent => `没有可达到 ${percent}% 的首招。`, percent => `No first move can reach ${percent}% IOE.`, percent => "Không có nước đầu nào đạt " + percent + "% IOE."],
-    ioeWork: [
+    thrpFallbackTooManyLayouts: [count => "有 " + numberText(count) + " 张候选摆法，超过根筛上限，已回退到 Java SafeEFF。", count => numberText(count) + " possible layouts exceed the root candidate limit. Fell back to Java SafeEFF.", count => numberText(count) + " cách bố trí hợp lệ vượt giới hạn lọc ở gốc. Đã chuyển sang Java SafeEFF."],
+    thrpProvedTooManyLayouts: [count => "已证明首招最优。" + numberText(count) + " 张候选摆法超过根筛上限，详情未计算。", count => "First move proved optimal. Details skipped because " + numberText(count) + " possible layouts exceed the root candidate limit.", count => "Đã chứng minh nước đầu tối ưu. Bỏ qua chi tiết vì " + numberText(count) + " cách bố trí hợp lệ vượt giới hạn lọc ở gốc."],
+    thrpLimitReached: ["已到搜索上限。", "Search limit reached.", "Đã đạt giới hạn tìm kiếm."],
+    thrpLimitNoMove: ["已到搜索上限，尚未完成任何首招。", "Search limit reached before any first move was fully evaluated.", "Đã đạt giới hạn tìm kiếm trước khi đánh giá xong bất kỳ nước đầu nào."],
+    thrpFallbackAtLimit: ["已到搜索上限，尚未完成任何首招，已回退到 Java SafeEFF。", "Search limit reached before any first move was fully evaluated. Fell back to Java SafeEFF.", "Đã đạt giới hạn tìm kiếm trước khi đánh giá xong bất kỳ nước đầu nào. Đã chuyển sang Java SafeEFF."],
+    thrpProvedOptimalAtLimit: ["已证明首招最优，后续搜索已到上限。", "First move proved optimal. Search limit reached.", "Đã chứng minh nước đầu tối ưu. Tìm kiếm tiếp đã đạt giới hạn."],
+    thrpProvedOptimal: ["已证明首招最优。", "Proved optimal.", "Đã chứng minh tối ưu."],
+    calculateThrPDetails: ["计算详细信息", "Calculate details", "Tính chi tiết"],
+    thrpBruteforcedOptimal: ["暴力搜索得出最优。", "Bruteforced optimal.", "Đã tìm được phương án tối ưu bằng vét cạn."],
+    thrpBoardComplete: ["当前盘面已完成。", "This board is complete.", "Bàn chơi này đã hoàn thành."],
+    thrpNoOpening: [percent => `没有可达到 ${percent}% 的首招。`, percent => `No first move can reach ${percent}% ThrP.`, percent => "Không có nước đầu nào đạt " + percent + "% ThrP."],
+    thrpWork: [
         (status, nodes, dom, search, percent) => (status ? tr(status, percent) + " " : "") + "根筛节点 " + numberText(nodes) + " 个，逐盘 DOM 调用 " + numberText(dom) + " 次，后续搜索首次查询 " + numberText(search) + " 次。",
         (status, nodes, dom, search, percent) => (status ? tr(status, percent) + " " : "") + "Root nodes: " + numberText(nodes) + ". Per-layout DOM calls: " + numberText(dom) + ". First-time search queries: " + numberText(search) + ".",
         (status, nodes, dom, search, percent) => (status ? tr(status, percent) + " " : "") + "Số nút lọc ở gốc: " + numberText(nodes) + ". Số lần gọi DOM trên từng bàn: " + numberText(dom) + ". Số truy vấn lần đầu khi tìm kiếm tiếp: " + numberText(search) + "."
@@ -290,17 +312,18 @@ const messages = {
     [ApiError.SolverOrder]: ["ShapeSolver 算法无效", "Invalid ShapeSolver algorithm.", "Thuật toán ShapeSolver không hợp lệ."],
     [ApiError.AnalysisExpired]: ["计算上下文已失效", "The analysis context has expired.", "Phiên phân tích đã hết hiệu lực."],
     [ApiError.CellIndex]: ["格子编号无效", "Invalid cell index.", "Chỉ số ô không hợp lệ."],
-    [ApiError.IoeBeginner]: ["IOE 分析只支持初级盘面", "IOE analysis is available for beginner boards only.", "Phân tích IOE chỉ hỗ trợ bàn độ khó Dễ."],
-    [ApiError.IoeClicks]: ["累计点击数无效", "Invalid total click count.", "Tổng lượt bấm không hợp lệ."],
-    [ApiError.IoeMissingClicks]: ["已揭开的盘面至少有一次点击", "A board with open cells needs at least one click.", "Bàn có ô đã mở phải có ít nhất một lượt bấm."],
+    [ApiError.ThrPBeginner]: ["ThrP 分析只支持初级盘面", "ThrP analysis is available for beginner boards only.", "Phân tích ThrP chỉ hỗ trợ bàn độ khó Dễ."],
+    [ApiError.ThrPClicks]: ["累计点击数无效", "Invalid total click count.", "Tổng lượt bấm không hợp lệ."],
+    [ApiError.ThrPMissingClicks]: ["已揭开的盘面至少有一次点击", "A board with open cells needs at least one click.", "Bàn có ô đã mở phải có ít nhất một lượt bấm."],
     [ApiError.PlayerFlags]: ["玩家旗数据无效", "Invalid player flag data.", "Dữ liệu cờ của người chơi không hợp lệ."],
-    [ApiError.IoeCandidateLimit]: ["根筛候选摆法上限无效", "Invalid root candidate layout limit.", "Giới hạn số cách bố trí khi lọc ở gốc không hợp lệ."],
-    [ApiError.IoeRootMemoryLimit]: ["根筛前沿表内存上限无效", "Invalid root frontier memory limit.", "Giới hạn bộ nhớ bảng biên khi lọc ở gốc không hợp lệ."],
-    [ApiError.IoeMinPercent]: ["最低 IOE 百分比须为正整数", "Enter a positive whole percentage for minimum IOE.", "Nhập phần trăm IOE tối thiểu là số nguyên dương."],
-    [ApiError.IoeDomLimit]: ["IOE 后续搜索首次查询上限无效", "Invalid IOE search first-time query limit.", "Giới hạn số truy vấn lần đầu khi tìm kiếm tiếp không hợp lệ."],
-    [ApiError.IoeFlagOnOpen]: ["已揭格上不能有玩家旗", "An open cell cannot have a player flag.", "Không thể cắm cờ trên ô đã mở."],
-    [ApiError.IoeUnsolvable]: ["IOE 盘面无解", "This board has no solution for IOE analysis.", "Bàn chơi này không có lời giải cho phân tích IOE."],
-    [ApiError.EffThreshold]: ["最低 ZNE 请填正数", "Enter a positive minimum ZNE.", "Nhập ZNE tối thiểu là một số dương."],
+    [ApiError.ThrPCandidateLimit]: ["根筛候选摆法上限无效", "Invalid root candidate layout limit.", "Giới hạn số cách bố trí khi lọc ở gốc không hợp lệ."],
+    [ApiError.ThrPRootMemoryLimit]: ["根筛前沿表内存上限无效", "Invalid root frontier memory limit.", "Giới hạn bộ nhớ bảng biên khi lọc ở gốc không hợp lệ."],
+    [ApiError.ThrPMinPercent]: ["最低 ThrP 百分比须为正整数", "Enter a positive whole percentage for minimum ThrP.", "Nhập phần trăm ThrP tối thiểu là số nguyên dương."],
+    [ApiError.ThrPFallback]: ["ThrP 回退策略无效", "Invalid ThrP fallback solver.", "Thuật toán dự phòng ThrP không hợp lệ."],
+    [ApiError.ThrPDomLimit]: ["ThrP 后续搜索首次查询上限无效", "Invalid ThrP search first-time query limit.", "Giới hạn số truy vấn lần đầu khi tìm kiếm tiếp không hợp lệ."],
+    [ApiError.ThrPFlagOnOpen]: ["已揭格上不能有玩家旗", "An open cell cannot have a player flag.", "Không thể cắm cờ trên ô đã mở."],
+    [ApiError.ThrPUnsolvable]: ["ThrP 盘面无解", "This board has no solution for ThrP analysis.", "Bàn chơi này không có lời giải cho phân tích ThrP."],
+    [ApiError.EffThreshold]: ["最低 ZNT 请填正数", "Enter a positive minimum ZNT.", "Nhập ZNT tối thiểu là một số dương."],
     [ApiError.Seed]: ["开局种子无效", "Invalid seed.", "Seed khởi tạo không hợp lệ."],
     [ApiError.Minefield]: ["真实雷盘数据无效", "Invalid mine layout data.", "Dữ liệu vị trí mìn không hợp lệ."],
     [ApiError.MineCount]: ["真实雷盘与总雷数不符", "The mine layout does not match the total mine count.", "Dữ liệu vị trí mìn không khớp với tổng số mìn."],
