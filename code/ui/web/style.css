@@ -101,7 +101,7 @@ dialog::backdrop { background: #17203366; }
 #board-export-status:empty { display: none; }
 .settings-body { min-width: 0; margin: 0; padding: 12px 20px 0; border: 0; }
 .settings-tabs { display: flex; flex-wrap: wrap; }
-.settings-tab { padding: 7px clamp(6px, 2vw, 12px); color: var(--muted); border-bottom: 2px solid transparent; cursor: pointer; text-align: center; }
+.settings-tab { padding: 7px clamp(4px, 1vw, 8px); color: var(--muted); border-bottom: 2px solid transparent; cursor: pointer; text-align: center; white-space: nowrap; }
 .settings-category-radio:checked + .settings-tab { color: var(--accent); border-color: var(--accent); font-weight: 650; }
 .settings-panels { min-width: 0; padding: 16px 0; border-top: 1px solid var(--line); }
 .settings-panel { display: none; gap: 8px; }
