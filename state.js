@@ -41,7 +41,7 @@ const searchDepth = document.getElementById("search-depth");
 const boardCountRow = document.getElementById("board-count-row");
 const boardCount = document.getElementById("board-count");
 const analysisRecommendation = document.getElementById("analysis-recommendation");
-const ioeResultPanel = document.getElementById("ioe-result");
+const thrpResultPanel = document.getElementById("thrp-result");
 let mode = "play";
 let playState = null;
 let analysisState = null;
@@ -59,8 +59,8 @@ let probabilityUpdateQueue = Promise.resolve();
 let probabilityRevision = 0;
 let probabilityPending = false;
 let operationBusy = false;
-let ioeController = null;
-let ioeMove = null;
+let thrpController = null;
+let thrpMove = null;
 let detailData = null;
 const searchButton = document.getElementById("anytime-search");
 const searchHistory = document.getElementById("anytime-search-history");
@@ -144,8 +144,8 @@ async function readEventStream(response, update, signal) {
     }
 }
 
-async function analyzeIoeWithProgress(fields, update, signal) {
-    const path = "/api/analyze-ioe/stream";
+async function analyzeThrPWithProgress(fields, update, signal) {
+    const path = "/api/analyze-thrp/stream";
     let result;
     if (!token) {
         result = await wasmRequest(path, fields, update, signal);
@@ -162,7 +162,7 @@ async function analyzeIoeWithProgress(fields, update, signal) {
         }
     }
     signal.throwIfAborted();
-    if (!result) throw new UiError("ioeDisconnected");
+    if (!result) throw new UiError("thrpDisconnected");
     return requireApiSuccess(result);
 }
 
