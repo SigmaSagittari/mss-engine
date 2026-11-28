@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -303,7 +303,7 @@
                         <select id="language">
                             <button type="button"><selectedcontent></selectedcontent></button>
                             <option value="zh-CN" lang="zh-CN">汉语<span class="language-flag" data-flag="cn" aria-hidden="true"></span></option>
-                            <option value="en" lang="en">english<span class="language-flag" data-flag="gb" aria-hidden="true"></span></option>
+                            <option value="en" lang="en" selected>english<span class="language-flag" data-flag="gb" aria-hidden="true"></span></option>
                             <option value="vi" lang="vi">Tiếng Việt<span class="language-flag" data-flag="vn" aria-hidden="true"></span></option>
                         </select>
                     </label>
@@ -312,7 +312,12 @@
                     <div class="settings-row"><span data-i18n="buildTime"></span><span id="build-time">Nov 28 2026 20:47:02</span></div>
                     <section class="settings-group">
                         <h3 data-i18n="acknowledgements"></h3>
-                        <ul class="settings-acknowledgements"><li data-i18n="ackChatgpt"></li><li data-i18n="ackGemini"></li><li data-i18n="ackDom"></li><li data-i18n="ackDavid"></li></ul>
+                        <ul class="settings-acknowledgements">
+                            <li><a href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">chatGPT</a><span data-i18n="ackChatgpt"></span></li>
+                            <li><a href="https://gemini.google.com/" target="_blank" rel="noopener noreferrer">gemini</a><span data-i18n="ackGemini"></span></li>
+                            <li><a href="https://github.com/clmpk/min-clicks" target="_blank" rel="noopener noreferrer">DOM</a><span data-i18n="ackDom"></span></li>
+                            <li><a href="https://davidnhill.github.io/JSMinesweeper/index.html" target="_blank" rel="noopener noreferrer">davidhill Solver</a><span data-i18n="ackDavid"></span></li>
+                        </ul>
                     </section>
                 </section>
             </div>

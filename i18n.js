@@ -179,10 +179,10 @@ const messages = {
     riskEventTip: ["计算长期风险时，优先计入最可能发生的情况。", "Start with the most likely events when calculating long-term risk.", "Ưu tiên các sự kiện có khả năng xảy ra cao nhất khi tính rủi ro dài hạn."],
     probabilitySolver: ["概率求解器", "Probability solver", "Bộ giải xác suất"],
     solverOrderTip: ["autoSA 会为复杂局面多试几种计算顺序，算出的雷率相同。", "autoSA tries more evaluation orders for complex boards and returns the same mine probabilities.", "autoSA thử thêm thứ tự tính toán cho bàn phức tạp và cho cùng xác suất có mìn."],
-    ackChatgpt: ["chatGPT，帮我实现所有代码，编写了所有的 BUG。", "chatGPT, for helping me implement all the code and writing all the BUGs.", "chatGPT, giúp tôi triển khai toàn bộ mã và viết ra tất cả các BUG."],
-    ackGemini: ["gemini，打回 GPT 的所有胡说八道，使项目遵从我原本的设计。", "gemini, for rejecting all of GPT's nonsense and keeping the project faithful to my original design.", "gemini, bác bỏ mọi lời nói nhảm của GPT, giúp dự án tuân theo thiết kế ban đầu của tôi."],
-    ackDom: ["DOM，完成了 Zini-ThrP Algo 的最后一环，使用了很有启发式的 dp。", "DOM, for completing the final piece of the Zini-ThrP algorithm with an insightful dynamic programming approach.", "DOM, vì đã hoàn thiện phần cuối của thuật toán Zini-ThrP bằng một cách quy hoạch động rất gợi mở."],
-    ackDavid: ["davidhill Solver，我的几乎所有工作都基于此，给予了巨大的启发。", "davidhill Solver, for inspiring and serving as the basis of nearly all my work.", "davidhill Solver, vì đã truyền cảm hứng và là nền tảng cho gần như toàn bộ công việc của tôi."],
+    ackChatgpt: ["，帮我实现所有代码，编写了所有的 BUG。", ", for helping me implement all the code and writing all the BUGs.", ", giúp tôi triển khai toàn bộ mã và viết ra tất cả các BUG."],
+    ackGemini: ["，打回 GPT 的所有胡说八道，使项目遵从我原本的设计。", ", for rejecting all of GPT's nonsense and keeping the project faithful to my original design.", ", bác bỏ mọi lời nói nhảm của GPT, giúp dự án tuân theo thiết kế ban đầu của tôi."],
+    ackDom: ["，完成了 Zini-ThrP Algo 的最后一环，使用了很有启发式的 dp。", ", for completing the final piece of the Zini-ThrP algorithm with an insightful dynamic programming approach.", ", vì đã hoàn thiện phần cuối của thuật toán Zini-ThrP bằng một cách quy hoạch động rất gợi mở."],
+    ackDavid: ["，我的几乎所有工作都基于此，给予了巨大的启发。", ", for inspiring and serving as the basis of nearly all my work.", ", vì đã truyền cảm hứng và là nền tảng cho gần như toàn bộ công việc của tôi."],
 
     httpFailed: [status => "请求失败（HTTP " + status + "）。", status => "Request failed (HTTP " + status + ").", status => "Yêu cầu thất bại (HTTP " + status + ")."],
     requestFailed: ["请求失败。", "Request failed.", "Yêu cầu thất bại."],
@@ -342,7 +342,7 @@ const messages = {
 const translatedText = new Map();
 const translatedAttributes = ["aria-label", "title", "placeholder"];
 const localeIndex = { "zh-CN": 0, en: 1, vi: 2 };
-let locale = "zh-CN";
+let locale = "en";
 
 function tr(key, ...args) {
     const entry = messages[key][localeIndex[locale]];
