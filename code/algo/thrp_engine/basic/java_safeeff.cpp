@@ -88,7 +88,7 @@ void JavaSafeEff::findChords(const ObservedBoard::Result &board, const DynamicBi
     });
 }
 
-void JavaSafeEff::orderClears(const ObservedBoard::Result &marked, const Position::Result &position, const Position::Pool &positions,
+void JavaSafeEff::orderClears(const ObservedBoard::Result &marked, const Position::State &position, const Position::Pool &positions,
                               const Position::ProbabilityResult &probability, const DynamicBitset &flags,
                               const vector<CellId> &clears, vector<char> &nonzero, vector<CellId> &candidates) {
     using Cell = ObservedBoard::CellState;
@@ -156,7 +156,7 @@ int JavaSafeEff::secondGain(const ObservedBoard::Result &board, const DynamicBit
     return gain;
 }
 
-JavaSafeEff::Move JavaSafeEff::score(const ObservedBoard::Result &board, const DynamicBitset &flags, const Position::Result &counted,
+JavaSafeEff::Move JavaSafeEff::score(const ObservedBoard::Result &board, const DynamicBitset &flags, const Position::State &counted,
                             const Position::Pool &positions, const Position::ProbabilityResult &probability, CellId firstClear,
                             const vector<Chord> &chords, const vector<char> &nonzero, const vector<CellId> &candidates) {
     using Cell = ObservedBoard::CellState;
@@ -233,7 +233,7 @@ JavaSafeEff::Move JavaSafeEff::chord(const ObservedBoard::Result &board, const D
     return Move(Move::Kind::Chord, cell, addFlags);
 }
 
-JavaSafeEff::Move JavaSafeEff::analyze(const Position::Result &position, const Position::Pool &positions,
+JavaSafeEff::Move JavaSafeEff::analyze(const Position::State &position, const Position::Pool &positions,
                               const Position::ProbabilityResult &probability, const DynamicBitset &flags) {
     using Cell = ObservedBoard::CellState;
     Workspace &workspace = getWorkspace();
@@ -300,7 +300,7 @@ JavaSafeEff::Move JavaSafeEff::analyze(const Position::Result &position, const P
         counted.cells.resize(rows + 1 + (extra + cols - 1) / cols, cols, Cell::ForcedSafe);
         std::copy_n(marked.cells[0], size, counted.cells[0]);
         std::fill_n(counted.cells[rows + 1], extra, Cell::Hidden);
-        Position::Result padded = Position().analyze(counted, storage, position.config());
+        Position::State padded = Position().analyze(counted, storage, position.config());
         const Position::ProbabilityResult adjusted = Position().analyzeProbability(padded, storage);
         move = score(marked, flags, padded, storage, adjusted, clears[0], chords, nonzero, candidates);
         storage.clear();

@@ -1,12 +1,11 @@
 #pragma once
 
-#include "test/cases.h"
+#include "test/benchmark/performance.h"
 
 namespace test {
 
 inline void harness() {
-    cases::thrpGroupOrder();
-    cases::lowRiskPerformance();
+    benchmark::lowRiskPerformance();
 }
 
 } // 命名空间 test

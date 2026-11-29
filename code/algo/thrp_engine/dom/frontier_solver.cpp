@@ -417,7 +417,7 @@ int FrontierSolver::compute(const ClickGraph &model, int allowance) {
     Dominance dominance;
     const int q = (int)model.candidates.size;
     const bool bounded = allowance < model.three_bv();
-    // 活跃因子来自当前线及相邻两线，每线至多 16 格。
+    // ThrPDom 的扫掠次序把同时活跃的因子限制在一个字内。
     assert_(factors.slotCount <= 64, "DOM 活跃因子超过一个字");
     uint64_t (&flagMember)[maxCells] = workspace.factors.flagMember;
     uint64_t (&baseMember)[maxCells] = workspace.factors.baseMember;

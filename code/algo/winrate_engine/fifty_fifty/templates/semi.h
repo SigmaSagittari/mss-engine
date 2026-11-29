@@ -9,7 +9,7 @@ enum class FiftyFiftyKind;
 
 struct TemplateSemi {
     // templates 已按所需目录前缀编译；输出按格号升序，存在 Forced 时只返回 Forced 格。
-    FiftyFiftyKind detect(vector<ObservedBoard::CellId> &cells, const Position::Result &position,
+    FiftyFiftyKind detect(vector<ObservedBoard::CellId> &cells, const Position::State &position,
                       const Position::ProbabilityResult &probability, const Probability::Pool &probabilities,
                       const FiftyFiftyData::Pool &templates);
 

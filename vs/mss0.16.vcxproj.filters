@@ -451,6 +451,9 @@
     <ClInclude Include="..\code\test\benchmark\performance.h">
       <Filter>test\benchmark</Filter>
     </ClInclude>
+    <ClInclude Include="..\code\test\correctness\README.h">
+      <Filter>test\correctness</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <Filter Include="test">
@@ -458,6 +461,9 @@
     </Filter>
     <Filter Include="test\benchmark">
       <UniqueIdentifier>{3345C6D7-DDA6-460C-9B4B-098D5B7F85D5}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="test\correctness">
+      <UniqueIdentifier>{6F0A4C1E-2D3E-4CBF-9A32-3C8BDB9DB64C}</UniqueIdentifier>
     </Filter>
   </ItemGroup>
   <ItemGroup>

@@ -18,6 +18,7 @@
 #include "algo/thrp_engine/thrp.h"
 #include "algo/thrp_engine/effboard_finder/eff_opening.h"
 #include "algo/winrate_engine/fifty_fifty/templates/long_term_risk.h"
+#include "core/algorithm/neighbors.h"
 #include "core/algorithm/rng.h"
 #include "core/config.h"
 #include "core/assert.h"
@@ -51,15 +52,21 @@ struct Session::Analysis {
         : id(id), positions(suggestions.combinations), checked(Position().analyzeChecked(board, positions, config, positions.probabilities)) {}
     ~Analysis() { suggestions.clear(positions); }
 
-    bool matches(const ObservedBoard::Result &board) const {
-        const ObservedBoard::Result &cached = checked.result.board;
+    bool matches(const ObservedBoard::Result &board, const Position::Config &config) const {
+        const ShapeSolver::Config &cachedConfig = checked.state.config().shapeSolver;
+        const ShapeSolver::Config &requested = config.shapeSolver;
+        // 退火参数由同一个 Session 持有，解析配置时只选择是否借用它。
+        if (cachedConfig.graphThreshold != requested.graphThreshold || cachedConfig.order != requested.order
+            || cachedConfig.window3Threshold != requested.window3Threshold || cachedConfig.sa != requested.sa)
+            return false;
+        const ObservedBoard::Result &cached = checked.state.board;
         const int rows = board.cells.rows(), cols = board.cells.cols();
         return cached.totalMines == board.totalMines && cached.cells.rows() == rows && cached.cells.cols() == cols
             && std::equal(board.cells[0], board.cells[0] + rows * cols, cached.cells[0]);
     }
 
     long double mineProbability(ObservedBoard::CellId cell) {
-        Position::Result &position = checked.result;
+        Position::State &position = checked.state;
         const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
         return Probability().mineProbability(probability.boxes, positions.probabilities, cell, position.board, position.basic, position.structure);
     }
@@ -69,26 +76,23 @@ struct Session::SearchTask {
     std::unique_ptr<Analysis> analysis;
     AnytimeSearch::Config config;
     const long long nodeLimit;
-    vector<ObservedBoard::CellId> safe;
     long double layouts;
     AnytimeSearch::Result result;
     SuggestResult::Details details;
     SuggestResult initialized;
 
-    SearchTask(std::unique_ptr<Analysis> &source, const Config &settings, const vector<ObservedBoard::CellId> &targets,
-               const vector<ObservedBoard::CellId> &safe)
-        : analysis(source.release()), config(settings.anytime), nodeLimit(settings.anytime.nodeLimit), safe(safe),
-          layouts(Position().analyzeProbability(analysis->checked.result, analysis->positions).totalWays),
+    SearchTask(std::unique_ptr<Analysis> &source, const Config &settings, const vector<ObservedBoard::CellId> &targets)
+        : analysis(source.release()), config(settings.anytime), nodeLimit(settings.anytime.nodeLimit),
+          layouts(analysis->checked.totalWays), result(analysis->checked.state.remainingSafe()),
           initialized(initialize(settings, targets)) {
         if (initialized.engine == SuggestResult::Engine::BruteForce) result.nodes = initialized.nodes;
     }
 
     SuggestResult initialize(const Config &settings, const vector<ObservedBoard::CellId> &targets) {
         config.nodeLimit = 0;
-        const MovePolicy::Config::Guess guess{settings.anytime.selection.filter, settings.anytime.selection.exchange, settings.longTermRisk,
-                                             {settings.fiftyFifty.prefix, settings.longTermRisk ? &settings.fiftyFifty.eventLimit : nullptr, 100, 1}, &config};
+        const MovePolicy::Config::Guess guess{{settings.fiftyFifty.prefix, settings.longTermRisk ? &settings.fiftyFifty.eventLimit : nullptr, 100, 1}, &config};
         const MovePolicy::Config policy{MovePolicy::Algorithm::Anytime, &guess, settings.brute.limit != 0 ? &settings.brute : nullptr};
-        return MovePolicy().suggest(analysis->checked.result, analysis->positions, policy, analysis->suggestions, targets, result, details);
+        return MovePolicy().suggest(analysis->checked.state, analysis->positions, policy, analysis->suggestions, targets, result, details);
     }
 
     bool limitReached() const {
@@ -97,7 +101,7 @@ struct Session::SearchTask {
 
     void step(long long batch) {
         config.nodeLimit = nodeLimit == -1 ? batch : (std::min)(nodeLimit - result.nodes, batch);
-        AnytimeSearch().update(result, analysis->checked.result, analysis->positions, config, analysis->suggestions.anytime, details);
+        AnytimeSearch().update(result, analysis->checked.state, analysis->positions, config, analysis->suggestions.anytime, details);
     }
 };
 
@@ -254,14 +258,17 @@ std::string Session::error(Error code) const {
     return "{\"ok\":false,\"errorCode\":" + std::to_string((int)code) + "}";
 }
 
-bool Session::parseOrderAlgo(const std::vector<FormField> &fields, ShapeSolverConfig::Order &algo) {
+bool Session::parsePositionConfig(const std::vector<FormField> &fields, Position::Config &config) {
     const std::string name = formFieldText(fields, "algo");
+    ShapeSolverConfig::Order algo;
     if (name == "auto")
         algo = ShapeSolverConfig::Order::Auto;
     else if (name == "autoSA")
         algo = ShapeSolverConfig::Order::AutoSA;
     else
         return false;
+    config.shapeSolver.order = algo;
+    config.shapeSolver.sa = algo == ShapeSolverConfig::Order::AutoSA ? &config_.annealing : nullptr;
     return true;
 }
 
@@ -332,8 +339,8 @@ ObservedBoard::Result Session::decodeBoardCells(int rows, int cols, int mines, c
 }
 
 bool Session::createAnalysis(const std::vector<FormField> &fields, std::unique_ptr<Analysis> &analysis, std::string &response, bool reuseThrP) {
-    ShapeSolverConfig::Order algo;
-    if (!parseOrderAlgo(fields, algo)) {
+    Position::Config config = config_.position;
+    if (!parsePositionConfig(fields, config)) {
         response = error(Error::SolverOrder);
         return false;
     }
@@ -341,14 +348,10 @@ bool Session::createAnalysis(const std::vector<FormField> &fields, std::unique_p
     std::string cells;
     if (!parseBoard(fields, rows, cols, mines, cells, response))
         return false;
-    Position::Config config = config_.game;
-    config.shapeSolver.order = algo;
-    config.shapeSolver.sa = algo == ShapeSolverConfig::Order::AutoSA ? &config_.annealing : nullptr;
     const ObservedBoard::Result board = decodeBoardCells(rows, cols, mines, cells);
-    if (reuseThrP && thrpAnalysis_ && thrpAnalysis_->matches(board)) {
+    if (reuseThrP && thrpAnalysis_ && thrpAnalysis_->matches(board, config))
         analysis.reset(thrpAnalysis_.release());
-        analysis->checked.result.setShapeSolverConfig(config.shapeSolver);
-    } else
+    else
         analysis.reset(new Analysis(nextAnalysis_++, config, board));
     // 人工快照的局部检查和全盘存在性检查由 Position 构造完成，只在输入边界读取一次。
     const Position::CheckError checked = analysis->checked.error;
@@ -367,7 +370,7 @@ std::string Session::candidateCountJson(long double layoutCount) const {
     return quoteJsonString(count.str());
 }
 
-void Session::writeProbabilitiesJson(std::ostream &responseJson, const Position::Result &position, const Probability::BoxResult &boxes, const Probability::Pool &probabilities) const {
+void Session::writeProbabilitiesJson(std::ostream &responseJson, const Position::State &position, const Probability::BoxResult &boxes, const Probability::Pool &probabilities) const {
     const ObservedBoard::Result &board = position.board;
     responseJson << std::setprecision(18) << ",\"probabilities\":[";
     for (int row = 0; row < board.cells.rows(); ++row)
@@ -379,7 +382,7 @@ void Session::writeProbabilitiesJson(std::ostream &responseJson, const Position:
     responseJson << ']';
 }
 
-void Session::writeHighlightJson(std::ostream &responseJson, Position::Result &position, Position::Pool &positions, const std::string &highlight) const {
+void Session::writeHighlightJson(std::ostream &responseJson, Position::State &position, Position::Pool &positions, const std::string &highlight) const {
     if (highlight != "structureInstances" && highlight != "logicComponents") return;
     const Structure::Pool::Instances &instances = positions.structure.instances;
     auto writeCell = [&](ObservedBoard::CellId cell, bool &first) {
@@ -456,7 +459,7 @@ std::string Session::analyze(const std::vector<FormField> &fields) {
         if (!parseInteger(idText, id) || !analysis_ || id != analysis_->id)
             return error(Error::AnalysisExpired);
     }
-    Position::Result &position = analysis_->checked.result;
+    Position::State &position = analysis_->checked.state;
     Position::Pool &positions = analysis_->positions;
     std::ostringstream result;
     result << "{\"ok\":true,\"analysisId\":" << analysis_->id;
@@ -532,13 +535,18 @@ std::string Session::analyzeThrP(const std::string &body, const std::function<vo
     std::string cells;
     if (!parseBoard(fields, rows, cols, mines, cells, response))
         return response;
-    if (rows != 9 || cols != 9 || mines != 10)
-        return error(Error::ThrPBeginner);
+    const bool canBrute = rows * cols <= ThrPBoard::maxCells;
+    Position::Config positionConfig = config_.position;
+    if (!parsePositionConfig(fields, positionConfig))
+        return error(Error::SolverOrder);
     int clicks;
-    if (!parseInteger(formFieldText(fields, "clicks"), clicks) || clicks < 0)
-        return error(Error::ThrPClicks);
-    if (clicks == 0 && cells.find_first_of("012345678") != std::string::npos)
-        return error(Error::ThrPMissingClicks);
+    const std::string clicksText = formFieldText(fields, "clicks");
+    if (canBrute || !clicksText.empty()) {
+        if (!parseInteger(clicksText, clicks) || clicks < 0)
+            return error(Error::ThrPClicks);
+        if (clicks == 0 && cells.find_first_of("012345678") != std::string::npos)
+            return error(Error::ThrPMissingClicks);
+    }
     const std::string mask = formFieldText(fields, "playerFlags");
     if (mask.size() != cells.size() || mask.find_first_not_of("01") != std::string::npos)
         return error(Error::PlayerFlags);
@@ -558,12 +566,9 @@ std::string Session::analyzeThrP(const std::string &body, const std::function<vo
         return error(Error::ThrPDomLimit);
     if ((!minThrPText.empty() && !parseInteger(minThrPText, minThrPPercent)) || minThrPPercent < 1)
         return error(Error::ThrPMinPercent);
-    ThrPCells playerFlags;
-    for (int cell = 0; cell < rows * cols; ++cell) {
+    for (int cell = 0; cell < rows * cols; ++cell)
         if (mask[cell] == '1' && cells[cell] >= '0' && cells[cell] <= '8')
             return error(Error::ThrPFlagOnOpen);
-        if (mask[cell] == '1') playerFlags.set(cell);
-    }
     std::chrono::steady_clock::time_point nextUpdate = std::chrono::steady_clock::now();
     auto report = [&](const ThrP::Progress &state) {
         const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
@@ -581,27 +586,30 @@ std::string Session::analyzeThrP(const std::string &body, const std::function<vo
     const std::uint64_t frontierBytes = rootMemoryMiB * std::uint64_t{1024} * 1024;
     const bool stopAfterProof = formFieldText(fields, "stopAfterProof") == "true";
     const bool useCeff = formFieldText(fields, "useCeff") == "true";
-    ThrP::Fallback fallback = ThrP::Fallback::None;
-    const std::string fallbackText = formFieldText(fields, "fallback");
-    if (fallbackText == "javaSafeEff") fallback = ThrP::Fallback::JavaSafeEff;
-    else if (!fallbackText.empty() && fallbackText != "none") return error(Error::ThrPFallback);
-    const ThrP::Config config{{(size_t)candidateLimit, frontierBytes, minThrPPercent}, (size_t)domLimit, stopAfterProof, useCeff, fallback};
+    const ThrP::Config config{{(size_t)candidateLimit, frontierBytes, minThrPPercent}, (size_t)domLimit, stopAfterProof, useCeff, ThrP::Fallback::JavaSafeEff};
     const ObservedBoard::Result board = decodeBoardCells(rows, cols, mines, cells);
     Analysis *root = analysis_.get();
-    if (!root || !root->matches(board)) {
-        if (!thrpAnalysis_ || !thrpAnalysis_->matches(board))
-            thrpAnalysis_.reset(new Analysis(nextAnalysis_++, ThrP::defaultPositionConfig, board));
+    if (!root || !root->matches(board, positionConfig)) {
+        if (!thrpAnalysis_ || !thrpAnalysis_->matches(board, positionConfig))
+            thrpAnalysis_.reset(new Analysis(nextAnalysis_++, positionConfig, board));
         root = thrpAnalysis_.get();
     }
-    const ThrP::Result analysis = ThrP().analyze(root->checked, root->positions, playerFlags, clicks, config,
-        publish ? ThrPObserver<ThrP::Progress>(report) : ThrPObserver<ThrP::Progress>{});
-    if (analysis.status == ThrP::Status::InvalidBoard)
+    if (root->checked.error != Position::CheckError::None)
         return error(Error::ThrPUnsolvable);
+    DynamicBitset playerFlags;
+    playerFlags.resize(rows * cols);
+    for (int cell = 0; cell < rows * cols; ++cell)
+        if (mask[cell] == '1') playerFlags.set(cell);
+    const ThrP::Result analysis = canBrute
+        ? ThrP().analyze(root->checked.state, root->positions, playerFlags, clicks, config,
+                         publish ? ThrPObserver<ThrP::Progress>(report) : ThrPObserver<ThrP::Progress>{})
+        : ThrP().analyzeUnsupported(root->checked.state, root->positions, playerFlags, config.fallback);
     std::ostringstream result;
     result << std::setprecision(18) << "{\"ok\":true,\"status\":" << (int)analysis.status
            << ",\"reason\":" << (int)analysis.reason << ",\"engine\":" << (int)analysis.engine
            << ",\"minThrPPercent\":" << minThrPPercent;
-    if (analysis.status != ThrP::Status::ProofOnly) result << ",\"candidateCount\":" << analysis.legal;
+    if (analysis.status == ThrP::Status::UnsupportedBoard) result << ",\"candidateCount\":" << candidateCountJson(analysis.legal);
+    else if (analysis.status != ThrP::Status::ProofOnly) result << ",\"candidateCount\":" << analysis.legal;
     if (analysis.status == ThrP::Status::Exact || analysis.status == ThrP::Status::QueryLimit) {
         result << ",\"rootEligible\":" << analysis.eligible << ",\"wins\":" << analysis.strategy.won
                << ",\"completedLayouts\":" << analysis.strategy.completed
@@ -613,7 +621,7 @@ std::string Session::analyzeThrP(const std::string &body, const std::function<vo
         result << ",\"winningThrP\":[";
         for (size_t i = 0; i < analysis.strategy.distribution.size; ++i) {
             if (i != 0) result << ',';
-            const ThrPStrategy::Result::Ratio &entry = analysis.strategy.distribution[i];
+            const ThrPStrategyResult::Ratio &entry = analysis.strategy.distribution[i];
             result << '[' << entry.numerator << ',' << entry.denominator << ",[";
             for (std::size_t j = 0; j < entry.won.count; ++j) {
                 if (j != 0) result << ',';
@@ -628,12 +636,15 @@ std::string Session::analyzeThrP(const std::string &body, const std::function<vo
     if (move.kind == ThrPMove::Kind::None) {
         result << "null";
     } else {
-        auto writeFlags = [&](const ThrPCells &flags) {
+        auto writeFlags = [&](std::uint8_t changes) {
+            if (!changes) return;
             bool first = true;
-            flags.forEachSetBit([&](int cell) {
+            int index = 0;
+            forEachAdjacent(move.cell / cols, move.cell % cols, rows, cols, [&](int y, int x) {
+                if (!(changes & (1U << index++))) return;
                 if (!first) result << ',';
                 first = false;
-                result << cell;
+                result << y * cols + x;
             });
         };
         result << "{\"kind\":" << (int)move.kind << ",\"cell\":" << move.cell << ",\"addFlags\":[";
@@ -771,8 +782,8 @@ std::string Session::playUntilNoSafe(const std::vector<FormField> &fields) {
     if (!parseBoard(fields, rows, cols, totalMines, cells, response))
         return response;
     ObservedBoard::Result board = decodeBoardCells(rows, cols, totalMines, cells);
-    ShapeSolverConfig::Order algo;
-    if (!parseOrderAlgo(fields, algo))
+    Position::Config config = config_.position;
+    if (!parsePositionConfig(fields, config))
         return error(Error::SolverOrder);
     const std::string mines = formFieldText(fields, "minefield");
     if ((int)mines.size() != rows * cols || mines.find_first_not_of("01") != std::string::npos)
@@ -785,9 +796,6 @@ std::string Session::playUntilNoSafe(const std::vector<FormField> &fields) {
     }
     if (count != board.totalMines)
         return error(Error::MineCount);
-    Position::Config config = config_.game;
-    config.shapeSolver.order = algo;
-    config.shapeSolver.sa = algo == ShapeSolverConfig::Order::AutoSA ? &config_.annealing : nullptr;
     Combination::Pool combinations;
     Game game(grid, ObservedBoard::Result(rows, cols, totalMines), config, combinations);
     vector<ObservedBoard::CellId> revealed;
@@ -808,7 +816,7 @@ std::string Session::playUntilNoSafe(const std::vector<FormField> &fields) {
     const std::string highlight = formFieldText(fields, "highlight");
     if ((includeProbabilities || !highlight.empty()) && game.state() == Game::State::Running) {
         Position::Pool positions(combinations);
-        Position::Result position = Position().analyze(played, positions, config);
+        Position::State position = Position().analyze(played, positions, config);
         if (includeProbabilities) {
             const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
             result << ",\"candidateCount\":" << candidateCountJson(probability.totalWays);
@@ -832,29 +840,40 @@ bool Session::startSearch(const std::string &body, std::string &response) {
     const std::string cells = formFieldText(fields, "cells");
     for (int cell = 0; cell < (int)cells.size(); ++cell)
         if (cells[cell] == 'G') targets.push_back(cell);
-    vector<ObservedBoard::CellId> safe;
-    for (int cell = 0; cell < (int)cells.size(); ++cell)
-        if ((cells[cell] == '?' || cells[cell] == 'G' || cells[cell] == 'S') && analysis->mineProbability(cell) == 0.0L)
-            safe.push_back(cell);
-    if (safe.size == 0)
-        for (int i = 0; i < (int)targets.size; ++i)
-            if (analysis->mineProbability(targets[i]) == 1.0L) { response = error(Error::SearchTargetMine); return false; }
     Config config = config_;
     if (!parseConfig(fields, config, response)) return false;
     if (targets.size != 0) config.anytime.width[0] = 0;
 #ifdef __EMSCRIPTEN__
+    searchTask_.reset(new SearchTask(analysis, config, targets));
+    if (searchTask_->initialized.reason == SuggestResult::Reason::TargetMine) {
+        searchTask_.reset();
+        response = error(Error::SearchTargetMine);
+        return false;
+    }
     searchRunning_ = true;
-    searchTask_.reset(new SearchTask(analysis, config, targets, safe));
 #else
+    // 有必雷目标时只可能直接返回全部必安或报错，须在发送事件流响应前完成。
+    for (int i = 0; i < (int)targets.size; ++i) {
+        if (analysis->mineProbability(targets[i]) != 1.0L) continue;
+        const SearchTask task(analysis, config, targets);
+        if (task.initialized.reason == SuggestResult::Reason::TargetMine) {
+            response = error(Error::SearchTargetMine);
+            return false;
+        }
+        const std::lock_guard<std::mutex> lock(searchMutex_);
+        searchRunning_ = true;
+        searchUpdate_ = searchUpdateJsonPrefix(task);
+        return true;
+    }
     {
         const std::lock_guard<std::mutex> lock(searchMutex_);
         searchRunning_ = true;
         searchUpdate_ = "{\"ok\":true,\"nodes\":0,\"completedDepth\":0,\"finished\":false,\"safe\":false,\"recommended\":-1,\"moves\":[]";
     }
     Analysis *source = analysis.release();
-    searchWorker_ = std::jthread([this, source, config, targets, safe](std::stop_token stop) {
+    searchWorker_ = std::jthread([this, source, config, targets](std::stop_token stop) {
         std::unique_ptr<Analysis> analysis(source);
-        SearchTask task(analysis, config, targets, safe);
+        SearchTask task(analysis, config, targets);
         auto publish = [&]() {
             const std::string update = searchUpdateJsonPrefix(task);
             const std::lock_guard<std::mutex> lock(searchMutex_);
@@ -879,21 +898,18 @@ std::string Session::searchUpdateJsonPrefix(const SearchTask &task) const {
     const AnytimeSearch::Pool &pool = task.analysis->suggestions.anytime;
     const AnytimeSearch::Result &result = task.result;
     const SuggestResult &initialized = task.initialized;
-    const vector<ObservedBoard::CellId> &safe = task.safe;
+    const bool safe = initialized.engine == SuggestResult::Engine::Safe;
     const bool exact = initialized.engine == SuggestResult::Engine::BruteForce;
+    const bool initial = safe || exact;
     const SuggestResult snapshot = result.snapshot(pool);
-    const ObservedBoard::CellId recommended = safe.size != 0 ? safe.data[0] : exact ? (initialized.suggest.size != 0 ? initialized.suggest.data[0] : -1) : result.recommended(pool);
+    const ObservedBoard::CellId recommended = initial ? (initialized.suggest.size != 0 ? initialized.suggest.data[0] : -1) : result.recommended(pool);
     std::ostringstream json;
-    const SuggestResult::Engine engine = exact ? SuggestResult::Engine::BruteForce : safe.size != 0 ? SuggestResult::Engine::Safe : SuggestResult::Engine::Anytime;
-    json << std::setprecision(18) << "{\"ok\":true,\"engine\":" << (int)engine << ",\"candidateCount\":" << candidateCountJson(task.layouts) << ",\"nodes\":" << result.nodes << ",\"completedDepth\":" << result.completedDepth << ",\"finished\":" << (result.finished ? "true" : "false") << ",\"limitReached\":" << (task.limitReached() ? "true" : "false") << ",\"safe\":" << (safe.size != 0 ? "true" : "false") << ",\"recommended\":" << recommended << ",\"moves\":[";
-    const int count = safe.size != 0 ? (int)safe.size : exact ? (int)initialized.candidates.size : (int)result.roots.count;
+    const SuggestResult::Engine engine = initial ? initialized.engine : SuggestResult::Engine::Anytime;
+    json << std::setprecision(18) << "{\"ok\":true,\"engine\":" << (int)engine << ",\"candidateCount\":" << candidateCountJson(task.layouts) << ",\"nodes\":" << result.nodes << ",\"completedDepth\":" << result.completedDepth << ",\"finished\":" << (result.finished ? "true" : "false") << ",\"limitReached\":" << (task.limitReached() ? "true" : "false") << ",\"safe\":" << (safe ? "true" : "false") << ",\"recommended\":" << recommended << ",\"moves\":[";
+    const int count = initial ? (int)initialized.candidates.size : (int)result.roots.count;
     for (int i = 0; i < count; ++i) {
         if (i != 0) json << ',';
-        if (safe.size != 0) {
-            json << "{\"cell\":" << safe.data[i] << ",\"depth\":0,\"value\":1,\"history\":[]}";
-            continue;
-        }
-        if (exact) {
+        if (initial) {
             const SuggestResult::Candidate &move = initialized.candidates.data[i];
             json << "{\"cell\":" << move.cell << ",\"depth\":0,\"value\":" << move.value << ",\"history\":[]}";
             continue;

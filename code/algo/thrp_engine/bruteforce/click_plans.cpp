@@ -7,8 +7,7 @@
 
 namespace mss {
 
-struct ThrPClickPlans::Workspace {
-    static constexpr int centers = 64;
+template <int Words> struct ThrPClickPlans<Words>::Workspace {
     struct Factors {
         std::uint64_t hits, flags, close, keep;
         int dense;
@@ -36,47 +35,63 @@ struct ThrPClickPlans::Workspace {
         int plans;
     };
 
+    struct Build {
+        struct Factor { Mask members; bool flag; };
+        struct Opening { Mask scope; int next; };
+
+        // 危险：省去整盘清零。build 最先填有效格的 index，再依次写入 center、factors、openings 的有效前缀；
+        // bits 对应的因子首次进入扫描时写入，仅在该因子有效时读取。
+        int center[Words * 64], index[Words * 64];
+        Factor factors[Words * 64];
+        Opening openings[Words * 64];
+        Mask bits[Words * 64];
+    } build;
+
+    // 危险：省去逐格清零，estimate 首次遇到对应中心时写入，仅读取本次 chordMask 置位的格。
+    std::uint16_t chordScratch[Words * 64];
+    // 危险：build 按扫描位置填入尚未处理的中心标签，仅本次扫描范围有效。
+    Mask label[maxCenters][maxCenters];
     vectorPool<Mask> contacts;
     vector<vectorPool<Mask>::vector> geometries;
     FlatHashTable<std::uint64_t, std::uint32_t> byContacts;
-    FlatHashTable<std::uint64_t, Geometry> transitions[centers];
-    FlatHashTable<MemoKey, std::uint32_t, MemoHash> nodes[centers];
-    FlatHashTable<MemoKey, int, MemoHash> failures[centers];
+    FlatHashTable<std::uint64_t, Geometry> transitions[maxCenters];
+    FlatHashTable<MemoKey, std::uint32_t, MemoHash> nodes[maxCenters];
+    FlatHashTable<MemoKey, int, MemoHash> failures[maxCenters];
     vector<Choice> choices;
     vector<Mask> rootChoices, projectedChoices;
-    vector<std::uint8_t> dense;
-    FlatHashTable<std::uint64_t, int> sparse[centers];
+    vector<std::uint16_t> dense;
+    FlatHashTable<std::uint64_t, int> sparse[maxCenters];
 };
 
-__declspec(noinline) ThrPClickPlans::Workspace &ThrPClickPlans::getWorkspace() {
+template <int Words> __declspec(noinline) ThrPClickPlans<Words>::Workspace &ThrPClickPlans<Words>::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }
 
-void ThrPClickPlans::Pool::clear() {
+template <int Words> void ThrPClickPlans<Words>::Pool::clear() {
     plans.data.size = components.data.size = regions.data.size = 0;
 }
 
-ThrPClickPlans::Result ThrPClickPlans::build(const ThrPStrategyBoard &layout, const ThrPView &root, int optimum, int budget, Pool &pool) {
+template <int Words> ThrPClickPlans<Words>::Result ThrPClickPlans<Words>::build(const ThrPGeometry<Words> &geometry, const ThrPStrategyBoard<Words> &layout, const ThrPView<Words> &root, int optimum, int budget, Pool &pool) {
     using Mask = std::uint64_t;
-    constexpr int cells = ThrPBoard::cells;
-    constexpr int capacity = Workspace::centers;
-    const ThrPCells *adjacent = ThrPBoard().neighbors();
-    const ThrPCells safe = ThrPCells(cells) & ~layout.mines;
-    const ThrPCells hidden = safe & ~root.revealed;
-    const ThrPCells wrong = safe & root.flags;
-    const ThrPCells uncoveredZeros = layout.zeros & hidden;
+    const int cells = geometry.board.cells;
+    constexpr int capacity = maxCenters;
+    const ThrPCells<Words> *adjacent = geometry.adjacent;
+    const ThrPCells<Words> safe = ThrPCells<Words>(cells) & ~layout.mines;
+    const ThrPCells<Words> hidden = safe & ~root.revealed;
+    const ThrPCells<Words> wrong = safe & root.flags;
+    const ThrPCells<Words> uncoveredZeros = layout.zeros & hidden;
     vectorPool<Plan> &plans = pool.plans;
-    vectorPool<ThrPCells> &components = pool.components;
+    vectorPool<ThrPCells<Words>> &components = pool.components;
     Result result{Coverage::Unavailable, pool.regions.push_back()};
 
-    auto expand = [&](const ThrPCells &set) {
-        ThrPCells neighbors;
+    auto expand = [&](const ThrPCells<Words> &set) {
+        ThrPCells<Words> neighbors;
         set.forEachSetBit([&](int cell) { neighbors |= adjacent[cell]; });
         return neighbors;
     };
-    auto connected = [&](ThrPCells &pending) {
-        ThrPCells component, frontier;
+    auto connected = [&](ThrPCells<Words> &pending) {
+        ThrPCells<Words> component, frontier;
         frontier.set(pending.firstSetBit());
         do {
             pending &= ~frontier;
@@ -86,11 +101,14 @@ ThrPClickPlans::Result ThrPClickPlans::build(const ThrPStrategyBoard &layout, co
         return component;
     };
 
-    const ThrPCells zeroBoundary = expand(layout.zeros);
+    const ThrPCells<Words> zeroBoundary = expand(layout.zeros);
     if ((wrong & (layout.zeros | zeroBoundary)).any() || (expand(layout.zeros & root.revealed) & hidden).any()) return result;
-    const ThrPCells independent = hidden & ~(layout.zeros | zeroBoundary);
+    const ThrPCells<Words> independent = hidden & ~(layout.zeros | zeroBoundary);
 
-    int center[cells], index[cells], count = 0;
+    Workspace &workspace = getWorkspace();
+    int (&center)[Words * 64] = workspace.build.center;
+    int (&index)[Words * 64] = workspace.build.index;
+    int count = 0;
     Mask anchored = 0;
     std::fill_n(index, cells, -1);
     (safe & ~layout.zeros).forEachSetBit([&](int cell) {
@@ -100,7 +118,7 @@ ThrPClickPlans::Result ThrPClickPlans::build(const ThrPStrategyBoard &layout, co
     });
     if (count > capacity) return result;
 
-    auto scope = [&](const ThrPCells &set) {
+    auto scope = [&](const ThrPCells<Words> &set) {
         Mask result = 0;
         set.forEachSetBit([&](int cell) { if (index[cell] >= 0) result |= Mask{1} << index[cell]; });
         return result;
@@ -108,10 +126,8 @@ ThrPClickPlans::Result ThrPClickPlans::build(const ThrPStrategyBoard &layout, co
     anchored = scope(root.revealed);
     int fixed = wrong.popcount();
 
-    struct Factor {
-        Mask members;
-        bool flag;
-    } factors[cells];
+    using Factor = typename Workspace::Build::Factor;
+    Factor (&factors)[Words * 64] = workspace.build.factors;
     int factorCount = 0;
     independent.forEachSetBit([&](int cell) {
         Mask members = scope(adjacent[cell]);
@@ -126,10 +142,7 @@ ThrPClickPlans::Result ThrPClickPlans::build(const ThrPStrategyBoard &layout, co
 
     Mask neighbors[capacity], introductions[capacity]{};
     for (int i = 0; i < count; ++i) neighbors[i] = scope(adjacent[center[i]]);
-    struct Opening {
-        Mask scope;
-        int next;
-    } openings[capacity];
+    typename Workspace::Build::Opening (&openings)[Words * 64] = workspace.build.openings;
     int firstOpening[capacity], openingCount = 0;
     std::fill_n(firstOpening, count, -1);
     auto addOpening = [&](Mask members) {
@@ -140,7 +153,7 @@ ThrPClickPlans::Result ThrPClickPlans::build(const ThrPStrategyBoard &layout, co
         for (Mask scan = members; scan; scan &= scan - 1) neighbors[std::countr_zero(scan)] |= members & ~(scan & (~scan + 1));
     };
 
-    ThrPCells zeros = uncoveredZeros;
+    ThrPCells<Words> zeros = uncoveredZeros;
     while (zeros.any()) {
         const Mask members = scope(expand(connected(zeros)));
         if (members) addOpening(members);
@@ -151,13 +164,13 @@ ThrPClickPlans::Result ThrPClickPlans::build(const ThrPStrategyBoard &layout, co
         --fixed;
     }
 
-    Workspace &workspace = getWorkspace();
     FlatHashTable<std::uint64_t, int> (&sparse)[capacity] = workspace.sparse;
-    Workspace::Factors layers[capacity]{};
-    Mask bits[cells], used = 0;
+    typename Workspace::Factors layers[capacity]{};
+    Mask (&bits)[Words * 64] = workspace.build.bits;
+    Mask used = 0;
     int denseSize = 0;
     for (int i = 0; i < count; ++i) {
-        Workspace::Factors &layer = layers[i];
+        typename Workspace::Factors &layer = layers[i];
         const int width = std::bit_width(used);
         layer.dense = width <= 14 ? denseSize : -1;
         if (layer.dense >= 0) denseSize += 1 << width;
@@ -185,16 +198,17 @@ ThrPClickPlans::Result ThrPClickPlans::build(const ThrPStrategyBoard &layout, co
         }
         layer.keep = used;
     }
-    vector<std::uint8_t> &dense = workspace.dense;
+    vector<std::uint16_t> &dense = workspace.dense;
+    constexpr std::uint16_t uncomputed = std::numeric_limits<std::uint16_t>::max();
     dense.resize(denseSize);
-    if (denseSize) std::fill_n(dense.data, denseSize, 255);
+    if (denseSize) std::fill_n(dense.data, denseSize, uncomputed);
     int lowerStates = 0;
     auto lower = [&](auto &self, int i, Mask hits) -> int {
         if (i == count) return 0;
-        const Workspace::Factors &here = layers[i];
+        const typename Workspace::Factors &here = layers[i];
         if (here.dense >= 0) {
             const int saved = dense[here.dense + hits];
-            if (saved != 255) return saved;
+            if (saved != uncomputed) return saved;
         } else if (const int *saved = sparse[i].find(hits)) return *saved;
         if (++lowerStates > 300000) return 0;
         const Mask covered = hits | here.hits;
@@ -209,7 +223,8 @@ ThrPClickPlans::Result ThrPClickPlans::build(const ThrPStrategyBoard &layout, co
     if (lowerStates > 300000) return result;
 
     // 下界把所有未处理中心都选上，因此只保留最宽松的分量数。
-    Mask label[capacity][capacity], scheduled[capacity]{};
+    Mask (&label)[capacity][capacity] = workspace.label;
+    Mask scheduled[capacity]{};
     for (int i = 0; i < count; ++i) {
         const Mask remaining = (Mask{1} << i) - 1;
         Mask unvisited = (count == capacity ? ~Mask{} : (Mask{1} << count) - 1) & ~remaining;
@@ -239,6 +254,11 @@ ThrPClickPlans::Result ThrPClickPlans::build(const ThrPStrategyBoard &layout, co
         int size;
 
         Frontier() : size(0) {}
+        bool append(Mask mask) {
+            if (size == capacity) return false;
+            contacts[size++] = mask;
+            return true;
+        }
     };
     auto connectionBound = [&](int step, const Frontier &in) {
         Mask merged[capacity];
@@ -261,7 +281,7 @@ ThrPClickPlans::Result ThrPClickPlans::build(const ThrPStrategyBoard &layout, co
     vectorPool<Mask> &contacts = workspace.contacts;
     vector<vectorPool<Mask>::vector> &geometries = workspace.geometries;
     FlatHashTable<std::uint64_t, std::uint32_t> &byContacts = workspace.byContacts;
-    FlatHashTable<std::uint64_t, Workspace::Geometry> (&transitions)[capacity] = workspace.transitions;
+    FlatHashTable<std::uint64_t, typename Workspace::Geometry> (&transitions)[capacity] = workspace.transitions;
     contacts.data.size = geometries.size = 0;
     geometries.push_back({0, 0});
     byContacts.clear();
@@ -286,37 +306,41 @@ ThrPClickPlans::Result ThrPClickPlans::build(const ThrPStrategyBoard &layout, co
         return id;
     };
 
-    auto advance = [&](int i, std::uint32_t id) {
-        if (const Workspace::Geometry *cached = transitions[i].find(id)) return *cached;
+    auto advance = [&](int i, std::uint32_t id) -> const typename Workspace::Geometry * {
+        if (const typename Workspace::Geometry *cached = transitions[i].find(id)) return cached;
         const Mask head = Mask{1} << i;
         Frontier in;
         const vectorPool<Mask>::vector part = geometries[id];
         if (part.count) std::copy_n(contacts.data.data + part.offset, part.count, in.contacts);
         in.size = part.count;
-        Workspace::Geometry result{{0, 0}, {0, 0}, connectionBound(i, in)};
+        typename Workspace::Geometry result{{0, 0}, {0, 0}, connectionBound(i, in)};
         for (int take = 0; take < 2; ++take) {
             Frontier next;
             Mask join = take ? neighbors[i] & ~(head - 1) & ~head : 0;
             auto transfer = [&](Mask frontier) {
                 if (take && (frontier & head)) join |= frontier & ~head;
-                else if (const Mask rest = frontier & ~head) next.contacts[next.size++] = rest;
+                else if (const Mask rest = frontier & ~head) return next.append(rest);
                 else ++result.cost[take];
+                return true;
             };
-            for (int j = 0; j < in.size; ++j) transfer(in.contacts[j]);
-            for (int j = firstOpening[i]; j >= 0; j = openings[j].next) transfer(openings[j].scope);
+            for (int j = 0; j < in.size; ++j)
+                if (!transfer(in.contacts[j])) return nullptr;
+            for (int j = firstOpening[i]; j >= 0; j = openings[j].next)
+                if (!transfer(openings[j].scope)) return nullptr;
             if (take) {
-                if (join) next.contacts[next.size++] = join;
-                else ++result.cost[take];
+                if (!join) ++result.cost[take];
+                else if (!next.append(join)) return nullptr;
             }
             result.next[take] = intern(next);
         }
-        transitions[i].emplace(id, result);
-        return result;
+        typename Workspace::Geometry &stored = transitions[i][id];
+        stored = result;
+        return &stored;
     };
 
-    vector<Workspace::Choice> &choices = workspace.choices;
-    FlatHashTable<Workspace::MemoKey, std::uint32_t, Workspace::MemoHash> (&nodes)[capacity] = workspace.nodes;
-    FlatHashTable<Workspace::MemoKey, int, Workspace::MemoHash> (&failures)[capacity] = workspace.failures;
+    vector<typename Workspace::Choice> &choices = workspace.choices;
+    FlatHashTable<typename Workspace::MemoKey, std::uint32_t, typename Workspace::MemoHash> (&nodes)[capacity] = workspace.nodes;
+    FlatHashTable<typename Workspace::MemoKey, int, typename Workspace::MemoHash> (&failures)[capacity] = workspace.failures;
     std::uint32_t path = 0;
     auto buildThrough = [&](int maximum) {
         choices.resize(2);
@@ -333,28 +357,33 @@ ThrPClickPlans::Result ThrPClickPlans::build(const ThrPStrategyBoard &layout, co
             if (i == count) return 1;
             const int minimum = lower(lower, i, hits);
             if (minimum > limit) return 0;
-            const Workspace::MemoKey base{hits, id, 0};
+            const typename Workspace::MemoKey base{hits, id, 0};
             if (const int *over = failures[i].find(base))
                 if (*over >= limit) return 0;
-            const Workspace::MemoKey key{hits, id, limit};
+            const typename Workspace::MemoKey key{hits, id, limit};
             if (const std::uint32_t *cached = nodes[i].find(key)) return *cached;
             if (++visits > 1000000) {
                 exhausted = true;
                 return 0;
             }
-            const Workspace::Geometry geometry = advance(i, id);
-            if (minimum + geometry.startups > limit) {
+            const typename Workspace::Geometry *geometry = advance(i, id);
+            if (!geometry) {
+                // 多个零区可以接到同一中心，前沿放不下时交给 DOM 精确计算。
+                exhausted = true;
+                return 0;
+            }
+            if (minimum + geometry->startups > limit) {
                 failures[i][base] = limit;
                 return 0;
             }
 
-            const Workspace::Factors &layer = layers[i];
-            Workspace::Choice next{{0, 0}, 0};
+            const typename Workspace::Factors &layer = layers[i];
+            typename Workspace::Choice next{{0, 0}, 0};
             for (int take = 0; take < 2 && next.plans <= 10000; ++take) {
                 const Mask covered = take ? hits | layer.hits : hits;
-                int cost = take + CountBits()(layer.close & ~covered) + geometry.cost[take];
+                int cost = take + CountBits()(layer.close & ~covered) + geometry->cost[take];
                 if (take) cost += CountBits()(layer.flags & ~hits);
-                next.next[take] = self(self, i + 1, limit - cost, covered & layer.keep, geometry.next[take]);
+                next.next[take] = self(self, i + 1, limit - cost, covered & layer.keep, geometry->next[take]);
                 next.plans += choices[next.next[take]].plans;
             }
             if (!next.plans) {
@@ -383,14 +412,14 @@ ThrPClickPlans::Result ThrPClickPlans::build(const ThrPStrategyBoard &layout, co
         };
         collect(collect, 0, path, 0);
     };
-    auto append = [&](Plans &part, Mask selected, const ThrPCells &regionOpens, const ThrPCells &regionZeros) {
-        ThrPCells chords;
+    auto append = [&](Plans &part, Mask selected, const ThrPCells<Words> &regionOpens, const ThrPCells<Words> &regionZeros) {
+        ThrPCells<Words> chords;
         for (; selected; selected &= selected - 1) chords.set(center[std::countr_zero(selected)]);
-        const ThrPCells touching = expand(chords);
+        const ThrPCells<Words> touching = expand(chords);
         Plan plan{chords, touching & layout.mines, regionOpens & ~(chords | touching), components.push_back()};
-        ThrPCells pending = regionZeros | chords;
+        ThrPCells<Words> pending = regionZeros | chords;
         while (pending.any()) {
-            const ThrPCells component = connected(pending);
+            const ThrPCells<Words> component = connected(pending);
             if (!(component & root.revealed).any()) components.push_back(plan.components, component);
         }
         plans.push_back(part, plan);
@@ -414,22 +443,22 @@ ThrPClickPlans::Result ThrPClickPlans::build(const ThrPStrategyBoard &layout, co
 
     // 独立区域分别达到最少余击，组合起来正好是全部根最优方案。
     // 双击相连、共用旗或覆盖同一个待开格时，必须放进同一区域。
-    ThrPCells pending = uncoveredZeros, otherOpens = independent;
+    ThrPCells<Words> pending = uncoveredZeros, otherOpens = independent;
     for (Mask selected = usedChords; selected; selected &= selected - 1) pending.set(center[std::countr_zero(selected)]);
-    const ThrPCells shared = independent | layout.mines;
+    const ThrPCells<Words> shared = independent | layout.mines;
     while (pending.any()) {
-        ThrPCells region, frontier;
+        ThrPCells<Words> region, frontier;
         frontier.set(pending.firstSetBit());
         do {
             pending &= ~frontier;
             region |= frontier;
-            const ThrPCells touching = expand(frontier);
+            const ThrPCells<Words> touching = expand(frontier);
             frontier = (touching | expand(touching & shared)) & pending;
         } while (frontier.any());
 
-        const ThrPCells regionOpens = otherOpens & (region | expand(region));
+        const ThrPCells<Words> regionOpens = otherOpens & (region | expand(region));
         otherOpens &= ~regionOpens;
-        const ThrPCells regionZeros = region & uncoveredZeros;
+        const ThrPCells<Words> regionZeros = region & uncoveredZeros;
         const Mask members = scope(region) & usedChords;
         projected.resize(rootChoices.size);
         for (std::size_t i = 0; i < rootChoices.size; ++i) projected[i] = rootChoices[i] & members;
@@ -448,21 +477,21 @@ ThrPClickPlans::Result ThrPClickPlans::build(const ThrPStrategyBoard &layout, co
     return result;
 }
 
-ThrPCells ThrPClickPlans::activeChords(const ThrPCells &hidden, const ThrPCells *adjacent) {
-    ThrPCells active = hidden;
+template <int Words> ThrPCells<Words> ThrPClickPlans<Words>::activeChords(const ThrPCells<Words> &hidden, const ThrPCells<Words> *adjacent) {
+    ThrPCells<Words> active = hidden;
     hidden.forEachSetBit([&](int cell) { active |= adjacent[cell]; });
     return active;
 }
 
-ThrPClickPlans::Cost ThrPClickPlans::measure(const Plan &plan, span<const ThrPCells> components, const ThrPCells &hidden, const ThrPCells &active,
-                                        const ThrPCells &revealed, const ThrPCells &missing, const ThrPCells *adjacent) {
+template <int Words> ThrPClickPlans<Words>::Cost ThrPClickPlans<Words>::measure(const Plan &plan, span<const ThrPCells<Words>> components, const ThrPCells<Words> &hidden, const ThrPCells<Words> &active,
+                                        const ThrPCells<Words> &revealed, const ThrPCells<Words> &missing, const ThrPCells<Words> *adjacent) {
     Cost result{(plan.independent & hidden).popcount(), plan.independent, plan.chords & active};
-    for (const ThrPCells &component : components) {
+    for (const ThrPCells<Words> &component : components) {
         if ((component & revealed).any()) continue;
         result.opens |= component;
         ++result.clicks;
     }
-    ThrPCells needed = plan.flags & missing;
+    ThrPCells<Words> needed = plan.flags & missing;
     if (needed.any() && result.chords != plan.chords) {
         needed = {};
         result.chords.forEachSetBit([&](int center) { needed |= adjacent[center] & missing; });
@@ -471,77 +500,88 @@ ThrPClickPlans::Cost ThrPClickPlans::measure(const Plan &plan, span<const ThrPCe
     return result;
 }
 
-int ThrPClickPlans::minimum(const ThrPStrategyBoard &layout, const ThrPView &view, const Result &plans, const Pool &pool, int budget) {
+template <int Words> int ThrPClickPlans<Words>::minimum(const ThrPGeometry<Words> &geometry, const ThrPStrategyBoard<Words> &layout, const ThrPView<Words> &view, const Result &plans, const Pool &pool, int budget) {
     if (!plans.regions.count) return overBudget;
-    const ThrPCells *adjacent = ThrPBoard().neighbors();
-    const ThrPCells safe = ThrPCells(ThrPBoard::cells) & ~layout.mines;
-    const ThrPCells hidden = safe & ~view.revealed;
-    const ThrPCells active = activeChords(hidden, adjacent);
-    const ThrPCells missing = layout.mines & ~view.flags;
+    const ThrPCells<Words> *adjacent = geometry.adjacent;
+    const ThrPCells<Words> safe = ThrPCells<Words>(geometry.board.cells) & ~layout.mines;
+    const ThrPCells<Words> hidden = safe & ~view.revealed;
+    const ThrPCells<Words> active = activeChords(hidden, adjacent);
+    const ThrPCells<Words> missing = layout.mines & ~view.flags;
     const int wrong = (view.flags & safe).popcount();
     int best = budget - wrong + 1;
     for (const Plan &plan : pool.plans.span(pool.regions.span(plans.regions)[0])) {
-        const span<const ThrPCells> parts{pool.components.span(plan.components).begin(), (int)plan.components.count};
+        const span<const ThrPCells<Words>> parts{pool.components.span(plan.components).begin(), (int)plan.components.count};
         best = std::min(best, measure(plan, parts, hidden, active, view.revealed, missing, adjacent).clicks);
     }
     return best + wrong <= budget ? best + wrong : overBudget;
 }
 
-void ThrPClickPlans::estimate(const ThrPStrategyBoard &layout, const ThrPView &view, const Result &plans, const Pool &pool,
-                            int optimum, Estimate &result) {
-    const ThrPCells *adjacent = ThrPBoard().neighbors();
-    const ThrPCells safe = ThrPCells(ThrPBoard::cells) & ~layout.mines;
-    const ThrPCells hidden = safe & ~view.revealed;
-    const ThrPCells active = activeChords(hidden, adjacent);
-    const ThrPCells missing = layout.mines & ~view.flags;
-    const int wrong = (view.flags & safe).popcount();
+template <int Words> void ThrPClickPlans<Words>::estimate(const ThrPGeometry<Words> &geometry, const ThrPStrategyBoard<Words> &layout, const ThrPView<Words> &view, const Result &plans, const Pool &pool,
+                            int optimum, Estimate &result, bool reuseChordCosts) {
+    const ThrPCells<Words> *adjacent = geometry.adjacent;
+    const ThrPCells<Words> safe = ThrPCells<Words>(geometry.board.cells) & ~layout.mines;
+    const ThrPCells<Words> hidden = safe & ~view.revealed;
+    const ThrPCells<Words> active = activeChords(hidden, adjacent);
+    const ThrPCells<Words> missing = layout.mines & ~view.flags;
+    int minimum = (view.flags & safe).popcount();
+    Workspace &workspace = getWorkspace();
+    std::uint16_t (&scratch)[Words * 64] = workspace.chordScratch;
     result.opens = result.bestChords = {};
-    std::fill_n(result.chords, ThrPBoard::cells, 255);
+    if (!reuseChordCosts) result.chordMask = {};
+    auto remember = [&](const ThrPCells<Words> &chords, int clicks) {
+        if (reuseChordCosts) return;
+        chords.forEachSetBit([&](int center) {
+            if (!result.chordMask.test(center) || clicks < scratch[center]) scratch[center] = clicks;
+        });
+        result.chordMask |= chords;
+    };
     if (plans.regions.count == 1) {
         for (const Plan &plan : pool.plans.span(pool.regions.span(plans.regions)[0])) {
-            const span<const ThrPCells> parts{pool.components.span(plan.components).begin(), (int)plan.components.count};
+            const span<const ThrPCells<Words>> parts{pool.components.span(plan.components).begin(), (int)plan.components.count};
             const Cost cost = measure(plan, parts, hidden, active, view.revealed, missing, adjacent);
-            const int clicks = cost.clicks + wrong;
-            if (clicks == optimum) {
+            if (cost.clicks + minimum == optimum) {
                 result.opens |= cost.opens;
                 result.bestChords |= cost.chords;
             }
-            cost.chords.forEachSetBit([&](int center) { result.chords[center] = std::min<int>(result.chords[center], clicks); });
+            remember(cost.chords, cost.clicks);
         }
-        return;
-    }
-
-    int minimum = wrong;
-    ThrPCells opens, chords, measured;
-    for (Plans region : pool.regions.span(plans.regions)) {
-        int least = 2 * ThrPBoard::cells + 1;
-        ThrPCells regionOpens, regionChords, activeChords;
-        for (const Plan &plan : pool.plans.span(region)) {
-            const span<const ThrPCells> parts{pool.components.span(plan.components).begin(), (int)plan.components.count};
-            const Cost cost = measure(plan, parts, hidden, active, view.revealed, missing, adjacent);
-            if (cost.clicks < least) {
-                least = cost.clicks;
-                regionOpens = regionChords = {};
+    } else {
+        ThrPCells<Words> opens, chords;
+        for (Plans region : pool.regions.span(plans.regions)) {
+            int least = 2 * geometry.board.cells + 1;
+            const ThrPCells<Words> prior = result.chordMask;
+            ThrPCells<Words> regionOpens, regionChords;
+            for (const Plan &plan : pool.plans.span(region)) {
+                const span<const ThrPCells<Words>> parts{pool.components.span(plan.components).begin(), (int)plan.components.count};
+                const Cost cost = measure(plan, parts, hidden, active, view.revealed, missing, adjacent);
+                if (cost.clicks < least) {
+                    least = cost.clicks;
+                    regionOpens = regionChords = {};
+                }
+                if (cost.clicks == least) {
+                    regionOpens |= cost.opens;
+                    regionChords |= cost.chords;
+                }
+                remember(cost.chords, cost.clicks);
             }
-            if (cost.clicks == least) {
-                regionOpens |= cost.opens;
-                regionChords |= cost.chords;
-            }
-            activeChords |= cost.chords;
-            cost.chords.forEachSetBit([&](int center) { result.chords[center] = std::min<int>(result.chords[center], cost.clicks); });
+            // 各区的中心互不重叠，记录本区采用该双击比本区最优多用的点击数。
+            if (!reuseChordCosts) (result.chordMask & ~prior).forEachSetBit([&](int center) { scratch[center] -= least; });
+            minimum += least;
+            opens |= regionOpens;
+            chords |= regionChords;
         }
-        activeChords.forEachSetBit([&](int center) { if (result.chords[center] != 255) result.chords[center] -= least; });
-        minimum += least;
-        opens |= regionOpens;
-        chords |= regionChords;
-        measured |= activeChords;
+        if (minimum == optimum) {
+            result.opens = opens;
+            result.bestChords = chords;
+        }
     }
-    // 当前余击下界至多等于各区最少余击之和；相等时，每一区都必须取到自己的最少余击。
-    if (minimum == optimum) {
-        result.opens = opens;
-        result.bestChords = chords;
-    }
-    measured.forEachSetBit([&](int center) { result.chords[center] = std::min<int>(255, minimum + result.chords[center]); });
+    if (reuseChordCosts) return;
+    int rank = 0;
+    result.chordMask.forEachSetBit([&](int center) { result.chordCosts[rank++] = scratch[center] + minimum; });
 }
+
+template struct ThrPClickPlans<2>;
+template struct ThrPClickPlans<4>;
+template struct ThrPClickPlans<8>;
 
 } // 命名空间 mss

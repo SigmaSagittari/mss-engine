@@ -12,7 +12,7 @@ struct Config {
         int prefix, eventLimit;
     };
     ShapeSolverConfig::SA annealing;
-    Position::Config game;
+    Position::Config position;
     bool longTermRisk;
     AnytimeSearch::Config anytime;
     Fifty fiftyFifty;

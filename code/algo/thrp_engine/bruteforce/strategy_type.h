@@ -4,10 +4,10 @@
 
 namespace mss {
 
-struct ThrPStrategyBoard {
-    ThrPCells mines;
-    ThrPCells zeros;
-    std::uint8_t digits[ThrPBoard::cells];
+template <int Words> struct ThrPStrategyBoard {
+    ThrPCells<Words> mines;
+    ThrPCells<Words> zeros;
+    std::uint8_t digits[Words * 64];
 };
 
 } // 命名空间 mss

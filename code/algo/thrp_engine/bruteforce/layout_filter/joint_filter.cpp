@@ -16,7 +16,7 @@ struct ThrPJointFilter::Weights {
 };
 
 struct ThrPJointFilter::MineGraph {
-    static constexpr int windowRadius = ThrPBoard::side + 1;
+    static constexpr int windowRadius = side + 1;
     static constexpr int windowBits = 2 * windowRadius + 1;
     static constexpr unsigned currentCellBit = 1U << windowRadius;
     static constexpr int unrevealedDigit = 9;
@@ -45,7 +45,7 @@ struct ThrPJointFilter::MineGraph {
     };
 
     struct Result {
-        ThrPCells fixedMines;
+        ThrPCells<2> fixedMines;
         vector<Node> nodes;
         std::uint32_t root;
         vector<Step> steps;
@@ -72,19 +72,19 @@ struct ThrPJointFilter::MineGraph {
     }
 
     // 资源不足时返回 false。成功时 result 持有全部决策及其合法雷图数。
-    bool build(const ThrPConstraints::Result &constraints, Result &result, std::uint64_t &memoryLeft, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress);
+    bool build(const ThrPGeometry<2> &geometry, const ThrPConstraints<2>::Result &constraints, Result &result, std::uint64_t &memoryLeft, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress);
 
   private:
     struct Workspace;
     Workspace &getWorkspace();
-    bool buildGraph(const ThrPConstraints::Result &constraints, Result &result, std::uint64_t &memoryLeft, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress);
+    bool buildGraph(const ThrPGeometry<2> &geometry, const ThrPConstraints<2>::Result &constraints, Result &result, std::uint64_t &memoryLeft, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress);
 };
 
 struct ThrPJointFilter::FrontierStep {
     enum class Cell : std::uint8_t { Passive, Number, Mine, Active, RevealedCenter };
 
     static constexpr int cellKinds = (int)Cell::RevealedCenter + 1;
-    static constexpr int contactBits = ThrPBoard::side + 1;
+    static constexpr int contactBits = side + 1;
     static constexpr int contactMask = (1 << contactBits) - 1;
     static constexpr int numberTerm = 1 << contactBits;
     static constexpr int mineTerm = numberTerm << 1;
@@ -127,7 +127,7 @@ struct ThrPJointFilter::FrontierStep {
     };
 
     // scan 按几何顺序排列。保留的格在 relevant 中，只有 active 中的格能激活接触集合。
-    bool project(const int *scan, const ThrPCells &relevant, const ThrPCells &active, const ThrPCells &opened, Layer *layers);
+    bool project(const ThrPGeometry<2> &geometry, const int *scan, const ThrPCells<2> &relevant, const ThrPCells<2> &active, const ThrPCells<2> &opened, Layer *layers);
     Transition next(std::uint32_t state, Cell cell, Layer &layer, Pool &pool, std::uint64_t &memoryLeft) {
         const std::size_t at = state * cellKinds + (int)cell;
         if (at < layer.transitions.size) {
@@ -225,7 +225,7 @@ struct ThrPJointFilter::ThreeBV {
         DecisionDiagram::Edge root; // 引用 nodes 的节点编号，重建决策图后失效。
     };
 
-    bool measure(const MineGraph::Result &mines, Result &result,
+    bool measure(const ThrPGeometry<2> &geometry, const MineGraph::Result &mines, Result &result,
                  std::uint64_t &memoryLeft, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress);
 
   private:
@@ -308,25 +308,25 @@ struct ThrPJointFilter::Clicks {
         }
     };
 
-    bool select(const MineGraph::Result &mines, const ThreeBV::Result &threeBV, const ThrPView &view, int spent, Weights weights,
-                std::uint64_t &memoryLeft, vector<ThrPLayout> &matches, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress);
+    bool select(const ThrPGeometry<2> &geometry, const MineGraph::Result &mines, const ThreeBV::Result &threeBV, const ThrPView<2> &view, int spent, Weights weights,
+                std::uint64_t &memoryLeft, vector<ThrPLayout<2>> &matches, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress);
 
   private:
     struct Workspace;
     Workspace &getWorkspace();
 
     template <typename Word>
-    bool select(const MineGraph::Result &mines, const ThreeBV::Result &threeBV, const ThrPView &view, int spent, Weights weights,
-                std::uint64_t &memoryLeft, vector<ThrPLayout> &matches, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress);
+    bool select(const ThrPGeometry<2> &geometry, const MineGraph::Result &mines, const ThreeBV::Result &threeBV, const ThrPView<2> &view, int spent, Weights weights,
+                std::uint64_t &memoryLeft, vector<ThrPLayout<2>> &matches, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress);
     template <typename Word>
-    bool forward(const MineGraph::Result &mines, const ThreeBV::Result &threeBV, const ThrPView &view, int spent, Weights weights,
+    bool forward(const MineGraph::Result &mines, const ThreeBV::Result &threeBV, const ThrPView<2> &view, int spent, Weights weights,
                  const vector<Step> &steps, const int *hiddenNeighbors, std::vector<ForwardLevel<Word>> &levels, vector<Visit<Word>> &pending,
                  FrontierStep::Layer *layers, FrontierStep::Pool &frontiers, std::uint64_t &memoryLeft, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress);
     template <typename Word>
     bool backward(const vector<Step> &steps, std::vector<ForwardLevel<Word>> &levels, AnswerLevel<Word> (&answers)[2], const vector<DecisionDiagram::Node> &bvNodes,
                   FrontierStep::Layer *layers, FrontierStep::Pool &frontiers, DecisionDiagram::Build &output, Weights weights,
                   DecisionDiagram::Edge &root, std::uint64_t &memoryLeft, std::uint64_t visited, ThrPObserver<std::uint64_t> progress);
-    bool prepareMoves(const MineGraph::Result &mines, const vector<DecisionDiagram::Node> &bvNodes, const ThrPView &view,
+    bool prepareMoves(const MineGraph::Result &mines, const vector<DecisionDiagram::Node> &bvNodes, const ThrPView<2> &view,
                       const Step &step, int end, int hiddenNeighbors, int bvWeight, const vector<Layout> &before, vector<Group> &groups,
                       vector<Layout> &after, vector<std::size_t> &sources, vector<Source> &origins, std::uint64_t &memoryLeft);
     template <bool resolvesCell>
@@ -343,7 +343,7 @@ struct ThrPJointFilter::Clicks {
                       std::uint64_t visited, ThrPObserver<std::uint64_t> progress);
     void collect(const MineGraph::Result &mines, const vector<DecisionDiagram::Node> &bvNodes,
                  const vector<DecisionDiagram::Node> &clickNodes, int variable, std::uint32_t legal,
-                 DecisionDiagram::Edge bv, DecisionDiagram::Edge clicks, ThrPCells layout, vector<ThrPLayout> &matches);
+                 DecisionDiagram::Edge bv, DecisionDiagram::Edge clicks, ThrPCells<2> layout, vector<ThrPLayout<2>> &matches);
 };
 
 struct ThrPJointFilter::MineGraph::Workspace {
@@ -352,7 +352,7 @@ struct ThrPJointFilter::MineGraph::Workspace {
         std::uint8_t cell, first, last;
     };
     struct Equations {
-        ThrPCells active, used;
+        ThrPCells<2> active, used;
     };
     struct Level {
         // 切自 equationIds，重新选择扫描方向或约束化简后失效。
@@ -436,14 +436,14 @@ __declspec(noinline) ThrPJointFilter::Workspace &ThrPJointFilter::getWorkspace()
     return workspace;
 }
 
-std::size_t ThrPJointFilter::select(const ThrPConstraints::Result &constraints, const ThrPView &view, int spent, int minThrPPercent,
-                                    std::uint64_t memoryBytes, vector<ThrPLayout> &matches, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress) {
+std::size_t ThrPJointFilter::select(const ThrPGeometry<2> &geometry, const ThrPConstraints<2>::Result &constraints, const ThrPView<2> &view, int spent, int minThrPPercent,
+                                    std::uint64_t memoryBytes, vector<ThrPLayout<2>> &matches, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress) {
     if (!memoryBytes) return 0;
     Workspace &workspace = getWorkspace();
     std::uint64_t memoryLeft = std::min<std::uint64_t>(memoryBytes, std::numeric_limits<std::size_t>::max());
     MineGraph::Result &graph = workspace.graph;
     ThreeBV::Result &threeBV = workspace.threeBV;
-    const int percent = std::min(minThrPPercent, 100 * (ThrPBoard::cells - ThrPBoard::mines) + 1);
+    const int percent = std::min(minThrPPercent, 100 * (geometry.board.cells - geometry.board.mines) + 1);
     const int divisor = std::gcd(percent, 100);
     const Weights weights{100 / divisor, percent / divisor};
     std::size_t legal = 0;
@@ -453,18 +453,18 @@ std::size_t ThrPJointFilter::select(const ThrPConstraints::Result &constraints, 
             Workspace &workspace;
             ~Cleanup() { workspace.release(); }
         } cleanup{workspace};
-        if (!MineGraph().build(constraints, graph, memoryLeft, visited, progress)) return 0;
+        if (!MineGraph().build(geometry, constraints, graph, memoryLeft, visited, progress)) return 0;
         progress(visited);
-        if (!ThreeBV().measure(graph, threeBV, memoryLeft, visited, progress)) return 0;
+        if (!ThreeBV().measure(geometry, graph, threeBV, memoryLeft, visited, progress)) return 0;
         progress(visited);
-        if (Clicks().select(graph, threeBV, view, spent, weights, memoryLeft, matches, visited, progress))
+        if (Clicks().select(geometry, graph, threeBV, view, spent, weights, memoryLeft, matches, visited, progress))
             legal = graph.nodes[graph.root].count;
     }
-    if (legal) ThrPConstraints().sort(constraints, matches);
+    if (legal) ThrPConstraints<2>().sort(constraints, matches);
     return legal;
 }
 
-bool ThrPJointFilter::MineGraph::build(const ThrPConstraints::Result &constraints, Result &result, std::uint64_t &memoryLeft, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress) {
+bool ThrPJointFilter::MineGraph::build(const ThrPGeometry<2> &geometry, const ThrPConstraints<2>::Result &constraints, Result &result, std::uint64_t &memoryLeft, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress) {
     Workspace &workspace = getWorkspace();
     std::vector<Workspace::Memo> &memo = workspace.memo;
     struct Cleanup {
@@ -476,13 +476,12 @@ bool ThrPJointFilter::MineGraph::build(const ThrPConstraints::Result &constraint
         }
     } cleanup{memo, memoryLeft};
     memo.resize(constraints.cells.size);
-    return buildGraph(constraints, result, memoryLeft, visited, progress);
+    return buildGraph(geometry, constraints, result, memoryLeft, visited, progress);
 }
 
-bool ThrPJointFilter::MineGraph::buildGraph(const ThrPConstraints::Result &constraints, Result &result, std::uint64_t &memoryLeft, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress) {
-    constexpr int cells = ThrPBoard::cells, side = ThrPBoard::side;
+bool ThrPJointFilter::MineGraph::buildGraph(const ThrPGeometry<2> &geometry, const ThrPConstraints<2>::Result &constraints, Result &result, std::uint64_t &memoryLeft, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress) {
     constexpr int radius = windowRadius;
-    const ThrPCells *adjacent = ThrPBoard().neighbors();
+    const ThrPCells<2> *adjacent = geometry.adjacent;
     Workspace &workspace = getWorkspace();
     std::vector<Workspace::Memo> &memo = workspace.memo;
     vector<Workspace::ScanCell> &scans = workspace.scans;
@@ -596,7 +595,7 @@ bool ThrPJointFilter::MineGraph::buildGraph(const ThrPConstraints::Result &const
             equations[i] = {};
         }
         for (int e = 0; e < (int)constraints.equations.size; ++e) {
-            const ThrPConstraints::Equation &equation = constraints.equations[e];
+            const ThrPConstraints<2>::Equation &equation = constraints.equations[e];
             demand[e] = equation.demand;
             int first = n, last = 0;
             for (int i = 0; i < n; ++i) {
@@ -672,7 +671,7 @@ bool ThrPJointFilter::MineGraph::buildGraph(const ThrPConstraints::Result &const
         visited += saved;
         if (full || !result.root) continue;
 
-        ThrPCells fixed, newMines;
+        ThrPCells<2> fixed, newMines;
         for (int i = 0; i < n; ++i) {
             if (feasible[i] == 3) continue;
             const int cell = result.variables[i].cell;
@@ -682,15 +681,14 @@ bool ThrPJointFilter::MineGraph::buildGraph(const ThrPConstraints::Result &const
         if (!fixed.any()) return true;
 
         // 全体合法雷图都同值的格，只参与后续几何计算。
-        const ThrPConstraints::Result reduced = ThrPConstraints().reduce(constraints, fixed, newMines);
-        return buildGraph(reduced, result, memoryLeft, visited, progress);
+        const ThrPConstraints<2>::Result reduced = ThrPConstraints<2>().reduce(constraints, fixed, newMines);
+        return buildGraph(geometry, reduced, result, memoryLeft, visited, progress);
     }
     return false;
 }
 
-bool ThrPJointFilter::ThreeBV::measure(const MineGraph::Result &mines, Result &result,
+bool ThrPJointFilter::ThreeBV::measure(const ThrPGeometry<2> &geometry, const MineGraph::Result &mines, Result &result,
                                     std::uint64_t &memoryLeft, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress) {
-    constexpr int cells = ThrPBoard::cells;
     constexpr unsigned current = MineGraph::currentCellBit;
     using Edge = DecisionDiagram::Edge;
     using Cell = FrontierStep::Cell;
@@ -708,9 +706,9 @@ bool ThrPJointFilter::ThreeBV::measure(const MineGraph::Result &mines, Result &r
     memo.resize(cells + mines.variables.size);
     layers.resize(cells);
     if (!frontiers.clear(memoryLeft)) return false;
-    ThrPCells shown, shownZeros, alreadyCovered, relevant, active;
+    ThrPCells<2> shown, shownZeros, alreadyCovered, relevant, active;
     int scan[cells];
-    const ThrPCells *adjacent = ThrPBoard().neighbors();
+    const ThrPCells<2> *adjacent = geometry.adjacent;
     for (int i = 0; i < cells; ++i) {
         const MineGraph::Step &step = mines.steps[i];
         scan[i] = step.cell;
@@ -723,14 +721,14 @@ bool ThrPJointFilter::ThreeBV::measure(const MineGraph::Result &mines, Result &r
     const bool partial = (alreadyCovered & ~shown).any();
     int knownBv = 0;
     if (!partial) {
-        ThrPCells pending = shownZeros;
+        ThrPCells<2> pending = shownZeros;
         while (pending.any()) {
             ++knownBv;
-            ThrPCells busy;
+            ThrPCells<2> busy;
             busy.set(pending.firstSetBit());
             do {
                 pending &= ~busy;
-                ThrPCells touching;
+                ThrPCells<2> touching;
                 busy.forEachSetBit([&](int cell) { touching |= adjacent[cell]; });
                 busy = pending & touching;
             } while (busy.any());
@@ -749,8 +747,8 @@ bool ThrPJointFilter::ThreeBV::measure(const MineGraph::Result &mines, Result &r
         relevant.set(step.cell);
         if (!step.digit || (step.digit == MineGraph::unrevealedDigit && !(step.fixedMines & step.neighbors))) active.set(step.cell);
     }
-    FrontierStep geometry;
-    if (!geometry.project(scan, relevant, active, {}, layers.data())) return false;
+    FrontierStep frontierStep;
+    if (!frontierStep.project(geometry, scan, relevant, active, {}, layers.data())) return false;
     if (!diagram.clear(memoryLeft)) return false;
     DecisionDiagram values;
     bool failed = false;
@@ -780,7 +778,7 @@ bool ThrPJointFilter::ThreeBV::measure(const MineGraph::Result &mines, Result &r
             const Cell cell = bits & current ? Cell::Passive
                 : step.digit < MineGraph::unrevealedDigit ? (step.digit ? Cell::Number : Cell::Active)
                 : bits & step.neighbors ? Cell::Number : Cell::Active;
-            const FrontierStep::Transition stepResult = geometry.next(frontier, cell, layers[at], frontiers, memoryLeft);
+            const FrontierStep::Transition stepResult = frontierStep.next(frontier, cell, layers[at], frontiers, memoryLeft);
             if (stepResult.cost < 0) {
                 failed = true;
                 return {0, 0};
@@ -809,10 +807,10 @@ std::uint64_t ThrPJointFilter::ThreeBV::Workspace::release() {
     return bytes;
 }
 
-bool ThrPJointFilter::Clicks::select(const MineGraph::Result &mines, const ThreeBV::Result &threeBV, const ThrPView &view, int spent, Weights weights,
-                                    std::uint64_t &memoryLeft, vector<ThrPLayout> &matches, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress) {
-    if (weights.bv == 1) return select<std::uint32_t>(mines, threeBV, view, spent, weights, memoryLeft, matches, visited, progress);
-    return select<std::uint64_t>(mines, threeBV, view, spent, weights, memoryLeft, matches, visited, progress);
+bool ThrPJointFilter::Clicks::select(const ThrPGeometry<2> &geometry, const MineGraph::Result &mines, const ThreeBV::Result &threeBV, const ThrPView<2> &view, int spent, Weights weights,
+                                    std::uint64_t &memoryLeft, vector<ThrPLayout<2>> &matches, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress) {
+    if (weights.bv == 1) return select<std::uint32_t>(geometry, mines, threeBV, view, spent, weights, memoryLeft, matches, visited, progress);
+    return select<std::uint64_t>(geometry, mines, threeBV, view, spent, weights, memoryLeft, matches, visited, progress);
 }
 
 std::uint64_t ThrPJointFilter::Clicks::Workspace::releaseForwardScratch() {
@@ -834,9 +832,8 @@ void ThrPJointFilter::Clicks::Workspace::release() {
 }
 
 template <typename Word>
-bool ThrPJointFilter::Clicks::select(const MineGraph::Result &mines, const ThreeBV::Result &threeBV, const ThrPView &view, int spent, Weights weights,
-                                    std::uint64_t &memoryLeft, vector<ThrPLayout> &matches, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress) {
-    constexpr int cells = ThrPBoard::cells;
+bool ThrPJointFilter::Clicks::select(const ThrPGeometry<2> &geometry, const MineGraph::Result &mines, const ThreeBV::Result &threeBV, const ThrPView<2> &view, int spent, Weights weights,
+                                    std::uint64_t &memoryLeft, vector<ThrPLayout<2>> &matches, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress) {
     Workspace &workspace = getWorkspace();
     struct Cleanup {
         Workspace &workspace;
@@ -858,11 +855,11 @@ bool ThrPJointFilter::Clicks::select(const MineGraph::Result &mines, const Three
     layers.resize(cells);
 
     int scan[cells], hiddenNeighbors[cells];
-    ThrPCells active, relevant;
+    ThrPCells<2> active, relevant;
     for (int i = 0; i < cells; ++i) {
         const MineGraph::Step &step = mines.steps[i];
         scan[i] = step.cell;
-        hiddenNeighbors[i] = (ThrPBoard().neighbors()[step.cell] & ~view.revealed).popcount();
+        hiddenNeighbors[i] = (geometry.adjacent[step.cell] & ~view.revealed).popcount();
         const bool revealed = step.digit < MineGraph::unrevealedDigit;
         const int fixedNear = std::popcount(step.fixedMines & step.neighbors);
         const bool mayActivate = revealed ? step.digit && hiddenNeighbors[i] - step.digit >= 2
@@ -870,8 +867,8 @@ bool ThrPJointFilter::Clicks::select(const MineGraph::Result &mines, const Three
         if (mayActivate) active.set(step.cell);
         if (revealed ? mayActivate : !(view.flags.test(step.cell) && (step.fixedMines & MineGraph::currentCellBit))) relevant.set(step.cell);
     }
-    FrontierStep geometry;
-    if (!geometry.project(scan, relevant, active, view.revealed, layers.data())) return false;
+    FrontierStep frontierStep;
+    if (!frontierStep.project(geometry, scan, relevant, active, view.revealed, layers.data())) return false;
 
     // 若最后一颗雷位确定后即可判断当前格，同一步结算两类转移。
     steps.resize(cells + mines.variables.size + 1);
@@ -899,11 +896,10 @@ bool ThrPJointFilter::Clicks::select(const MineGraph::Result &mines, const Three
 }
 
 template <typename Word>
-bool ThrPJointFilter::Clicks::forward(const MineGraph::Result &mines, const ThreeBV::Result &threeBV, const ThrPView &view, int spent, Weights weights,
+bool ThrPJointFilter::Clicks::forward(const MineGraph::Result &mines, const ThreeBV::Result &threeBV, const ThrPView<2> &view, int spent, Weights weights,
                                      const vector<Step> &steps, const int *hiddenNeighbors, std::vector<ForwardLevel<Word>> &levels, vector<Visit<Word>> &pending,
                                      FrontierStep::Layer *layers, FrontierStep::Pool &frontiers, std::uint64_t &memoryLeft, std::uint64_t &visited,
                                      ThrPObserver<std::uint64_t> progress) {
-    constexpr int cells = ThrPBoard::cells;
     Workspace &workspace = getWorkspace();
     vector<Layout> (&layouts)[2] = workspace.layouts;
     vector<std::size_t> &index = workspace.index[0];
@@ -968,7 +964,7 @@ bool ThrPJointFilter::Clicks::backward(const vector<Step> &steps, std::vector<Fo
     return true;
 }
 
-bool ThrPJointFilter::Clicks::prepareMoves(const MineGraph::Result &mines, const vector<DecisionDiagram::Node> &bvNodes, const ThrPView &view,
+bool ThrPJointFilter::Clicks::prepareMoves(const MineGraph::Result &mines, const vector<DecisionDiagram::Node> &bvNodes, const ThrPView<2> &view,
                                          const Step &step, int end, int hiddenNeighbors, int bvWeight, const vector<Layout> &before, vector<Group> &groups,
                                          vector<Layout> &after, vector<std::size_t> &sources, vector<Source> &origins, std::uint64_t &memoryLeft) {
     const MineGraph::Step &placement = mines.steps[step.scanIndex];
@@ -1170,10 +1166,10 @@ bool ThrPJointFilter::Clicks::buildAnswers(const Step &step, const ForwardLevel<
 
 void ThrPJointFilter::Clicks::collect(const MineGraph::Result &mines, const vector<DecisionDiagram::Node> &bvNodes,
                                     const vector<DecisionDiagram::Node> &clickNodes, int variable, std::uint32_t legal,
-                                    DecisionDiagram::Edge bv, DecisionDiagram::Edge clicks, ThrPCells layout, vector<ThrPLayout> &matches) {
+                                    DecisionDiagram::Edge bv, DecisionDiagram::Edge clicks, ThrPCells<2> layout, vector<ThrPLayout<2>> &matches) {
     if (!legal || !clicks.node) return;
     if (variable == (int)mines.variables.size) {
-        matches.push_back({layout, (std::uint8_t)bv.value, (std::uint8_t)clicks.value});
+        matches.push_back({layout, (std::uint16_t)bv.value, (std::uint16_t)clicks.value});
         return;
     }
     const int cell = mines.variables[variable].cell;
@@ -1201,13 +1197,13 @@ bool ThrPJointFilter::FrontierStep::Pool::clear(std::uint64_t &memoryLeft) {
     return index.emplace(states[0], 0, memoryLeft);
 }
 
-bool ThrPJointFilter::FrontierStep::project(const int *scan, const ThrPCells &relevant, const ThrPCells &active, const ThrPCells &opened, Layer *layers) {
-    constexpr int n = ThrPBoard::cells;
+bool ThrPJointFilter::FrontierStep::project(const ThrPGeometry<2> &geometry, const int *scan, const ThrPCells<2> &relevant, const ThrPCells<2> &active, const ThrPCells<2> &opened, Layer *layers) {
+    constexpr int n = cells;
     int rank[n];
     int count = 0;
     for (int i = 0; i < n; ++i)
         if (relevant.test(scan[i])) rank[scan[i]] = count++;
-    const ThrPCells *adjacent = ThrPBoard().neighbors();
+    const ThrPCells<2> *adjacent = geometry.adjacent;
     for (int i = 0; i < n; ++i) {
         Layer &layer = layers[i];
         layer.transitions.size = 0;
@@ -1342,8 +1338,8 @@ std::uint64_t ThrPJointFilter::DecisionDiagram::Tables::release() {
 
 bool ThrPJointFilter::DecisionDiagram::Build::clear(std::uint64_t &memoryLeft) {
     if (!nodes.resize(2, memoryLeft)) return false;
-    nodes[0] = {{{0, 0}, {0, 0}}, ThrPBoard::cells, 0, 0};
-    nodes[1] = {{{1, 0}, {1, 0}}, ThrPBoard::cells, 0, 0};
+    nodes[0] = {{{0, 0}, {0, 0}}, cells, 0, 0};
+    nodes[1] = {{{1, 0}, {1, 0}}, cells, 0, 0};
     tables.index.clear();
     tables.minima.clear();
     tables.limits.clear();

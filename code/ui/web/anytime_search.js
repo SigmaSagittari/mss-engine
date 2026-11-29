@@ -1,8 +1,12 @@
-const search = new AnalysisStream("/api/anytime-search", renderSearchButton);
+const search = new AnalysisStream("/api/anytime-search", renderAnalysisButton);
 
-function renderSearchButton() {
-    searchButton.disabled = operationBusy || (mode === "play" && (playState.lost || playState.won));
-    searchButton.textContent = tr(search.controller ? search.result?.paused ? "resumeSearch" : "pauseSearch" : "startSearch");
+function renderAnalysisButton() {
+    const { controller, result } = search;
+    const starting = controller && result?.engine === undefined;
+    const running = controller && !starting && !result.finished && !result.limitReached;
+    analysisButton.disabled = (operationBusy && !thrpController) || starting || (mode === "play" && (playState.lost || playState.won));
+    analysisButton.dataset.i18n = thrpController ? "stopThrP" : running ? result.paused ? "resumeSearch" : "pauseSearch" : "startAnalysis";
+    analysisButton.textContent = tr(analysisButton.dataset.i18n);
 }
 
 function updateSearch(result) {
@@ -28,7 +32,6 @@ async function pauseSearch() {
 }
 
 async function requestSearch() {
-    if (searchButton.disabled) return;
     try {
         if (search.controller) {
             if (search.result?.paused) {
@@ -39,9 +42,11 @@ async function requestSearch() {
             }
             return;
         }
+        clearThrPResult();
         const config = searchConfig();
         await search.start(() => ({ ...boardSnapshot(activeState()), ...config }), updateSearch);
     } catch (error) {
         setErrorMessage(analysisMessage, error);
+        render();
     }
 }

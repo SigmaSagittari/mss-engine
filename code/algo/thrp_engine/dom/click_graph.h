@@ -1,11 +1,12 @@
 #pragma once
 
+#include "algo/thrp_engine/thrp_type.h"
 #include "core/datastructure/span.h"
 #include "core/datastructure/vector_pool.h"
 
 namespace mss::thrp_dom {
 
-constexpr int maxCells = 16 * 30;
+constexpr int maxCells = ThrPBoard::maxCells;
 
 // operator[] 借用 values 中的区间，扩容或清空后失效。
 struct Scopes {

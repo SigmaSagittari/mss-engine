@@ -1,7 +1,9 @@
 const token = document.querySelector('meta[name="mss-token"]').content;
 const boardElement = document.getElementById("board");
+const cellEditor = document.getElementById("cell-editor");
 const boardMessage = document.getElementById("board-message");
 const analysisMessage = document.getElementById("analysis-message");
+const analysisGoal = document.getElementById("analysis-goal");
 const detailPanel = document.getElementById("cell-detail");
 const detailStatus = document.getElementById("detail-status");
 const detailScoreRow = document.getElementById("detail-score-row");
@@ -49,6 +51,7 @@ let probabilities = null;
 let candidateCount = "";
 let hoveredCell = -1;
 let selectedCell = -1;
+let analysisBrush = null;
 let flags = new Set();
 let detailRequest = 0;
 const boardPresses = new Map();
@@ -62,7 +65,7 @@ let operationBusy = false;
 let thrpController = null;
 let thrpMove = null;
 let detailData = null;
-const searchButton = document.getElementById("anytime-search");
+const analysisButton = document.getElementById("analysis-button");
 const searchHistory = document.getElementById("anytime-search-history");
 const searchWidths = ["search-root-width", "search-middle-width", "search-deep-width"].map((id) => document.getElementById(id));
 function makeRandomSeed() {

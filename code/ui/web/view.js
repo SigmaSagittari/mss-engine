@@ -63,7 +63,7 @@ function renderAnalysisResult() {
     searchDepth.textContent = result?.completedDepth > 0 ? tr("completedDepth", result.completedDepth) : "";
     const hasThrPDetails = !thrpResultPanel.hidden && !thrpResultDetails.hidden;
     const count = hasThrPDetails ? thrpResult.candidateCount : candidateCount;
-    boardCountRow.hidden = !count;
+    boardCountRow.hidden = !count && !probabilityPending;
     boardCount.textContent = count ? (hasThrPDetails ? Number(count).toLocaleString(locale) : formatCount(count)) : "";
     analysisRecommendation.hidden = recommended.length === 0;
     const state = activeState();
@@ -106,15 +106,17 @@ function renderDetail() {
     detailPanel.hidden = mode !== "analysis" || selectedCell < 0;
     if (detailPanel.hidden) return;
     const state = activeState();
-    detailPosition.textContent = cellPosition(selectedCell, state);
+    const cell = detailData?.cell ?? selectedCell;
+    detailPosition.textContent = cellPosition(cell, state);
     detailStatus.hidden = !detailStatus.textContent;
     detailContent.hidden = !detailData;
     if (detailData) detailRisk.textContent = formatPercent(detailData.probability);
     const groupTable = document.getElementById("detail-group-mines");
     const counts = detailData?.groupMineCounts;
-    groupTable.hidden = !highlightDisplay.value || !counts?.length;
+    const groupDetail = detailData?.groupDetail;
+    groupTable.hidden = !groupDetail || !counts?.length;
     if (!groupTable.hidden) {
-        groupTable.caption.textContent = highlightDisplay.selectedOptions[0].textContent;
+        groupTable.caption.textContent = [...highlightDisplay.options].find(option => option.value === groupDetail).textContent;
         const body = groupTable.tBodies[0];
         body.replaceChildren();
         for (const { mines, ways, probability } of counts) {
@@ -143,7 +145,7 @@ function renderDetail() {
         distribution.previousElementSibling.hidden = distribution.childElementCount === 0;
     }
     const engine = search.result?.engine;
-    const move = search.moves.get(selectedCell);
+    const move = search.moves.get(cell);
     detailScoreRow.hidden = !move;
     const names = { [SearchEngine.Safe]: "guaranteedSafe", [SearchEngine.Anytime]: "anytime", [SearchEngine.BruteForce]: "exactEnumeration" };
     detailEngine.textContent = move ? tr(names[engine]) : "";
@@ -403,23 +405,14 @@ function updateCell(button, cell, state) {
         text = score === null ? "—" : `${(Number(score) * 100).toFixed(1)}%`;
         button.dataset.analysisDetail = detail;
         button.setAttribute("aria-label", tr("cellDescription", button.getAttribute("aria-label"), button.title));
-    } else if (isHidden && probabilityDisplay.checked && (probabilities || probabilityPending)) {
+    } else if (isHidden && probabilityDisplay.checked && probabilities?.[cell] !== undefined) {
         className += " probability-cell";
-        if (probabilities) {
-            const probability = probabilities[cell];
-            if (probability === 0)
-                className += " prob-safe";
-            else if (probability === 1)
-                className += " prob-mine";
-            text = (probability * 100).toFixed(1).replace(/^100\.0$/, "100");
-        } else {
-            // 概率请求串行等待时保留当前显示，结果返回后再覆盖数字和底色。
-            if (button.classList.contains("prob-safe"))
-                className += " prob-safe";
-            else if (button.classList.contains("prob-mine"))
-                className += " prob-mine";
-            text = button.classList.contains("probability-cell") ? button.textContent : "";
-        }
+        const probability = probabilities[cell];
+        if (probability === 0)
+            className += " prob-safe";
+        else if (probability === 1)
+            className += " prob-mine";
+        text = (probability * 100).toFixed(1).replace(/^100\.0$/, "100");
     } else if (!isHidden) {
         text = value === "0" ? "" : value;
     }
@@ -495,11 +488,7 @@ function render() {
     const autoPlay = document.getElementById("play-until-no-safe");
     autoPlay.hidden = !playing;
     autoPlay.disabled = operationBusy || finished;
-    const thrpAnalysis = document.getElementById("thrp-analysis");
-    thrpAnalysis.hidden = !isBeginner(state);
-    thrpAnalysis.dataset.i18n = thrpController ? "stopThrP" : "analyzeThrP";
-    thrpAnalysis.textContent = tr(thrpAnalysis.dataset.i18n);
-    thrpAnalysis.disabled = (operationBusy && !thrpController) || finished;
+    analysisGoal.disabled = operationBusy || finished;
     thrpDetailsButton.disabled = operationBusy || finished;
     document.getElementById("board-status").textContent = tr(playing ? state.lost ? "gameOver" : state.won ? "victory" : "playBoard" : "analysisDraft");
     const boardMeta = document.getElementById("board-meta");
@@ -507,15 +496,11 @@ function render() {
     if (!playing) boardMeta.textContent = tr("boardDimensions", state.cols, state.rows, state.mines);
     const remaining = state.mines - (playing ? flags : state.playerFlags).size;
     document.getElementById("mine-counter").textContent = playing ? tr("boardDimensions", state.cols, state.rows, remaining) : tr("remainingMines", remaining);
-    const editor = document.getElementById("cell-editor");
-    editor.hidden = playing;
+    cellEditor.hidden = playing;
     if (!playing) {
-        editor.disabled = operationBusy || selectedCell < 0;
-        const editTarget = document.getElementById("edit-target");
-        editTarget.hidden = selectedCell < 0;
-        if (!editTarget.hidden) editTarget.textContent = cellPosition(selectedCell, state);
-        for (const key of editor.querySelectorAll("[data-value]"))
-            key.setAttribute("aria-pressed", String(key.dataset.value === state.cells[selectedCell]));
+        cellEditor.disabled = operationBusy;
+        for (const key of cellEditor.querySelectorAll("[data-value]"))
+            key.setAttribute("aria-pressed", String(key.dataset.value === analysisBrush));
     }
     search.render();
 }

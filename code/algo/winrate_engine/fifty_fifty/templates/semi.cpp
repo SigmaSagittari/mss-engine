@@ -105,7 +105,7 @@ bool TemplateSemi::matches(const FiftyFiftyData::Pool &templates, const FiftyFif
     return true;
 }
 
-FiftyFiftyKind TemplateSemi::detect(vector<ObservedBoard::CellId> &cells, const Position::Result &position,
+FiftyFiftyKind TemplateSemi::detect(vector<ObservedBoard::CellId> &cells, const Position::State &position,
                                 const Position::ProbabilityResult &probability, const Probability::Pool &probabilities,
                                 const FiftyFiftyData::Pool &templates) {
     Workspace &workspace = getWorkspace();

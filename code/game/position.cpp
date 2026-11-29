@@ -31,8 +31,16 @@ void Position::Pool::popDelta(const Delta &delta) {
     board.changes.pop_back(delta.board.changes);
 }
 
-Position::Result Position::analyze(const ObservedBoard::Result &board, Pool &pool, const Config &config) {
-    Result result(board, config);
+Position::State::State(const ObservedBoard::Result &board, const Config &config)
+    : board(board), config_(config), remainingSafe_(board.cells.rows() * board.cells.cols() - board.totalMines),
+      pendingBoard{}, pendingBasic{}, probabilityVersion(0) {
+    const int count = board.cells.rows() * board.cells.cols();
+    for (int cell = 0; cell < count; ++cell)
+        remainingSafe_ -= ObservedBoard().isNumber(board.cells[0][cell]);
+}
+
+Position::State Position::analyze(const ObservedBoard::Result &board, Pool &pool, const Config &config) {
+    State result(board, config);
     Basic().analyze(result.basic, result.board);
     Structure().analyze(result.structure, result.board, result.basic, pool.structure);
     return result;
@@ -40,7 +48,7 @@ Position::Result Position::analyze(const ObservedBoard::Result &board, Pool &poo
 
 Position::CheckedResult Position::analyzeChecked(const ObservedBoard::Result &board, Pool &pool, const Config &config, Probability::Pool &probabilityPool) {
     CheckedResult checked{{board, config}, CheckError::None, 0};
-    Result &result = checked.result;
+    State &result = checked.state;
     Basic().analyze(result.basic, result.board);
     if (!Basic().checkValid(result.board, result.basic)) {
         checked.error = CheckError::BasicConflict;
@@ -67,17 +75,20 @@ Position::CheckedResult Position::analyzeChecked(const ObservedBoard::Result &bo
     return checked;
 }
 
-ObservedBoard::Delta Position::updateBoard(ObservedBoard::Result &board, const vector<ObservedBoard::Delta::Change> &changes, ObservedBoard::Pool &pool) {
+ObservedBoard::Delta Position::updateBoard(State &state, const vector<ObservedBoard::Delta::Change> &changes, ObservedBoard::Pool &pool) {
     ObservedBoard::Delta observed{pool.changes.push_back()};
-    for (int i = 0; i < (int)changes.size; ++i)
-        pool.changes.push_back(observed.changes, changes[i]);
-    ObservedBoard().applyDelta(board, observed, pool);
+    for (int i = 0; i < (int)changes.size; ++i) {
+        const ObservedBoard::Delta::Change &change = changes[i];
+        state.remainingSafe_ += ObservedBoard().isNumber(change.previous) - ObservedBoard().isNumber(change.next);
+        pool.changes.push_back(observed.changes, change);
+    }
+    ObservedBoard().applyDelta(state.board, observed, pool);
     return observed;
 }
 
-void Position::update(Result &result, const vector<ObservedBoard::Delta::Change> &changes, Pool &pool) {
+void Position::update(State &result, const vector<ObservedBoard::Delta::Change> &changes, Pool &pool) {
     if (changes.size == 0) return;
-    const ObservedBoard::Delta observed = updateBoard(result.board, changes, pool.board);
+    const ObservedBoard::Delta observed = updateBoard(result, changes, pool.board);
     const Basic::Delta basic = Basic().update(result.basic, result.board, observed, pool.basic);
     if (result.pendingBoard.changes.count == 0) {
         result.pendingBoard = observed;
@@ -90,7 +101,7 @@ void Position::update(Result &result, const vector<ObservedBoard::Delta::Change>
     result.probabilityVersion = 0;
 }
 
-void Position::updateStructure(Result &result, Pool &pool) {
+void Position::updateStructure(State &result, Pool &pool) {
     if (result.pendingBoard.changes.count == 0) return;
     const Structure::Delta structure = Structure().update(result.structure, result.board, result.basic, pool.structure,
                                                           result.pendingBoard, result.pendingBasic, pool.basic);
@@ -99,13 +110,15 @@ void Position::updateStructure(Result &result, Pool &pool) {
     result.pendingBasic = {};
 }
 
-Position::Delta Position::updateWithDelta(Result &result, const vector<ObservedBoard::Delta::Change> &changes, Pool &pool) {
+Position::Delta Position::updateWithDelta(State &result, const vector<ObservedBoard::Delta::Change> &changes, Pool &pool) {
     updateStructure(result, pool);
-    const ObservedBoard::Delta observed = updateBoard(result.board, changes, pool.board);
+    const int previousSafe = result.remainingSafe_;
+    const ObservedBoard::Delta observed = updateBoard(result, changes, pool.board);
     const Basic::Delta basic = Basic().update(result.basic, result.board, observed, pool.basic);
     const Structure::Delta structure = Structure().update(result.structure, result.board, result.basic, pool.structure, observed, basic, pool.basic);
     Delta delta{observed, basic, structure};
     if (observed.changes.count != 0) {
+        delta.safeChange = result.remainingSafe_ - previousSafe;
         delta.probabilityVersion = result.probabilityVersion;
         LogicComponentResult &components = result.logicComponents;
         if (components.valid) delta.logicComponentVersion = components.version;
@@ -115,7 +128,7 @@ Position::Delta Position::updateWithDelta(Result &result, const vector<ObservedB
     return delta;
 }
 
-void Position::applyDelta(Result &result, const Delta &delta, const Pool &pool, bool reverse) {
+void Position::applyDelta(State &result, const Delta &delta, const Pool &pool, bool reverse) {
     if (reverse) {
         Structure().applyDelta(result.structure, delta.structure, pool.structure, true);
         Basic().applyDelta(result.basic, delta.basic, pool.basic, true);
@@ -126,6 +139,7 @@ void Position::applyDelta(Result &result, const Delta &delta, const Pool &pool, 
         Structure().applyDelta(result.structure, delta.structure, pool.structure);
     }
     if (delta.board.changes.count != 0) {
+        result.remainingSafe_ += reverse ? -delta.safeChange : delta.safeChange;
         LogicComponentResult &components = result.logicComponents;
         // 临时变更期间没有覆盖原结果时，撤回可以继续使用它。
         components.valid = reverse && delta.logicComponentVersion != 0 && components.version == delta.logicComponentVersion;
@@ -133,7 +147,7 @@ void Position::applyDelta(Result &result, const Delta &delta, const Pool &pool, 
     }
 }
 
-void Position::analyzeDistributions(const Result &result, ShapeSolver::DistributionPool &pool, vector<ShapeSolver::DistributionId> &distributionIds) {
+void Position::analyzeDistributions(const State &result, ShapeSolver::DistributionPool &pool, vector<ShapeSolver::DistributionId> &distributionIds) {
     const Structure::Result &structure = result.structure;
     const Structure::Pool::Instances &instances = pool.shapes.instances;
     const Basic::Result &basic = result.basic;
@@ -146,7 +160,7 @@ void Position::analyzeDistributions(const Result &result, ShapeSolver::Distribut
         distributionIds[structure.instanceIds.size] = ShapeSolver().analyzeFreeCells(basic.unknownSum, pool);
 }
 
-Position::ProbabilityResult Position::analyzeProbability(Result &result, Pool &pool) {
+Position::ProbabilityResult Position::analyzeProbability(State &result, Pool &pool) {
     if (result.probabilityVersion == 0 || result.probabilityVersion != pool.probabilityVersion) {
         pool.probabilities.clear();
         pool.cachedProbability = analyzeProbability(result, pool, pool.probabilities);
@@ -155,7 +169,7 @@ Position::ProbabilityResult Position::analyzeProbability(Result &result, Pool &p
     return pool.cachedProbability;
 }
 
-Position::ProbabilityResult Position::analyzeProbability(Result &result, Pool &pool, Probability::Pool &probabilities) {
+Position::ProbabilityResult Position::analyzeProbability(State &result, Pool &pool, Probability::Pool &probabilities) {
     updateStructure(result, pool);
     Workspace &workspace = getWorkspace();
     vector<ShapeSolver::DistributionId> &distributionIds = workspace.distributionIds;
@@ -167,7 +181,9 @@ Position::ProbabilityResult Position::analyzeProbability(Result &result, Pool &p
     return {boxes, probability.totalWays};
 }
 
-long double Position::countWays(Result &result, Pool &pool) {
+long double Position::countWays(State &result, Pool &pool) {
+    if (result.probabilityVersion != 0 && result.probabilityVersion == pool.probabilityVersion)
+        return pool.cachedProbability.totalWays;
     updateStructure(result, pool);
     Workspace &workspace = getWorkspace();
     vector<ShapeSolver::DistributionId> &distributionIds = workspace.distributionIds;
@@ -175,13 +191,13 @@ long double Position::countWays(Result &result, Pool &pool) {
     return Probability().countWays(distributionIds, result.board.totalMines - result.basic.mineSum, pool.probabilities);
 }
 
-void Position::observe(const Result &position, const ProbabilityResult &probability, const Probability::Pool &probabilities,
+void Position::observe(const State &position, const ProbabilityResult &probability, const Probability::Pool &probabilities,
                        ObservedBoard::CellId cell, Observe::Result &result) {
     Observe().observe(position.board, position.basic, position.structure, probability.boxes, probability.totalWays,
                       probabilities, position.config_.shapeSolver, cell, result);
 }
 
-const Position::LogicComponentResult &Position::analyzeLogicComponents(Result &result, Pool &pool) {
+const Position::LogicComponentResult &Position::analyzeLogicComponents(State &result, Pool &pool) {
     updateStructure(result, pool);
     LogicComponentResult &components = result.logicComponents;
     if (!components.valid) {
@@ -192,7 +208,7 @@ const Position::LogicComponentResult &Position::analyzeLogicComponents(Result &r
     return components;
 }
 
-void Position::groupMineCounts(Result &result, Pool &pool, ObservedBoard::CellId cell, Group group, vector<MineCount> &counts) {
+void Position::groupMineCounts(State &result, Pool &pool, ObservedBoard::CellId cell, Group group, vector<MineCount> &counts) {
     counts.resize(0);
     updateStructure(result, pool);
     const int instanceIndex = result.structure.cellLoc[cell].instanceIndex;

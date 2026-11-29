@@ -14,20 +14,20 @@
 
 namespace mss {
 
-struct ThrPStrategy::Candidate {
+template <int Words> struct ThrPStrategy<Words>::Candidate {
     int id;
-    std::int16_t clickLowerBound; // 累计点击数下界，根部和已求出最少点击数的候选取精确值。
+    std::uint16_t clickLowerBound; // 累计点击数下界，根部和已求出最少点击数的候选取精确值。
     std::int16_t exactAfterMove; // 仅在候选动作尚待查询时使用，-1 表示尚无精确结论。
 
     Candidate(int id, int clickLowerBound, int exact = -1) : id(id), clickLowerBound(clickLowerBound), exactAfterMove(exact) {}
 };
 
-struct ThrPStrategy::Win {
+template <int Words> struct ThrPStrategy<Words>::Win {
     int id;
     int clicks;
 };
 
-struct ThrPStrategy::Answer {
+template <int Words> struct ThrPStrategy<Words>::Answer {
     ThrPMove move;
     long double score;
     span<const Win> wins; // 借用当前帧或精确缓存；调用方在下次递归或缓存扩容前读取。
@@ -35,7 +35,7 @@ struct ThrPStrategy::Answer {
     bool reachedUpper;
 };
 
-struct ThrPStrategy::Cached {
+template <int Words> struct ThrPStrategy<Words>::Cached {
     long double score;
     vectorPool<Win>::vector wins;
 
@@ -44,50 +44,45 @@ struct ThrPStrategy::Cached {
     }
 };
 
-struct ThrPStrategy::Key {
-    ThrPCells revealed, flags;
+template <int Words> struct ThrPStrategy<Words>::Key {
+    ThrPView<Words> view;
     U128 ids;
     int spent;
     bool operator==(const Key &) const = default;
 };
 
-struct ThrPStrategy::Hash {
+template <int Words> struct ThrPStrategy<Words>::Hash {
     std::size_t operator()(const Key &key) const {
-        std::uint64_t revealed = key.revealed.word(0) ^ (key.revealed.word(1) * 0x9e3779b97f4a7c15ULL);
-        std::uint64_t flags = key.flags.word(0) ^ (key.flags.word(1) * 0xd1b54a32d192ed03ULL);
-        if constexpr (ThrPCells::kWordCount == 4) {
-            revealed ^= (key.revealed.word(2) * 0xbf58476d1ce4e5b9ULL) ^ (key.revealed.word(3) * 0x94d049bb133111ebULL);
-            flags ^= (key.flags.word(2) * 0x94d049bb133111ebULL) ^ (key.flags.word(3) * 0xbf58476d1ce4e5b9ULL);
-        }
-        return splitmix64(revealed ^ key.ids.lo ^ splitmix64(flags ^ key.ids.hi ^ key.spent));
+        const U128 hash = key.view.hash();
+        return splitmix64(hash.lo ^ key.ids.lo ^ splitmix64(hash.hi ^ key.ids.hi ^ key.spent));
     }
 };
 
-struct ThrPStrategy::Rewards {
-    // 危险：solve 按 3BV 填入各行的起点和点击上限，只存门槛内的分值。
-    int offsets[ThrPBoard::cells - ThrPBoard::mines + 1];
-    int limits[ThrPBoard::cells - ThrPBoard::mines + 1];
+template <int Words> struct ThrPStrategy<Words>::Rewards {
+    // 危险：solve 只填实际出现的 3BV 行，评分按雷图的 3BV 读取。另为全盘安全格数写入点击上限。
+    int offsets[Words * 64 + 1];
+    int limits[Words * 64 + 1];
     vector<long double> values;
 };
 
 // 同一批雷图的预计算结果；boards 和 rank 均按 solve 输入的雷图编号访问。
-struct ThrPStrategy::Prepared {
-    vector<ThrPStrategyBoard> boards;
+template <int Words> struct ThrPStrategy<Words>::Prepared {
+    vector<ThrPStrategyBoard<Words>> boards;
     vector<std::uint32_t> conflicts;
-    vector<ThrPCells> regions;
+    vector<ThrPCells<Words>> regions;
     vector<int> rank;
     Rewards rewards;
 };
 
-struct ThrPStrategy::Root {
-    ThrPView view;
+template <int Words> struct ThrPStrategy<Words>::Root {
+    ThrPView<Words> view;
     int spent;
     ThrPMove fixed;
 
-    Root(const ThrPView &view, int spent, const ThrPMove &fixed) : view(view), spent(spent), fixed(fixed) {}
+    Root(const ThrPView<Words> &view, int spent, const ThrPMove &fixed) : view(view), spent(spent), fixed(fixed) {}
 };
 
-struct ThrPStrategy::Expansion {
+template <int Words> struct ThrPStrategy<Words>::Expansion {
     struct Query {
         std::size_t limit;
         ThrPObserver<std::size_t> progress;
@@ -106,24 +101,21 @@ struct ThrPStrategy::Expansion {
         : query(limit, progress), prefix(1), previousPrefix(0), previousScore(0), slack(0) {}
 };
 
-struct ThrPStrategy::Node {
-    ThrPView view;
+template <int Words> struct ThrPStrategy<Words>::Node {
+    ThrPView<Words> view;
     int paid;
     // 借用根候选或父递归帧的候选切片，只在当前递归调用链有效。
     span<const Candidate> possible;
     int depth;
     long double need;
 
-    Node(const ThrPView &view, int paid, span<const Candidate> possible, int depth, long double need)
+    Node(const ThrPView<Words> &view, int paid, span<const Candidate> possible, int depth, long double need)
         : view(view), paid(paid), possible(possible), depth(depth), need(need) {}
 };
 
-struct ThrPStrategy::Workspace {
-    static constexpr int cells = ThrPBoard::cells;
-    static constexpr int safe = cells - ThrPBoard::mines;
-
+template <int Words> struct ThrPStrategy<Words>::Workspace {
     struct Branch {
-        ThrPCells revealed;
+        ThrPCells<Words> revealed;
         vectorPool<Candidate>::vector possible;
         long double upper;
         long double single;
@@ -157,22 +149,22 @@ struct ThrPStrategy::Workspace {
         } query;
 
         ThrPMove move;
-        ThrPCells flags;
+        ThrPCells<Words> flags;
         vectorPool<Branch>::vector branches;
         int spent;
 
-        Action(const ThrPMove &move, const ThrPCells &flags, vectorPool<Branch>::vector branches, int spent,
+        Action(const ThrPMove &move, const ThrPCells<Words> &flags, vectorPool<Branch>::vector branches, int spent,
                vectorPool<Pending>::vector pending)
             : query(pending), move(move), flags(flags), branches(branches), spent(spent) {}
     };
 
     struct Frame {
-        ThrPMoves::Result trial;
+        typename ThrPMoves<Words>::Result trial;
         vector<int> ids, heap, branchOrder;
         vector<ThrPMove> moves;
         vector<Action> actions;
         vectorPool<Pending> pending;
-        vector<ThrPClickQuery::Estimate> estimates;
+        vector<typename ThrPClickQuery<Words>::Estimate> estimates;
         vectorPool<Branch> branches;
         vectorPool<Candidate> candidates;
         vector<Win> trialWins, bestWins;
@@ -181,22 +173,23 @@ struct ThrPStrategy::Workspace {
     Prepared prepared;
     vector<Candidate> initial;
     vector<int> position, wonAt;
+    vector<ThrPCells<Words>> regionLinks;
     vectorPool<Win> traces;
     FlatHashTable<Key, Cached, Hash> exact;
     vector<Win> completedWins;
-    ThrPClickQuery::Cache distances;
+    typename ThrPClickQuery<Words>::Cache distances;
     // 每步揭开新格或拔去开局已有的旗。成功双击新插的旗在各剩余雷图中都是雷，搜索不会再拔。
-    Frame frames[safe + cells + 1];
+    Frame frames[2 * Words * 64 + 1];
 };
 
-__declspec(noinline) ThrPStrategy::Workspace &ThrPStrategy::getWorkspace() {
+template <int Words> __declspec(noinline) ThrPStrategy<Words>::Workspace &ThrPStrategy<Words>::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }
 
-ThrPMove ThrPStrategy::solve(const vector<ThrPLayout> &layouts, const ThrPView &root, int spent, const ThrPMove &fixed, int minThrPPercent, bool useCeff,
+template <int Words> ThrPMove ThrPStrategy<Words>::solve(const ThrPGeometry<Words> &geometry, const vector<ThrPLayout<Words>> &layouts, const ThrPView<Words> &root, int spent, const ThrPMove &fixed, int minThrPPercent, bool useCeff,
                            std::size_t queryLimit, Result &result, ThrPObserver<std::size_t> progress) {
-    constexpr int cells = Workspace::cells, safe = Workspace::safe;
+    const int cells = geometry.board.cells, safe = cells - geometry.board.mines;
     result.scoreSum = 0;
     result.completed = result.won = result.queries = 0;
     result.exhausted = result.reachedUpperBound = false;
@@ -206,20 +199,21 @@ ThrPMove ThrPStrategy::solve(const vector<ThrPLayout> &layouts, const ThrPView &
 
     const Root start(root, spent, fixed);
     Workspace &workspace = getWorkspace();
-    vector<ThrPStrategyBoard> &boards = workspace.prepared.boards;
+    vector<ThrPStrategyBoard<Words>> &boards = workspace.prepared.boards;
     vector<Candidate> &initial = workspace.initial;
     vector<int> &rank = workspace.prepared.rank;
     vectorPool<Win> &traces = workspace.traces;
     FlatHashTable<Key, Cached, Hash> &exact = workspace.exact;
     vector<Win> &completedWins = workspace.completedWins;
-    ThrPClickQuery::Cache &distances = workspace.distances;
+    typename ThrPClickQuery<Words>::Cache &distances = workspace.distances;
     Rewards &rewards = workspace.prepared.rewards;
     boards.resize(layouts.size);
     initial.resize(layouts.size);
     rank.resize(layouts.size);
-    const ThrPCells *adjacent = ThrPBoard().neighbors();
+    const ThrPCells<Words> *adjacent = geometry.adjacent;
+    bool used[Words * 64 + 1]{};
     for (int i = 0; i < (int)layouts.size; ++i) {
-        ThrPStrategyBoard &board = boards[i];
+        ThrPStrategyBoard<Words> &board = boards[i];
         board.mines = layouts[i].mines;
         board.zeros = {};
         for (int cell = 0; cell < cells; ++cell) {
@@ -228,10 +222,11 @@ ThrPMove ThrPStrategy::solve(const vector<ThrPLayout> &layouts, const ThrPView &
             if (digit == 0) board.zeros.set(cell);
         }
         initial[i] = {i, spent + layouts[i].remaining};
+        used[layouts[i].threeBV] = true;
         if ((i & 4095) == 0) progress(0);
     }
     vector<std::uint32_t> &conflicts = workspace.prepared.conflicts;
-    vector<ThrPCells> &regions = workspace.prepared.regions;
+    vector<ThrPCells<Words>> &regions = workspace.prepared.regions;
     conflicts.size = 0;
     regions.size = 0;
     if (layouts.size > 1 && layouts.size <= 32) {
@@ -253,20 +248,24 @@ ThrPMove ThrPStrategy::solve(const vector<ThrPLayout> &layouts, const ThrPView &
             }
         }
         if (!anyConflict) conflicts.size = 0;
-        findRegions(boards, root, regions);
+        findRegions(geometry, boards, root, regions);
     }
+    rewards.limits[safe] = 100 * safe / minThrPPercent;
     int entries = 0;
     for (int bv = 0; bv <= safe; ++bv) {
+        if (!used[bv]) continue;
         rewards.offsets[bv] = entries;
         rewards.limits[bv] = 100 * bv / minThrPPercent;
         entries += rewards.limits[bv] + 1;
     }
     rewards.values.resize(entries);
+    const span<const CeffPoint> table = ceffTable(geometry.board);
     for (int bv = 0; bv <= safe; ++bv) {
+        if (!used[bv]) continue;
         long double *scores = rewards.values.data + rewards.offsets[bv];
         scores[0] = 0;
         for (int t = 1; t <= rewards.limits[bv]; ++t)
-            scores[t] = useCeff ? ceffScore(bv, t) : std::exp2(20.0L * (bv - 2 * t) / t);
+            scores[t] = useCeff ? ceffScore(table, bv, t) : std::exp2(20.0L * (bv - 2 * t) / t);
     }
 
     auto betterRatio = [&](Candidate a, Candidate b) {
@@ -292,7 +291,7 @@ ThrPMove ThrPStrategy::solve(const vector<ThrPLayout> &layouts, const ThrPView &
         for (std::size_t i = 0; i < expansion.prefix; ++i) upper += score(layouts[initial[i].id], initial[i].clickLowerBound, rewards);
         expansion.slack = upper * expansion.prefix * 64 * eps;
         // 扩批后，同一局面、旗位、候选集合和已用点击数的精确策略仍然有效。
-        const Answer answer = search(layouts, workspace.prepared, distances, exact, traces, start, expansion,
+        const Answer answer = search(geometry, layouts, workspace.prepared, distances, exact, traces, start, expansion,
                                      {start.view, start.spent, {initial.data, (int)expansion.prefix}, 0, 0});
         if (expansion.query.interrupted) break;
         expansion.previousMove = answer.move;
@@ -328,36 +327,53 @@ ThrPMove ThrPStrategy::solve(const vector<ThrPLayout> &layouts, const ThrPView &
     return fixed.kind == ThrPMove::Kind::None ? expansion.previousMove : fixed;
 }
 
-long double ThrPStrategy::ceffScore(int threeBV, int total) {
-    struct Point {
-        int percent;
-        long double score;
-    };
-    // Minesweeper Online 的初级效率系数，表中的百分比分数按小数存储。
-    static constexpr Point table[] = {
+template <int Words> struct ThrPStrategy<Words>::CeffPoint {
+    int percent;
+    long double score;
+};
+
+template <int Words> span<const typename ThrPStrategy<Words>::CeffPoint> ThrPStrategy<Words>::ceffTable(const ThrPBoard &board) {
+    // Minesweeper Online 各难度的效率系数，百分比分数按小数存储。自定义盘使用中级系数。
+    static constexpr CeffPoint beginner[] = {
         {100, 0.0015L}, {105, 0.002L}, {110, 0.003L}, {115, 0.005L}, {120, 0.007L}, {125, 0.01L},
         {130, 0.015L}, {135, 0.02L}, {140, 0.03L}, {145, 0.05L}, {150, 0.07L}, {155, 0.1L},
         {160, 0.15L}, {165, 0.2L}, {170, 0.3L}, {180, 0.5L}, {190, 0.7L}, {200, 1.0L},
         {210, 2.0L}, {220, 5.0L}, {230, 15.0L}, {250, 60.0L}, {270, 300.0L}
     };
+    static constexpr CeffPoint intermediate[] = {
+        {100, 0.015L}, {105, 0.02L}, {110, 0.03L}, {115, 0.05L}, {120, 0.07L}, {125, 0.1L},
+        {130, 0.15L}, {135, 0.2L}, {140, 0.3L}, {145, 0.5L}, {150, 0.7L}, {155, 1.0L},
+        {160, 2.0L}, {165, 5.0L}, {170, 15.0L}, {175, 60.0L}, {180, 300.0L}, {190, 1500.0L}
+    };
+    static constexpr CeffPoint expert[] = {
+        {100, 0.15L}, {105, 0.2L}, {110, 0.3L}, {115, 0.5L}, {120, 0.7L}, {125, 1.0L},
+        {130, 2.0L}, {135, 5.0L}, {140, 15.0L}, {145, 60.0L}, {150, 300.0L}
+    };
+    if (board.rows == 9 && board.cols == 9 && board.mines == 10) return {beginner, std::size(beginner)};
+    if (std::min(board.rows, board.cols) == 16 && std::max(board.rows, board.cols) == 30 && board.mines == 99)
+        return {expert, std::size(expert)};
+    return {intermediate, std::size(intermediate)};
+}
+
+template <int Words> long double ThrPStrategy<Words>::ceffScore(span<const CeffPoint> table, int threeBV, int total) {
     const int scaled = 100 * threeBV;
     if (scaled < table[0].percent * total) return 0.0L;
     // 超过最高档时继续使用最后一段的增长倍率。
-    const int last = (int)std::size(table) - 1;
+    const int last = table.size - 1;
     int upper = 1;
     while (upper < last && scaled > table[upper].percent * total) ++upper;
-    const Point &a = table[upper - 1], &b = table[upper];
+    const CeffPoint &a = table[upper - 1], &b = table[upper];
     if (scaled == b.percent * total) return b.score;
     const long double fraction = (long double)(scaled - a.percent * total) / ((b.percent - a.percent) * total);
     return a.score * std::pow(b.score / a.score, fraction);
 }
 
-long double ThrPStrategy::score(const ThrPLayout &layout, int total, const Rewards &rewards) {
+template <int Words> long double ThrPStrategy<Words>::score(const ThrPLayout<Words> &layout, int total, const Rewards &rewards) {
     const int bv = layout.threeBV;
     return total <= rewards.limits[bv] ? rewards.values[rewards.offsets[bv] + total] : 0.0L;
 }
 
-long double ThrPStrategy::compatibleUpper(span<const Candidate> possible, const vector<ThrPLayout> &layouts, const Rewards &rewards,
+template <int Words> long double ThrPStrategy<Words>::compatibleUpper(span<const Candidate> possible, const vector<ThrPLayout<Words>> &layouts, const Rewards &rewards,
                                           const vector<std::uint32_t> &conflicts) {
     std::uint32_t remaining = 0;
     long double byId[32], upper = 0;
@@ -379,38 +395,41 @@ long double ThrPStrategy::compatibleUpper(span<const Candidate> possible, const 
     return upper;
 }
 
-vectorPool<ThrPStrategy::Win>::vector ThrPStrategy::store(vectorPool<Win> &traces, const vector<Win> &wins) {
-    const vectorPool<Win>::vector result{traces.data.size, wins.size};
+template <int Words> vectorPool<typename ThrPStrategy<Words>::Win>::vector ThrPStrategy<Words>::store(vectorPool<Win> &traces, const vector<Win> &wins) {
+    const typename vectorPool<Win>::vector result{traces.data.size, wins.size};
     traces.data.resize(result.offset + result.count);
     if (wins.size) std::memcpy(traces.data.data + result.offset, wins.data, wins.size * sizeof(Win));
     return result;
 }
 
-void ThrPStrategy::findRegions(const vector<ThrPStrategyBoard> &boards, const ThrPView &root, vector<ThrPCells> &regions) {
-    constexpr int cells = ThrPBoard::cells;
-    const ThrPCells *adjacent = ThrPBoard().neighbors();
-    ThrPCells allMines(cells), anyMines, zeros;
+template <int Words> void ThrPStrategy<Words>::findRegions(const ThrPGeometry<Words> &geometry, const vector<ThrPStrategyBoard<Words>> &boards, const ThrPView<Words> &root, vector<ThrPCells<Words>> &regions) {
+    const int cells = geometry.board.cells;
+    const ThrPCells<Words> *adjacent = geometry.adjacent;
+    ThrPCells<Words> allMines(cells), anyMines, zeros;
     for (std::size_t i = 0; i < boards.size; ++i) {
-        const ThrPStrategyBoard &board = boards[i];
+        const ThrPStrategyBoard<Words> &board = boards[i];
         allMines &= board.mines;
         anyMines |= board.mines;
         zeros |= board.zeros;
     }
-    const ThrPCells variable = anyMines & ~allMines;
-    const ThrPCells covered = ThrPCells(cells) & ~root.revealed;
-    ThrPCells links[cells];
-    auto join = [&](const ThrPCells &group) { group.forEachSetBit([&](int cell) { links[cell] |= group; }); };
-    auto includeCenter = [&](int cell, ThrPCells group) {
+    const ThrPCells<Words> variable = anyMines & ~allMines;
+    const ThrPCells<Words> covered = ThrPCells<Words>(cells) & ~root.revealed;
+    Workspace &workspace = getWorkspace();
+    vector<ThrPCells<Words>> &links = workspace.regionLinks;
+    links.resize(cells);
+    std::fill_n(links.data, cells, ThrPCells<Words>{});
+    auto join = [&](const ThrPCells<Words> &group) { group.forEachSetBit([&](int cell) { links[cell] |= group; }); };
+    auto includeCenter = [&](int cell, ThrPCells<Words> group) {
         if (covered.test(cell)) group.set(cell);
         join(group);
     };
     // 雷位会改变相邻格的数字，零会继续翻开相邻格。
     ((variable | zeros) & covered).forEachSetBit([&](int cell) { includeCenter(cell, adjacent[cell] & covered); });
     for (int cell = 0; cell < cells; ++cell) {
-        const ThrPCells nearby = adjacent[cell] & covered;
+        const ThrPCells<Words> nearby = adjacent[cell] & covered;
         if (nearby.popcount() < 2) continue;
         for (std::size_t i = 0; i < boards.size; ++i) {
-            const ThrPStrategyBoard &board = boards[i];
+            const ThrPStrategyBoard<Words> &board = boards[i];
             const int digit = board.digits[cell];
             if (digit == 0 || digit == 9 || (nearby & ~board.mines).popcount() < 2) continue;
             // 只开一格的双击可以改用单开，需共用旗的多格双击必须留在同一区域。
@@ -418,14 +437,14 @@ void ThrPStrategy::findRegions(const vector<ThrPStrategyBoard> &boards, const Th
             break;
         }
     }
-    ThrPCells pending = covered;
+    ThrPCells<Words> pending = covered;
     while ((pending & ~allMines).any()) {
-        ThrPCells region, frontier;
+        ThrPCells<Words> region, frontier;
         frontier.set((pending & ~allMines).firstSetBit());
         do {
             region |= frontier;
             pending &= ~frontier;
-            ThrPCells reached;
+            ThrPCells<Words> reached;
             frontier.forEachSetBit([&](int cell) { reached |= links[cell]; });
             frontier = reached & pending;
         } while (frontier.any());
@@ -433,26 +452,26 @@ void ThrPStrategy::findRegions(const vector<ThrPStrategyBoard> &boards, const Th
     }
 }
 
-bool ThrPStrategy::provePair(const vector<ThrPStrategyBoard> &boards, ThrPClickQuery::Cache &distances,
-                            const ThrPView &start, int startSpent, Candidate a, Candidate b) {
-    constexpr int cells = ThrPBoard::cells, safe = cells - ThrPBoard::mines;
-    const ThrPCells *adjacent = ThrPBoard().neighbors();
-    ThrPClickQuery query;
+template <int Words> bool ThrPStrategy<Words>::provePair(const ThrPGeometry<Words> &geometry, const vector<ThrPStrategyBoard<Words>> &boards, typename ThrPClickQuery<Words>::Cache &distances,
+                            const ThrPView<Words> &start, int startSpent, Candidate a, Candidate b) {
+    const int cells = geometry.board.cells, safe = cells - geometry.board.mines;
+    const ThrPCells<Words> *adjacent = geometry.adjacent;
+    ThrPClickQuery<Words> query;
     if (!distances.canEstimate(a.id) || !distances.canEstimate(b.id)) return false;
-    const ThrPStrategyBoard &boardA = boards[a.id], &boardB = boards[b.id];
-    const ThrPCells commonSafe = ThrPCells(cells) & ~(boardA.mines | boardB.mines);
-    ThrPView view = start;
+    const ThrPStrategyBoard<Words> &boardA = boards[a.id], &boardB = boards[b.id];
+    const ThrPCells<Words> commonSafe = ThrPCells<Words>(cells) & ~(boardA.mines | boardB.mines);
+    ThrPView<Words> view = start;
     int paid = startSpent;
     while (paid < std::min(a.clickLowerBound, b.clickLowerBound)) {
-        const ThrPCells hidden = commonSafe & ~view.revealed;
+        const ThrPCells<Words> hidden = commonSafe & ~view.revealed;
         const int remainingA = a.clickLowerBound - paid, remainingB = b.clickLowerBound - paid;
-        ThrPClickQuery::Estimate choiceA, choiceB;
-        query.estimate(distances, a.id, boardA, view, remainingA, false, choiceA);
-        query.estimate(distances, b.id, boardB, view, remainingB, false, choiceB);
-        ThrPView next;
+        typename ThrPClickQuery<Words>::Estimate choiceA, choiceB;
+        query.estimate(geometry, distances, a.id, boardA, view, remainingA, false, choiceA);
+        query.estimate(geometry, distances, b.id, boardB, view, remainingB, false, choiceB);
+        ThrPView<Words> next;
         int nextPaid = 0, largest = 0;
-        const ThrPCells opens = choiceA.opens() & choiceB.opens() & hidden & ~view.flags;
-        ThrPCells candidates = opens | (choiceA.chords() & choiceB.chords() & view.revealed);
+        const ThrPCells<Words> opens = choiceA.opens() & choiceB.opens() & hidden & ~view.flags;
+        ThrPCells<Words> candidates = opens | (choiceA.chords() & choiceB.chords() & view.revealed);
         while (candidates.any()) {
             const int cell = candidates.firstSetBit();
             candidates.reset(cell);
@@ -461,23 +480,24 @@ bool ThrPStrategy::provePair(const vector<ThrPStrategyBoard> &boards, ThrPClickQ
                 move = {ThrPMove::Kind::Open, cell};
             } else {
                 if (!boardA.digits[cell] || (adjacent[cell] & hidden).popcount() < 2) continue;
-                const ThrPCells mines = adjacent[cell] & boardA.mines;
+                const ThrPCells<Words> mines = adjacent[cell] & boardA.mines;
                 if (mines != (adjacent[cell] & boardB.mines)) continue;
-                move = {ThrPMove::Kind::Chord, cell, mines & ~view.flags, adjacent[cell] & view.flags & ~mines};
+                const std::uint8_t added = geometry.neighborFlags(cell, mines & ~view.flags);
+                const std::uint8_t removed = geometry.neighborFlags(cell, view.flags & ~mines);
+                move = {ThrPMove::Kind::Chord, cell, added, removed};
             }
-            const int total = paid + ThrPMoves().clicks(move, view);
+            const int total = paid + ThrPMoves<Words>().clicks(move);
             if (total > a.clickLowerBound || total > b.clickLowerBound) continue;
-            ThrPCells shownA, shownB;
-            if (!ThrPMoves().play(move, view, boardA, shownA) || !ThrPMoves().play(move, view, boardB, shownB)) continue;
-            const ThrPCells flags = (view.flags | move.addFlags) & ~move.removeFlags;
-            const ThrPCells opened = shownA & ~view.revealed;
-            bool different = shownA != shownB;
+            ThrPView<Words> afterA, afterB;
+            if (!ThrPMoves<Words>().play(geometry, move, view, boardA, afterA) || !ThrPMoves<Words>().play(geometry, move, view, boardB, afterB)) continue;
+            const ThrPCells<Words> opened = afterA.revealed & ~view.revealed;
+            bool different = afterA.revealed != afterB.revealed;
             opened.forEachSetBit([&](int cell) { different |= boardA.digits[cell] != boardB.digits[cell]; });
             if (different) return true;
             const int count = opened.popcount();
             if (count > largest) {
                 largest = count;
-                next = {shownA, flags};
+                next = afterA;
                 nextPaid = total;
             }
         }
@@ -488,22 +508,22 @@ bool ThrPStrategy::provePair(const vector<ThrPStrategyBoard> &boards, ThrPClickQ
     return view.revealed.popcount() == safe;
 }
 
-ThrPStrategy::Answer ThrPStrategy::search(const vector<ThrPLayout> &layouts, const Prepared &prepared,
-                                       ThrPClickQuery::Cache &distances, FlatHashTable<Key, Cached, Hash> &exact,
+template <int Words> ThrPStrategy<Words>::Answer ThrPStrategy<Words>::search(const ThrPGeometry<Words> &geometry, const vector<ThrPLayout<Words>> &layouts, const Prepared &prepared,
+                                       typename ThrPClickQuery<Words>::Cache &distances, FlatHashTable<Key, Cached, Hash> &exact,
                                        vectorPool<Win> &traces, const Root &root, Expansion &expansion, const Node &node) {
     using Action = Workspace::Action;
     using Branch = Workspace::Branch;
     using Pending = Workspace::Pending;
-    constexpr int cells = Workspace::cells, safe = Workspace::safe;
+    const int cells = geometry.board.cells, safe = cells - geometry.board.mines;
     constexpr long double eps = std::numeric_limits<long double>::epsilon();
     Workspace &workspace = getWorkspace();
     vector<int> &position = workspace.position;
     position.resize(layouts.size);
-    const vector<ThrPStrategyBoard> &boards = prepared.boards;
+    const vector<ThrPStrategyBoard<Words>> &boards = prepared.boards;
     const vector<std::uint32_t> &conflicts = prepared.conflicts;
     const vector<int> &rank = prepared.rank;
     const Rewards &rewards = prepared.rewards;
-    ThrPClickQuery query;
+    ThrPClickQuery<Words> query;
     auto score = [&](int id, int total) { return this->score(layouts[id], total, rewards); };
     auto sameScore = [&](long double a, long double b) { return std::abs(a - b) <= expansion.slack; };
     auto improves = [&](long double a, std::size_t aw, long double b, std::size_t bw) {
@@ -512,7 +532,7 @@ ThrPStrategy::Answer ThrPStrategy::search(const vector<ThrPLayout> &layouts, con
     };
 
     const bool atRoot = node.depth == 0;
-    Workspace::Frame &frame = workspace.frames[node.depth];
+    typename Workspace::Frame &frame = workspace.frames[node.depth];
     vector<Win> &trialWins = frame.trialWins, &bestWins = frame.bestWins;
     const Answer none{{}, 0, {}, true, false};
     if (!node.possible.size) return none;
@@ -539,9 +559,9 @@ ThrPStrategy::Answer ThrPStrategy::search(const vector<ThrPLayout> &layouts, con
     if (conflicts.size && node.possible.size > 1) nodeUpper = compatibleUpper(node.possible, layouts, rewards, conflicts);
     // group 和后续筛选都保持组内输入顺序，上一批的候选恰好是当前组的前 old 项。
     for (int i = 0; i < old; ++i) identities.mix(node.possible[i].id);
-    const Key older{node.view.revealed, node.view.flags, identities.finalize(), node.paid};
+    const Key older{node.view, identities.finalize(), node.paid};
     for (int i = old; i < node.possible.size; ++i) identities.mix(node.possible[i].id);
-    const Key key{node.view.revealed, node.view.flags, identities.finalize(), node.paid};
+    const Key key{node.view, identities.finalize(), node.paid};
     if (!atRoot) {
         if (const Cached *cached = exact.find(key)) return cached->read(traces);
         if (old && old != node.possible.size)
@@ -562,7 +582,7 @@ ThrPStrategy::Answer ThrPStrategy::search(const vector<ThrPLayout> &layouts, con
                 return {{}, achieved, {bestWins.data, (int)bestWins.size}, true, true};
             }
         }
-        if (node.possible.size == 2 && provePair(boards, distances, node.view, node.paid, node.possible[0], node.possible[1])) {
+        if (node.possible.size == 2 && provePair(geometry, boards, distances, node.view, node.paid, node.possible[0], node.possible[1])) {
             bestWins.size = 0;
             for (Candidate entry : node.possible) bestWins.push_back({entry.id, entry.clickLowerBound});
             exact.emplace(key, {nodeUpper, store(traces, bestWins)});
@@ -571,17 +591,17 @@ ThrPStrategy::Answer ThrPStrategy::search(const vector<ThrPLayout> &layouts, con
     }
 
     ThrPMove forced = atRoot ? root.fixed : ThrPMove{};
-    ThrPCells decisions;
+    ThrPCells<Words> decisions;
     if (!atRoot) {
-        ThrPMoveProof::Facts facts{ThrPCells(cells), ThrPCells(cells), {}};
+        typename ThrPMoveProof<Words>::Facts facts{ThrPCells<Words>(cells), ThrPCells<Words>(cells), {}};
         for (Candidate entry : node.possible) {
             facts.mines &= boards[entry.id].mines;
             facts.safe &= ~boards[entry.id].mines;
             facts.possibleZeros |= boards[entry.id].zeros;
         }
-        forced = ThrPMoveProof().prove(node.view, boards[node.possible[0].id].digits, facts);
+        forced = ThrPMoveProof<Words>().prove(geometry, node.view, boards[node.possible[0].id].digits, facts);
         if (forced.kind == ThrPMove::Kind::None) {
-            const ThrPCells variable = ThrPCells(cells) & ~(facts.mines | facts.safe);
+            const ThrPCells<Words> variable = ThrPCells<Words>(cells) & ~(facts.mines | facts.safe);
             for (std::size_t i = 0; i < prepared.regions.size; ++i)
                 if ((prepared.regions[i] & variable).any()) decisions |= prepared.regions[i];
         }
@@ -596,27 +616,28 @@ ThrPStrategy::Answer ThrPStrategy::search(const vector<ThrPLayout> &layouts, con
     }
     moves.size = 0;
     if (forced.kind != ThrPMove::Kind::None) moves.push_back(forced);
-    else ThrPMoves().moves(node.view, boards, {ids.data, (int)ids.size}, atRoot, moves);
+    else ThrPMoves<Words>().moves(geometry, node.view, boards, {ids.data, (int)ids.size}, atRoot, moves);
     if (decisions.any()) {
         // 独立区域的雷位已知时，可以留到分清雷图后按最少余击完成。
-        const ThrPCells *adjacent = ThrPBoard().neighbors();
-        const ThrPCells hidden = decisions & ~node.view.revealed;
+        const ThrPCells<Words> *adjacent = geometry.adjacent;
+        const ThrPCells<Words> hidden = decisions & ~node.view.revealed;
         std::size_t kept = 0;
         for (std::size_t i = 0; i < moves.size; ++i) {
             const ThrPMove move = moves[i];
-            const bool relevant = decisions.test(move.cell) || (move.kind == ThrPMove::Kind::Chord && (adjacent[move.cell] & hidden).any());
+            const bool chord = move.kind == ThrPMove::Kind::Chord || move.kind == ThrPMove::Kind::OpenAndChord;
+            const bool relevant = decisions.test(move.cell) || (chord && (adjacent[move.cell] & hidden).any());
             if (relevant) moves[kept++] = move;
         }
         if (kept) moves.size = kept;
     }
-    vector<ThrPClickQuery::Estimate> &estimates = frame.estimates;
+    vector<typename ThrPClickQuery<Words>::Estimate> &estimates = frame.estimates;
     if (!proved) {
         estimates.resize(node.possible.size);
         for (int i = 0; i < node.possible.size; ++i) {
             const Candidate entry = node.possible[i];
             // 根最优方案的下界最多比根最少总点击多一击。
             const bool skipRootOptimum = entry.clickLowerBound > root.spent + layouts[entry.id].remaining;
-            query.estimate(distances, entry.id, boards[entry.id], node.view, entry.clickLowerBound - node.paid, skipRootOptimum, estimates[i]);
+            query.estimate(geometry, distances, entry.id, boards[entry.id], node.view, entry.clickLowerBound - node.paid, skipRootOptimum, estimates[i]);
         }
     }
 
@@ -629,17 +650,15 @@ ThrPStrategy::Answer ThrPStrategy::search(const vector<ThrPLayout> &layouts, con
     bestWins.size = 0;
     for (std::size_t i = 0; i < moves.size; ++i) {
         const ThrPMove &move = moves[i];
-        const int total = node.paid + ThrPMoves().clicks(move, node.view);
+        const int total = node.paid + ThrPMoves<Words>().clicks(move);
         if (total > rewards.limits[safe]) continue;
-        const bool opensCenter = move.kind == ThrPMove::Kind::Open
-            || (move.kind == ThrPMove::Kind::Chord && !node.view.revealed.test(move.cell));
-        ThrPMoves::Result &trial = frame.trial;
-        const int targets = ThrPMoves().group(move, node.view, boards, {ids.data, (int)ids.size}, trial);
+        typename ThrPMoves<Words>::Result &trial = frame.trial;
+        const int targets = ThrPMoves<Words>().group(geometry, move, node.view, boards, {ids.data, (int)ids.size}, trial);
         // 点击方案表只记录直接揭开至少两个邻格的双击。
-        const bool useEstimate = !proved && (move.kind != ThrPMove::Kind::Chord || targets - opensCenter >= 2);
+        const bool useEstimate = !proved && (move.kind == ThrPMove::Kind::Open || move.kind == ThrPMove::Kind::Unflag || targets - (move.kind == ThrPMove::Kind::OpenAndChord) >= 2);
         Action action(move, trial.flags, branches.push_back(), total, pending.push_back());
         for (std::size_t g = 0; g < trial.groups.size; ++g) {
-            const ThrPMoves::Group &group = trial.groups[g];
+            const typename ThrPMoves<Words>::Group &group = trial.groups[g];
             Branch branch{group.revealed, candidates.push_back(), 0, 0, 0, {}, false};
             const int minFinal = total + (group.revealed.popcount() != safe);
             U128Hasher branchIds;
@@ -649,7 +668,7 @@ ThrPStrategy::Answer ThrPStrategy::search(const vector<ThrPLayout> &layouts, con
                 int minimum = std::max(lowerBound, minFinal);
                 int known = -1;
                 if (useEstimate) {
-                    const ThrPClickQuery::Bound bound = query.bound(estimates[index], move, opensCenter,
+                    const typename ThrPClickQuery<Words>::Bound bound = query.bound(estimates[index], move,
                                                                   lowerBound - node.paid, root.spent + layouts[id].remaining - node.paid);
                     minimum = std::max(minimum, node.paid + bound.clicks);
                     if (bound.exact) known = minimum - total;
@@ -664,7 +683,7 @@ ThrPStrategy::Answer ThrPStrategy::search(const vector<ThrPLayout> &layouts, con
             if (!branch.possible.count) continue;
             if (conflicts.size && branch.possible.count > 1)
                 branch.upper = compatibleUpper({candidates.data.data + branch.possible.offset, (int)branch.possible.count}, layouts, rewards, conflicts);
-            const Cached *known = exact.find({group.revealed, trial.flags, branchIds.finalize(), total});
+            const Cached *known = exact.find({{group.revealed, trial.flags}, branchIds.finalize(), total});
             if (known) {
                 branch.cached = true;
                 branch.cachedWins = known->wins;
@@ -726,14 +745,14 @@ ThrPStrategy::Answer ThrPStrategy::search(const vector<ThrPLayout> &layouts, con
             const Pending item = pending.data[action.query.pending.offset + action.query.completed++];
             Candidate &entry = candidates.data[item.candidate];
             Branch &branch = branches.data[item.branch];
-            const ThrPView state{branch.revealed, action.flags};
-            const ThrPLayout &layout = layouts[entry.id];
+            const ThrPView<Words> state{branch.revealed, action.flags};
+            const ThrPLayout<Words> &layout = layouts[entry.id];
             const int limit = rewards.limits[layout.threeBV];
             const int budget = limit - action.spent;
             const std::size_t before = distances.queries();
-            const int remaining = query.minimum(distances, entry.id, boards[entry.id], {state, budget, entry.exactAfterMove, expansion.query.limit},
+            const int remaining = query.minimum(geometry, distances, entry.id, boards[entry.id], {state, budget, entry.exactAfterMove, expansion.query.limit},
                                                  {root.view, layout.remaining, limit - root.spent, {prepared.regions.data, (int)prepared.regions.size}});
-            if (remaining == ThrPClickQuery::limitReached) {
+            if (remaining == ThrPClickQuery<Words>::limitReached) {
                 expansion.query.interrupted = true;
                 return none;
             }
@@ -799,7 +818,7 @@ ThrPStrategy::Answer ThrPStrategy::search(const vector<ThrPLayout> &layouts, con
             left -= branch.upper;
             const long double target = std::max(0.0L, std::max({best, node.need, guarantee}) - actual - left - 2 * expansion.slack);
             const Answer answer = branch.cached ? Cached{branch.upper, branch.cachedWins}.read(traces)
-                : search(layouts, prepared, distances, exact, traces, root, expansion,
+                : search(geometry, layouts, prepared, distances, exact, traces, root, expansion,
                          {{branch.revealed, action.flags}, action.spent,
                           {candidates.data.data + branch.possible.offset, (int)branch.possible.count}, node.depth + 1, target});
             if (expansion.query.interrupted) return none;
@@ -830,7 +849,7 @@ ThrPStrategy::Answer ThrPStrategy::search(const vector<ThrPLayout> &layouts, con
     return {bestMove, best, {bestWins.data, (int)bestWins.size}, true, sameScore(best, nodeUpper)};
 }
 
-void ThrPStrategy::summarize(const vector<ThrPLayout> &layouts, span<const Candidate> initial, span<const Win> wins, Result &result) {
+template <int Words> void ThrPStrategy<Words>::summarize(const vector<ThrPLayout<Words>> &layouts, span<const Candidate> initial, span<const Win> wins, Result &result) {
     Workspace &workspace = getWorkspace();
     const std::size_t count = initial.size;
     vector<int> &wonAt = workspace.wonAt;
@@ -860,5 +879,9 @@ void ThrPStrategy::summarize(const vector<ThrPLayout> &layouts, span<const Candi
         else ++row->unsearched;
     }
 }
+
+template struct ThrPStrategy<2>;
+template struct ThrPStrategy<4>;
+template struct ThrPStrategy<8>;
 
 } // 命名空间 mss

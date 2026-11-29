@@ -2,98 +2,87 @@
 
 #include "algo/thrp_engine/basic/java_safeeff.h"
 #include "algo/thrp_engine/move_proof/move_proof.h"
-#include "core/algorithm/neighbors.h"
 
 namespace mss {
 
-struct ThrP::Workspace {
-    Combination::Pool combinations;
-    Position::Pool position;
-    ThrPLayoutFilter::Result filtered;
-
-    Workspace() : position(combinations) {}
+template <int Words> struct ThrP::Workspace {
+    // 危险：仅使用当前盘面的格号，analyzeSized 构造几何时填入对应邻格。
+    ThrPBoard::Neighbors neighbors[Words * 64];
+    ThrPCells<Words> adjacent[Words * 64];
+    typename ThrPLayoutFilter<Words>::Result filtered;
 };
 
-__declspec(noinline) ThrP::Workspace &ThrP::getWorkspace() {
-    static thread_local Workspace workspace;
+template <int Words> __declspec(noinline) ThrP::Workspace<Words> &ThrP::getWorkspace() {
+    static thread_local Workspace<Words> workspace;
     return workspace;
 }
 
-Position::CheckedResult ThrP::count(const ObservedBoard::Result &board) {
-    Workspace &workspace = getWorkspace();
-    Position::Pool &pool = workspace.position;
-    pool.clear();
-    return Position().analyzeChecked(board, pool, defaultPositionConfig, pool.probabilities);
+ThrPMove ThrP::safeEff(const Position::State &state, const Position::Pool &positions, const Position::ProbabilityResult &probability,
+                       const DynamicBitset &flags) {
+    const JavaSafeEff::Move move = JavaSafeEff().analyze(state, positions, probability, flags);
+    if (move.kind == JavaSafeEff::Move::Kind::None) return {};
+    return {move.kind == JavaSafeEff::Move::Kind::Open ? ThrPMove::Kind::Open : ThrPMove::Kind::Chord, move.cell, move.flags};
 }
 
-ThrP::FilterResult ThrP::filterLayouts(const ObservedBoard::Result &board, const ThrPCells &flags, int spent, const FilterConfig &config) {
-    const Position::CheckedResult checked = count(board);
-    FilterResult result{Status::Exact, checked.totalWays, {}};
-    if (checked.error != Position::CheckError::None) result.status = Status::InvalidBoard;
-    else if (checked.totalWays > config.maxLayouts) result.status = Status::TooManyLayouts;
-    else {
-        ThrPView view{{}, flags};
-        for (int cell = 0; cell < ThrPBoard::cells; ++cell)
-            if (ObservedBoard().isNumber(board.cells[cell / ThrPBoard::side][cell % ThrPBoard::side])) view.revealed.set(cell);
-        ThrPLayoutFilter().select(board, checked.result.basic, view, spent, config.minThrPPercent, config.jointMemory, result.filtered);
-    }
-    return result;
+ThrP::Result ThrP::analyzeUnsupported(Position::State &state, Position::Pool &positions, const DynamicBitset &flags, Fallback fallback) {
+    if (fallback == Fallback::None)
+        return {Status::UnsupportedBoard, Reason::None, Engine::None, {}, Position().countWays(state, positions), 0, 0, 0, {}};
+    const Position::ProbabilityResult probability = Position().analyzeProbability(state, positions);
+    const ThrPMove move = safeEff(state, positions, probability, flags);
+    const Engine engine = move.kind == ThrPMove::Kind::None ? Engine::None : Engine::JavaSafeEff;
+    return {Status::UnsupportedBoard, Reason::None, engine, move, probability.totalWays, 0, 0, 0, {}};
 }
 
-ThrP::Result ThrP::analyze(Position::CheckedResult &checked, Position::Pool &positions, const ThrPCells &flags, int spent,
+ThrP::Result ThrP::analyze(Position::State &state, Position::Pool &positions, const DynamicBitset &flags, int spent,
                          const Config &config, ThrPObserver<Progress> progress) {
-    constexpr int cells = ThrPBoard::cells, side = ThrPBoard::side;
-    Result result{Status::Exact, Reason::None, Engine::None, {}, checked.totalWays, 0, 0, 0, {}};
-    if (checked.error != Position::CheckError::None) {
-        result.status = Status::InvalidBoard;
-        return result;
-    }
+    const int cells = state.board.cells.rows() * state.board.cells.cols();
+    if (cells <= 128) return analyzeSized<2>(state, positions, flags, spent, config, progress);
+    if (cells <= 256) return analyzeSized<4>(state, positions, flags, spent, config, progress);
+    return analyzeSized<8>(state, positions, flags, spent, config, progress);
+}
 
-    Position::Result &position = checked.result;
-    const ObservedBoard::Result &board = position.board;
-    auto fallback = [&]() {
-        if (config.fallback != Fallback::JavaSafeEff) return;
-        const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
-        DynamicBitset paidFlags;
-        paidFlags.resize(board.cells.rows() * board.cells.cols());
-        flags.forEachSetBit([&](int cell) { paidFlags.set(cell); });
-        const JavaSafeEff::Move suggested = JavaSafeEff().analyze(position, positions, probability, paidFlags);
-        ThrPMove move;
-        if (suggested.kind != JavaSafeEff::Move::Kind::None) {
-            move = ThrPMove(suggested.kind == JavaSafeEff::Move::Kind::Open ? ThrPMove::Kind::Open : ThrPMove::Kind::Chord, suggested.cell);
-            int index = 0;
-            forEachAdjacent(suggested.cell / side, suggested.cell % side, side, side, [&](int y, int x) {
-                if (suggested.flags & (1 << index)) move.addFlags.set(y * side + x);
-                ++index;
-            });
-        }
-        if (move.kind != ThrPMove::Kind::None) {
-            result.move = move;
-            result.engine = Engine::JavaSafeEff;
-        }
-    };
-    ThrPView view{{}, flags};
+template <int Words>
+ThrP::Result ThrP::analyzeSized(Position::State &state, Position::Pool &positions, const DynamicBitset &flags, int spent,
+                              const Config &config, ThrPObserver<Progress> progress) {
+    Workspace<Words> &workspace = getWorkspace<Words>();
+    const ObservedBoard::Result &board = state.board;
+    const int cols = board.cells.cols();
+    const ThrPBoard dimensions(board.cells.rows(), cols, board.totalMines, workspace.neighbors);
+    const ThrPGeometry<Words> geometry(dimensions, workspace.adjacent);
+    const int cells = dimensions.cells;
+    const bool checkProof = spent < 100 * (cells - dimensions.mines) / config.filter.minThrPPercent;
+    ThrPView<Words> view{};
+    flags.forEachSetBit([&](int cell) { view.flags.set(cell); });
     // 危险：证优只读取已揭格的数字。
-    std::uint8_t digits[cells];
+    std::uint8_t digits[Words * 64];
     for (int cell = 0; cell < cells; ++cell) {
-        const int row = cell / side, col = cell % side;
+        const int row = cell / cols, col = cell % cols;
         if (ObservedBoard().isNumber(board.cells[row][col])) {
             view.revealed.set(cell);
             digits[cell] = ObservedBoard().numberValue(board.cells[row][col]);
         }
     }
-    if (spent < 100 * (cells - ThrPBoard::mines) / config.filter.minThrPPercent) {
-        const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
-        ThrPMoveProof::Facts facts{{}, {}, ThrPCells(cells)};
-        const ThrPCells hidden = ThrPCells(cells) & ~view.revealed;
+    ThrPMove proven;
+    long double legal;
+    if (checkProof) {
+        const Position::ProbabilityResult probability = Position().analyzeProbability(state, positions);
+        legal = probability.totalWays;
+        typename ThrPMoveProof<Words>::Facts facts{{}, {}, ThrPCells<Words>(cells)};
+        const ThrPCells<Words> hidden = ThrPCells<Words>(cells) & ~view.revealed;
         hidden.forEachSetBit([&](int cell) {
-            const long double mine = Probability().mineProbability(probability.boxes, positions.probabilities, cell, position.board,
-                                                                     position.basic, position.structure);
+            const long double mine = Probability().mineProbability(probability.boxes, positions.probabilities, cell, board, state.basic, state.structure);
             if (mine == 1.0L) facts.mines.set(cell);
             else if (mine == 0.0L) facts.safe.set(cell);
         });
-        result.move = ThrPMoveProof().prove(view, digits, facts);
-    }
+        proven = ThrPMoveProof<Words>().prove(geometry, view, digits, facts);
+    } else legal = Position().countWays(state, positions);
+    Result result{Status::Exact, Reason::None, Engine::None, proven, legal, 0, 0, 0, {}};
+    auto fallback = [&]() {
+        if (config.fallback != Fallback::JavaSafeEff) return;
+        const Position::ProbabilityResult probability = Position().analyzeProbability(state, positions);
+        result.move = safeEff(state, positions, probability, flags);
+        if (result.move.kind != ThrPMove::Kind::None) result.engine = Engine::JavaSafeEff;
+    };
     if (result.move.kind != ThrPMove::Kind::None) {
         result.reason = Reason::Proved;
         result.engine = Engine::MoveProof;
@@ -102,26 +91,26 @@ ThrP::Result ThrP::analyze(Position::CheckedResult &checked, Position::Pool &pos
             return result;
         }
     }
-    if (checked.totalWays > config.filter.maxLayouts) {
+    if (legal > config.filter.maxLayouts) {
         result.status = Status::TooManyLayouts;
         if (result.move.kind == ThrPMove::Kind::None) fallback();
         return result;
     }
 
-    ThrPLayoutFilter::Progress scanned{};
-    progress({Progress::Phase::Enumeration, checked.totalWays, scanned, 0});
-    auto reportFilter = [&](const ThrPLayoutFilter::Progress &state) {
-        scanned = state;
-        progress({Progress::Phase::Filtering, checked.totalWays, state, 0});
+    ThrPFilterProgress scanned{};
+    progress({Progress::Phase::Enumeration, legal, scanned, 0});
+    auto reportFilter = [&](const ThrPFilterProgress &filtering) {
+        scanned = filtering;
+        progress({Progress::Phase::Filtering, legal, filtering, 0});
     };
 
-    ThrPLayoutFilter::Result &filtered = getWorkspace().filtered;
-    ThrPLayoutFilter().select(board, position.basic, view, spent, config.filter.minThrPPercent, config.filter.jointMemory, filtered, reportFilter);
+    typename ThrPLayoutFilter<Words>::Result &filtered = workspace.filtered;
+    ThrPLayoutFilter<Words>().select(geometry, board, state.basic, view, spent, config.filter.minThrPPercent, config.filter.jointMemory, filtered, reportFilter);
     result.eligible = filtered.layouts.size;
     result.rootDomCalls = filtered.domCalls;
     result.rootNodes = filtered.nodes;
-    auto reportSearch = [&](std::size_t queries) { progress({Progress::Phase::Search, checked.totalWays, scanned, queries}); };
-    result.move = ThrPStrategy().solve(filtered.layouts, view, spent, result.move, config.filter.minThrPPercent, config.useCeff,
+    auto reportSearch = [&](std::size_t queries) { progress({Progress::Phase::Search, legal, scanned, queries}); };
+    result.move = ThrPStrategy<Words>().solve(geometry, filtered.layouts, view, spent, result.move, config.filter.minThrPPercent, config.useCeff,
                                       config.maxQueries, result.strategy, reportSearch);
     if (result.strategy.exhausted) result.status = Status::QueryLimit;
     if (result.move.kind != ThrPMove::Kind::None && result.engine == Engine::None) {

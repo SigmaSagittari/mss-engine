@@ -6,33 +6,33 @@
 
 namespace mss {
 
-struct ThrPMoves {
+template <int Words> struct ThrPMoves {
     struct Group {
-        ThrPCells revealed;
+        ThrPCells<Words> revealed;
         vectorPool<int>::vector layouts; // 借用 Result::layouts，清空或截断该段后失效。
     };
 
     struct Result {
         vector<Group> groups;
         vectorPool<int> layouts;
-        ThrPCells flags;
+        ThrPCells<Words> flags;
     };
 
-    int clicks(const ThrPMove &move, const ThrPView &view);
-    bool play(const ThrPMove &move, const ThrPView &view, const ThrPStrategyBoard &board, ThrPCells &revealed);
+    int clicks(const ThrPMove &move);
+    bool play(const ThrPGeometry<Words> &geometry, const ThrPMove &move, const ThrPView<Words> &view, const ThrPStrategyBoard<Words> &board, ThrPView<Words> &next);
     // 按走完后揭开的格子及其数字分组，组内保持雷图输入顺序；返回零区展开前直接揭开的格数。
-    int group(const ThrPMove &move, const ThrPView &view, const vector<ThrPStrategyBoard> &boards, span<const int> layouts, Result &result);
-    void moves(const ThrPView &view, const vector<ThrPStrategyBoard> &boards, span<const int> layouts, bool root, vector<ThrPMove> &moves);
+    int group(const ThrPGeometry<Words> &geometry, const ThrPMove &move, const ThrPView<Words> &view, const vector<ThrPStrategyBoard<Words>> &boards, span<const int> layouts, Result &result);
+    void moves(const ThrPGeometry<Words> &geometry, const ThrPView<Words> &view, const vector<ThrPStrategyBoard<Words>> &boards, span<const int> layouts, bool root, vector<ThrPMove> &moves);
 
   private:
     struct Targets {
-        ThrPCells flags;
-        ThrPCells cells;
+        ThrPCells<Words> flags;
+        ThrPCells<Words> cells;
     };
 
-    Targets targets(const ThrPMove &move, const ThrPView &view);
-    void removeDominated(const ThrPView &view, const vector<ThrPStrategyBoard> &boards, span<const int> layouts, vector<ThrPMove> &moves);
-    void postponeChords(const ThrPView &view, const vector<ThrPStrategyBoard> &boards, span<const int> layouts, vector<ThrPMove> &moves);
+    Targets targets(const ThrPGeometry<Words> &geometry, const ThrPMove &move, const ThrPView<Words> &view);
+    void removeDominated(const ThrPGeometry<Words> &geometry, const ThrPView<Words> &view, const vector<ThrPStrategyBoard<Words>> &boards, span<const int> layouts, vector<ThrPMove> &moves);
+    void postponeChords(const ThrPGeometry<Words> &geometry, const ThrPView<Words> &view, const vector<ThrPStrategyBoard<Words>> &boards, span<const int> layouts, vector<ThrPMove> &moves);
     struct Workspace;
     Workspace &getWorkspace();
 };

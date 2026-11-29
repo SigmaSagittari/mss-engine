@@ -18,9 +18,9 @@ struct FiftyFifty {
         Config(int prefix, const int *eventLimit, int coarsePrefix, int coarseLimit)
             : prefix(prefix), eventLimit(eventLimit), coarsePrefix(coarsePrefix), coarseLimit(coarseLimit) {}
 
-        void hash(U128Hasher &hasher, bool longTermRisk) const {
-            hasher.mix(prefix);
-            if (longTermRisk) hasher.mix(*eventLimit, coarsePrefix, coarseLimit);
+        void hash(U128Hasher &hasher) const {
+            hasher.mix(prefix, eventLimit != nullptr);
+            if (eventLimit) hasher.mix(*eventLimit, coarsePrefix, coarseLimit);
         }
     };
 
@@ -33,12 +33,12 @@ struct FiftyFifty {
     };
 
     // 盘面和概率须匹配且有解。模板前缀为 [1, FiftyFiftyData::count()]。
-    FiftyFiftyKind detect(vector<ObservedBoard::CellId> &cells, const Position::Result &position, const Position::ProbabilityResult &probability,
+    FiftyFiftyKind detect(vector<ObservedBoard::CellId> &cells, const Position::State &position, const Position::ProbabilityResult &probability,
                           const Probability::Pool &probabilities, const Config &config, Pool &pool);
 
     // 扫描当前盘面的正式 LTR。传入 coarse 时同时按配置计算粗 LTR。
     // 返回正式 LTR 使用的模板表。表重新编译或池销毁后，该引用失效。
-    const FiftyFiftyData::Pool &prepareRisk(TemplateLongTermRisk::Result &result, Position::Result &position, Position::Pool &positions,
+    const FiftyFiftyData::Pool &prepareRisk(TemplateLongTermRisk::Result &result, Position::State &position, Position::Pool &positions,
                                           const Position::ProbabilityResult &probability, Probability::Pool &probabilities,
                                           const Config &config, Pool &pool, Grid<long double> *coarse = nullptr);
 

@@ -4,27 +4,37 @@
 
 namespace mss {
 
-struct ThrPConstraints::Workspace {
+template <int Words> struct ThrPConstraints<Words>::Workspace {
     struct Ranked {
-        ThrPCells order;
-        ThrPLayout layout;
+        ThrPCells<Words> order;
+        ThrPLayout<Words> layout;
     };
+    struct Enumeration {
+        struct Variable { int count; std::uint16_t equations[8]; };
+
+        // 危险：省去整盘清零。forEach 填入 vars 的格数前缀及各自的方程编号前缀，
+        // demand 和 left 也只填方程数前缀，内层递归复用同一份。
+        Variable vars[Words * 64];
+        int demand[Words * 64], left[Words * 64];
+    } enumeration;
+
+    // 危险：省去清零，sort 只填入并读取 constraints.cells 中格号的位序。
+    int bit[Words * 64];
     vector<Ranked> sorted;
 };
 
-__declspec(noinline) ThrPConstraints::Workspace &ThrPConstraints::getWorkspace() {
+template <int Words> __declspec(noinline) ThrPConstraints<Words>::Workspace &ThrPConstraints<Words>::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }
 
-ThrPConstraints::Result ThrPConstraints::build(const ObservedBoard::Result &board, const Basic::Result &basic) {
-    constexpr int n = ThrPBoard::cells;
-    constexpr int side = ThrPBoard::side;
+template <int Words> ThrPConstraints<Words>::Result ThrPConstraints<Words>::build(const ThrPGeometry<Words> &geometry, const ObservedBoard::Result &board, const Basic::Result &basic) {
+    const int n = geometry.board.cells, cols = geometry.board.cols;
     Result result;
     result.digits.resize(n);
-    int degree[n]{};
+    int degree[Words * 64]{};
     for (int cell = 0; cell < n; ++cell) {
-        const Basic::Mark mark = basic.marks[cell / side][cell % side];
+        const Basic::Mark mark = basic.marks[cell / cols][cell % cols];
         if (mark == Basic::Mark::F) result.fixedMines.set(cell);
         if (mark == Basic::Mark::H || mark == Basic::Mark::T) {
             result.unknown.set(cell);
@@ -32,12 +42,12 @@ ThrPConstraints::Result ThrPConstraints::build(const ObservedBoard::Result &boar
         }
     }
     result.remainingMines = board.totalMines - basic.mineSum;
-    const ThrPCells *adjacent = ThrPBoard().neighbors();
+    const ThrPCells<Words> *adjacent = geometry.adjacent;
     for (int cell = 0; cell < n; ++cell) {
-        const ObservedBoard::CellState state = board.cells[cell / side][cell % side];
+        const ObservedBoard::CellState state = board.cells[cell / cols][cell % cols];
         result.digits[cell] = ObservedBoard().isNumber(state) ? ObservedBoard().numberValue(state) : 9;
         if (!ObservedBoard().isNumber(state)) continue;
-        const ThrPCells unknown = adjacent[cell] & result.unknown;
+        const ThrPCells<Words> unknown = adjacent[cell] & result.unknown;
         if (!unknown.any()) continue;
         result.equations.push_back({unknown, (std::uint8_t)(ObservedBoard().numberValue(state) - (adjacent[cell] & result.fixedMines).popcount())});
         unknown.forEachSetBit([&](int other) { ++degree[other]; });
@@ -47,7 +57,7 @@ ThrPConstraints::Result ThrPConstraints::build(const ObservedBoard::Result &boar
     return result;
 }
 
-ThrPConstraints::Result ThrPConstraints::reduce(const Result &constraints, const ThrPCells &fixed, const ThrPCells &newMines) {
+template <int Words> ThrPConstraints<Words>::Result ThrPConstraints<Words>::reduce(const Result &constraints, const ThrPCells<Words> &fixed, const ThrPCells<Words> &newMines) {
     Result reduced;
     reduced.fixedMines = constraints.fixedMines | newMines;
     reduced.unknown = constraints.unknown & ~fixed;
@@ -57,19 +67,19 @@ ThrPConstraints::Result ThrPConstraints::reduce(const Result &constraints, const
         if (!fixed.test(constraints.cells[i])) reduced.cells.push_back(constraints.cells[i]);
     for (std::size_t i = 0; i < constraints.equations.size; ++i) {
         const Equation &equation = constraints.equations[i];
-        const ThrPCells remaining = equation.unknown & ~fixed;
+        const ThrPCells<Words> remaining = equation.unknown & ~fixed;
         if (remaining.any())
             reduced.equations.push_back({remaining, (std::uint8_t)(equation.demand - (equation.unknown & newMines).popcount())});
     }
     return reduced;
 }
 
-void ThrPConstraints::forEach(const Result &constraints, ThrPObserver<ThrPCells> visit) {
-    constexpr int n = ThrPBoard::cells;
-    // 危险：每个格只使用 count 标记的项，需求及余量在递归前一次填好。
-    struct Variable { int count; std::uint8_t equations[8]; };
-    Variable vars[n];
-    int demand[n], left[n];
+template <int Words> void ThrPConstraints<Words>::forEach(const Result &constraints, ThrPObserver<ThrPCells<Words>> visit) {
+    Workspace &workspace = getWorkspace();
+    using Variable = typename Workspace::Enumeration::Variable;
+    Variable (&vars)[Words * 64] = workspace.enumeration.vars;
+    int (&demand)[Words * 64] = workspace.enumeration.demand;
+    int (&left)[Words * 64] = workspace.enumeration.left;
     const int cellCount = constraints.cells.size, equationCount = constraints.equations.size;
     for (int e = 0; e < equationCount; ++e) {
         demand[e] = constraints.equations[e].demand;
@@ -82,7 +92,7 @@ void ThrPConstraints::forEach(const Result &constraints, ThrPObserver<ThrPCells>
             if (constraints.equations[e].unknown.test(constraints.cells[i])) var.equations[var.count++] = e;
     }
 
-    ThrPCells mines = constraints.fixedMines;
+    ThrPCells<Words> mines = constraints.fixedMines;
     auto enumerate = [&](auto &self, int depth, int mineCount) -> void {
         if (depth == cellCount) {
             visit(mines);
@@ -111,23 +121,29 @@ void ThrPConstraints::forEach(const Result &constraints, ThrPObserver<ThrPCells>
     enumerate(enumerate, 0, constraints.remainingMines);
 }
 
-void ThrPConstraints::sort(const Result &constraints, vector<ThrPLayout> &layouts) {
+template <int Words> void ThrPConstraints<Words>::sort(const Result &constraints, vector<ThrPLayout<Words>> &layouts) {
     if (layouts.size < 2) return;
-    int bit[ThrPBoard::cells];
+    Workspace &workspace = getWorkspace();
+    int (&bit)[Words * 64] = workspace.bit;
     const int cellCount = constraints.cells.size;
     for (int i = 0; i < cellCount; ++i) bit[constraints.cells[i]] = cellCount - 1 - i;
-    Workspace &workspace = getWorkspace();
-    vector<Workspace::Ranked> &sorted = workspace.sorted;
+    vector<typename Workspace::Ranked> &sorted = workspace.sorted;
     sorted.resize(layouts.size);
     for (std::size_t i = 0; i < layouts.size; ++i) {
-        ThrPCells order;
+        ThrPCells<Words> order;
         (layouts[i].mines & constraints.unknown).forEachSetBit([&](int cell) { order.set(bit[cell]); });
         sorted[i] = {order, layouts[i]};
     }
     std::sort(sorted.data, sorted.data + sorted.size, [](const Workspace::Ranked &a, const Workspace::Ranked &b) {
-        return a.order.word(1) != b.order.word(1) ? a.order.word(1) < b.order.word(1) : a.order.word(0) < b.order.word(0);
+        for (int word = Words - 1; word >= 0; --word)
+            if (a.order.word(word) != b.order.word(word)) return a.order.word(word) < b.order.word(word);
+        return false;
     });
     for (std::size_t i = 0; i < sorted.size; ++i) layouts[i] = sorted[i].layout;
 }
+
+template struct ThrPConstraints<2>;
+template struct ThrPConstraints<4>;
+template struct ThrPConstraints<8>;
 
 } // 命名空间 mss

@@ -4,11 +4,6 @@ const presets = {
     advanced: [16, 30, 99]
 };
 
-function isBeginner({ rows, cols, mines }) {
-    const [beginnerRows, beginnerCols, beginnerMines] = presets.beginner;
-    return rows === beginnerRows && cols === beginnerCols && mines === beginnerMines;
-}
-
 function parseRngSeed(value) {
     if (!/^[0-9a-f]{32}$/i.test(value))
         return null;
@@ -144,7 +139,7 @@ function showVictory(finishedAt) {
 
 function finishPlayMove() {
     const finishedAt = performance.now();
-    scheduleProbabilityUpdate();
+    scheduleProbabilityUpdate(true);
     render();
     if (playState.lost)
         setMessage(boardMessage, "lostMessage", "error");
@@ -234,12 +229,10 @@ function startNewGame(rows, cols, mines, seed = null, generated = null) {
         document.activeElement.blur();
     playState = createPlayState(rows, cols, mines, generated);
     mode = "play";
-    clearDetail();
     clearThrPResult();
     flags = new Set();
     boardPresses.clear();
     hoveredCell = -1;
-    selectedCell = -1;
     scheduleProbabilityUpdate();
     render();
     setMessage(boardMessage, "");
@@ -256,8 +249,6 @@ async function playUntilNoSafe() {
     stopAnalysis();
     operationBusy = true;
     ++probabilityRevision;
-    clearThrPResult();
-    clearDetail();
     const highlight = highlightDisplay.value;
     const startedAt = playState.startedAt ?? performance.now();
     render();
@@ -271,6 +262,7 @@ async function playUntilNoSafe() {
         });
         const finishedAt = performance.now();
         const opened = [...state.cells].filter((value, cell) => value === "?" && result.cells[cell] !== "?").length;
+        clearThrPResult();
         if (needsBoard) rng = nextSeed;
         // Game 批量逐格揭开。被自动清除的玩家旗也各计一次拔旗。
         playState = { ...state, rows: result.rows, cols: result.cols, mines: result.mines, minefield: result.minefield, cells: result.cells, clicks: state.clicks + opened, lost: result.lost, won: result.won, firstMove: state.firstMove && opened === 0 };
@@ -291,7 +283,7 @@ async function playUntilNoSafe() {
         else
             setMessage(boardMessage, "openedSafe", "success", opened);
     } catch (error) {
-        if (probabilityPending) scheduleProbabilityUpdate();
+        if (probabilityPending) scheduleProbabilityUpdate(true);
         setErrorMessage(boardMessage, error);
     } finally {
         operationBusy = false;

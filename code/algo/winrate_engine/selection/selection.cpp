@@ -42,7 +42,7 @@ bool Selection::isDead(const Observe::Result &observation) {
     return digits == 1;
 }
 
-bool Selection::interchangeable(const Position::Result &position, const Position::ProbabilityResult &probability,
+bool Selection::interchangeable(const Position::State &position, const Position::ProbabilityResult &probability,
                                const Probability::Pool &probabilities, ObservedBoard::CellId lhs, ObservedBoard::CellId rhs) {
     const ObservedBoard::Result &board = position.board;
     const auto [lr, lc] = board.pos(lhs);
@@ -61,7 +61,7 @@ bool Selection::interchangeable(const Position::Result &position, const Position
 }
 
 int Selection::removeExchange(Candidate &candidate, span<Cell> following, Range lastRange, Frontier &frontier,
-                              Position::Result &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
+                              Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
                               Probability::Pool &probabilities, const Exchange &config) {
     const long double mine = candidate.observation.probability[9];
     if (mine == 1.0L) return 0;
@@ -118,7 +118,7 @@ int Selection::removeExchange(Candidate &candidate, span<Cell> following, Range 
     return 1;
 }
 
-void Selection::collect(vector<Cell> &cells, Position::Result &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
+void Selection::collect(vector<Cell> &cells, Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
                         const Probability::Pool &probabilities, const Config &config, const vector<ObservedBoard::CellId> &requested,
                         const Grid<long double> *influences, int *rootNodes) {
     cells.resize(0);
@@ -253,7 +253,7 @@ void Selection::collect(vector<Cell> &cells, Position::Result &position, Positio
     }
 }
 
-void Selection::select(Result &result, Position::Result &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
+void Selection::select(Result &result, Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
                        Probability::Pool &probabilities, const Config &config,
                        const vector<ObservedBoard::CellId> &requested, const Grid<long double> *influences) {
     Workspace &workspace = getWorkspace();

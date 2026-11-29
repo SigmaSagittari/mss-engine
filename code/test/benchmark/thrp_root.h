@@ -12,6 +12,7 @@
 
 #include "algo/thrp_engine/dom/dom.h"
 #include "algo/thrp_engine/basic/java_safeeff.h"
+#include "algo/winrate_engine/move_policy.h"
 #include "core/algorithm/neighbors.h"
 #include "game/game.h"
 
@@ -56,7 +57,7 @@ struct ThrPRoot {
         enum class State { Running, Won, Lost };
         Bits mines;
         mss::Position::Pool positions;
-        mss::Position::Result position;
+        mss::Position::State position;
         mss::DynamicBitset flags;
         int paid, remainingSafe;
         State state;
@@ -132,7 +133,7 @@ struct ThrPRoot {
         const mss::Position::ProbabilityResult probability = mss::Position().analyzeProbability(episode.position, episode.positions);
         const Move safe = mss::JavaSafeEff().analyze(episode.position, episode.positions, probability, episode.flags);
         if (safe.kind != Move::Kind::None) return safe;
-        const mss::SuggestResult result = mss::MovePolicy().suggest(episode.position, episode.positions, config.policy, suggestions, episode.remainingSafe);
+        const mss::SuggestResult result = mss::MovePolicy().suggest(episode.position, episode.positions, config.policy, suggestions, false);
         return {Move::Kind::Open, result.suggest[0]};
     }
     void releaseSuggestions(Episode &episode, mss::Suggest::Pool &suggestions) {
@@ -226,7 +227,7 @@ struct ThrPRoot {
         const int bv = threeBV(layout);
         if (!high || accepted(layout, bv)) result.worlds.push_back({mask(layout), bv});
     }
-    void enumerate(mss::Position::Result &position, mss::Position::Pool &positions, Result &result, const Config &config) {
+    void enumerate(mss::Position::State &position, mss::Position::Pool &positions, Result &result, const Config &config) {
         // countWays 已同步求解结构；每个 Shape 只取一次完整 Box 雷数解，再展开格内组合。
         Workspace &workspace = getWorkspace();
         mss::vector<mss::ShapeSolver::Assignments> &solutions = workspace.enumeration.assignments;
@@ -302,7 +303,7 @@ struct ThrPRoot {
         mss::Random random(result.drawSeed.lo, result.drawSeed.hi);
         for (int i = (int)result.worlds.size - 1; i > 0; --i) std::swap(result.worlds[i], result.worlds[uniform(random, i + 1)]);
     }
-    bool ensure(int at, Result &result, mss::Position::Result &position, mss::Position::Pool &positions,
+    bool ensure(int at, Result &result, mss::Position::State &position, mss::Position::Pool &positions,
                 mss::ShapeSolver::AssignmentPool &assignments, mss::Random &random, const Config &config) {
         if (result.enumerated) return at < (int)result.worlds.size;
         Workspace &workspace = getWorkspace();
@@ -405,7 +406,7 @@ struct ThrPRoot {
     }
     Move collect(Episode &actual, mss::U128 gameSeed, std::uint64_t id, int threadId, mss::Suggest::Pool &suggestions, const Config &config) {
         mss::Position::Pool positions(suggestions.combinations);
-        mss::Position::Result position = mss::Position().analyze(actual.position.board, positions, config.position);
+        mss::Position::State position = mss::Position().analyze(actual.position.board, positions, config.position);
         const long double total = mss::Position().countWays(position, positions);
         const mss::U128 drawSeed{mss::splitmix64(id), mss::splitmix64(actual.paid)};
         Result result(drawSeed, total < config.enumerationLimit);
@@ -490,7 +491,7 @@ struct ThrPRoot {
     void run() {
         const int eventLimit = 1;
         const mss::AnytimeSearch::Config anytime{{{8, 0.10L, 0.20L}, {true, true, true}}, 0.001L, 1024, {6, 3, 1}};
-        const mss::MovePolicy::Config::Guess guess{anytime.selection.filter, anytime.selection.exchange, true, {2, &eventLimit, 2, 1}, &anytime};
+        const mss::MovePolicy::Config::Guess guess{{2, &eventLimit, 2, 1}, &anytime};
         const Config config{"ioe-40000", 1, true, timestamp(), 40000, 40000, {{35, mss::ShapeSolverConfig::Order::Auto, 15, nullptr}},
             {mss::MovePolicy::Algorithm::Anytime, &guess, nullptr}};
         run(config);
