@@ -49,9 +49,9 @@ struct AnytimeSearch {
         vector<ProbabilityLayer *> probabilities;
         Position::Delta deltaStart; // 搜索开始前，四份 Delta 记录在 Position::Pool 中的起点。
         bool hasDeltas;
-        int remainingSafe, nextBranch;
+        int nextBranch;
 
-        Pool() : deltaStart({}, {}, {}), hasDeltas(false), remainingSafe(0), nextBranch(-1) {}
+        Pool() : deltaStart({}, {}, {}), hasDeltas(false), nextBranch(-1) {}
         ~Pool();
         Pool(const Pool &) = delete;
         Pool &operator=(const Pool &) = delete;
@@ -66,31 +66,33 @@ struct AnytimeSearch {
         vectorPool<Pool::Move>::vector roots; // 借用同一次搜索的 Pool，清池或重新 analyze 后失效。
         long long nodes; // 全盘概率分析与 Observe 次数；独立 LTR 不计入。
         SuggestResult::Reason reason;
+        int remainingSafe; // 根局面的未揭安全格数。
         int completedDepth;
         bool finished;
 
-        Result() : roots{}, nodes(0), reason(SuggestResult::Reason::Finished), completedDepth(0), finished(true) {}
+        Result(int remainingSafe)
+            : roots{}, nodes(0), reason(SuggestResult::Reason::Finished), remainingSafe(remainingSafe), completedDepth(0), finished(true) {}
         ObservedBoard::CellId recommended(const Pool &pool) const;
         SuggestResult snapshot(const Pool &pool) const;
     };
 
-    // 候选、概率及 remainingSafe 对应同一盘面，Structure 已同步。概率切片来自 positions.probabilities。
+    // 候选、概率对应当前盘面，Structure 已同步。概率切片来自 positions.probabilities。
     // longTermRisk 按盘面行列存放各首招的补偿。
     // width[0] 为 0 时按输入顺序保留全部首招。为正数时按含 LTR 的分数取前 width[0] 格。
     // 根局面、Position::Pool 的增量记录及概率池借用的分布和组合数池须覆盖续搜期。
     // 开始搜索时把已判定的必雷写入 position，返回后保留。写入后，查询当前盘面须重新向 Position 取概率。
     // 用本池搜索另一盘前，先用原盘的 Position::Pool 清理未完成的搜索。
-    Result analyze(Position::Result &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
+    Result analyze(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
                    const Selection::Result &selected, const Grid<long double> &longTermRisk,
-                   int remainingSafe, const Config &config, Pool &pool);
-    Result analyze(Position::Result &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
+                   const Config &config, Pool &pool);
+    Result analyze(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
                    const Selection::Result &selected, const Grid<long double> &longTermRisk,
-                   int remainingSafe, const Config &config, Pool &pool, SuggestResult::Details &details);
+                   const Config &config, Pool &pool, SuggestResult::Details &details);
 
     // 每次推进使用 config.nodeLimit，续搜只调整预算。返回前恢复根盘面，搜完后回收本次搜索的 Delta。
     // 记录明细时，传入 analyze 初始化的同一份 details，只在首招完成一层后更新。
-    void update(Result &result, Position::Result &position, Position::Pool &positions, const Config &config, Pool &pool);
-    void update(Result &result, Position::Result &position, Position::Pool &positions, const Config &config, Pool &pool,
+    void update(Result &result, Position::State &position, Position::Pool &positions, const Config &config, Pool &pool);
+    void update(Result &result, Position::State &position, Position::Pool &positions, const Config &config, Pool &pool,
                 SuggestResult::Details &details);
 
   private:
@@ -99,33 +101,33 @@ struct AnytimeSearch {
     struct Evaluation;
 
     Workspace &getWorkspace();
-    Evaluation evaluate(Position::Result &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
+    Evaluation evaluate(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
                         Probability::Pool &probabilities, const Config &config, const Selection::Candidate &candidate,
                         int remaining, long double floor, vectorPool<Outcome> &outcomes, long double compensation = 0.0L);
     vectorPool<Pool::Move>::vector appendMoves(Pool &pool, int parent, int depth, const vector<Evaluation> &evaluations,
                                                const vectorPool<Outcome> &outcomes, Probability::Pool &probabilities);
-    Result buildRoot(Position::Result &position, Position::Pool &positions, Position::ProbabilityResult probability,
+    Result buildRoot(Position::State &position, Position::Pool &positions, Position::ProbabilityResult probability,
                      const Selection::Result &selected, const Grid<long double> &longTermRisk,
-                     int remainingSafe, const Config &config, Pool &pool);
+                     const Config &config, Pool &pool);
     // 为首招之后的局面选招。进入第二范围和兜底看等价、支配剪枝前的候选数，评分只取前 limit 格。
     // evaluations 与 outcomes 由调用方清空。实际执行的 Observe 和条件概率分析从 budget 扣除。
-    void select(Position::Result &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
+    void select(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
                 Probability::Pool &probabilities, const Config &config, int depth, int remaining, long long &budget,
                 vector<Evaluation> &evaluations, vectorPool<Outcome> &outcomes);
-    void preparePosition(Position::Result &position, Position::Pool &positions, const Config &config,
-                         Pool &pool, int index, long long &budget);
+    void preparePosition(Position::State &position, Position::Pool &positions, const Config &config,
+                         Pool &pool, int index, int remaining, long long &budget);
     vectorPool<int>::vector orderMoves(const Pool &pool, vectorPool<Pool::Move>::vector children, int depth, int resumeMove, vectorPool<int> &order);
-    int extendPosition(Position::Result &position, Position::Pool &positions, const Config &config, Pool &pool,
-                       int index, int depth, long long &budget, span<const int> resume);
-    int extendMove(Position::Result &position, Position::Pool &positions, const Config &config, Pool &pool,
-                   int index, int depth, long long &budget, span<const int> resume);
+    int extendPosition(Position::State &position, Position::Pool &positions, const Config &config, Pool &pool,
+                       int index, int depth, int remaining, long long &budget, span<const int> resume);
+    int extendMove(Position::State &position, Position::Pool &positions, const Config &config, Pool &pool,
+                   int index, int depth, int remaining, long long &budget, span<const int> resume);
     void releaseSearchData(Position::Pool &positions, Pool &pool);
     void releaseProbabilities(vector<Pool::ProbabilityLayer *> &probabilities);
     long double rootScore(const vector<Pool::Move> &moves, const vector<long double> &compensations, int index);
     void record(const Pool &pool, int index, SuggestResult::Details &details);
 
     template <typename Record>
-    void updateImpl(Result &result, Position::Result &position, Position::Pool &positions, const Config &config, Pool &pool, Record record);
+    void updateImpl(Result &result, Position::State &position, Position::Pool &positions, const Config &config, Pool &pool, Record record);
 };
 
 } // 命名空间 mss

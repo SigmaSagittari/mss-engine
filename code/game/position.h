@@ -28,20 +28,21 @@ struct Position {
         bool valid;
     };
 
-    struct Result {
+    struct State {
         ObservedBoard::Result board;
         Basic::Result basic;
         Structure::Result structure; // 实例 ID 来自 Pool::structure。update 后在查询同步前仍是旧划分。
 
-        Result(const ObservedBoard::Result &board, const Config &config)
-            : board(board), config_(config), pendingBoard{}, pendingBasic{}, probabilityVersion(0) {}
+        State(const ObservedBoard::Result &board, const Config &config);
         const Config &config() const { return config_; }
+        int remainingSafe() const { return remainingSafe_; }
         // 更新后续计算的求解参数；同盘已完成的分布和概率可继续使用。
         void setShapeSolverConfig(const ShapeSolver::Config &config) { config_.shapeSolver = config; }
 
       private:
         friend struct Position;
         Config config_; // 该盘面及其所有假设局面共用的概率求解配置。
+        int remainingSafe_; // 尚未揭开的安全格数，含已知安全格。
         LogicComponentResult logicComponents;
         ObservedBoard::Delta pendingBoard;
         Basic::Delta pendingBasic;
@@ -51,7 +52,7 @@ struct Position {
     enum class CheckError { None, BasicConflict, MineCountConflict, ComponentConflict };
 
     struct CheckedResult {
-        Result result; // error 为 None 时有效。
+        State state; // error 为 None 时有效。
         CheckError error;
         long double totalWays; // 符合各数字和总雷数的摆法数，无解时为 0。
     };
@@ -68,10 +69,11 @@ struct Position {
         Structure::Delta structure;
 
         Delta(const ObservedBoard::Delta &board, const Basic::Delta &basic, const Structure::Delta &structure)
-            : board(board), basic(basic), structure(structure), logicComponentVersion(0), probabilityVersion(0) {}
+            : board(board), basic(basic), structure(structure), safeChange(0), logicComponentVersion(0), probabilityVersion(0) {}
 
       private:
         friend struct Position;
+        int safeChange; // 正向应用时未揭安全格数的变化。
         std::uint64_t logicComponentVersion; // 变更前的分块版本，0 表示当时没有可用结果。
         std::uint64_t probabilityVersion; // 变更前的概率版本。撤回时只有池仍保留同一版本才复用。
     };
@@ -96,40 +98,40 @@ struct Position {
       private:
         friend struct Position;
         std::uint64_t logicComponentVersion; // 同一个池里的分块分析使用不同版本号。
-        std::uint64_t probabilityVersion; // 对应 cachedProbability 的版本，Result 用零表示待重算。
+        std::uint64_t probabilityVersion; // 对应 cachedProbability 的版本，State 用零表示待重算。
         ProbabilityResult cachedProbability;
     };
 
     // 从可信盘面构建 Basic 和 Structure。
-    Result analyze(const ObservedBoard::Result &board, Pool &pool, const Config &config);
+    State analyze(const ObservedBoard::Result &board, Pool &pool, const Config &config);
     // 从人工盘面构建局面并返回合法摆法数。分布存入 probabilityPool.distributions，它须绑定 pool.structure。
     CheckedResult analyzeChecked(const ObservedBoard::Result &board, Pool &pool, const Config &config, Probability::Pool &probabilityPool);
 
     // 更新盘面和 Basic，保留池尾增量供下次查询时合并更新 Structure。
     // 同一局面的待处理增量须连续追加到同一个池。
     // 同批格号互异，previous 是当前观测值。支持 Hidden 变为数字、ForcedMine 或 ForcedSafe，以及 ForcedSafe 揭成数字。
-    void update(Result &result, const vector<ObservedBoard::Delta::Change> &changes, Pool &pool);
+    void update(State &result, const vector<ObservedBoard::Delta::Change> &changes, Pool &pool);
     // 合并应用待处理的变更，供直接读取 Structure 的调用者使用。
-    void updateStructure(Result &result, Pool &pool);
+    void updateStructure(State &result, Pool &pool);
     // 用于搜索：先同步根局面，再应用本批变更并记录可重放、可撤回的三层增量。
-    Delta updateWithDelta(Result &result, const vector<ObservedBoard::Delta::Change> &changes, Pool &pool);
+    Delta updateWithDelta(State &result, const vector<ObservedBoard::Delta::Change> &changes, Pool &pool);
     // 正向要求 result 对应变更前的局面，逆向要求 result 对应变更后的局面；两者均保留增量记录。
-    void applyDelta(Result &result, const Delta &delta, const Pool &pool, bool reverse = false);
+    void applyDelta(State &result, const Delta &delta, const Pool &pool, bool reverse = false);
 
     // 同一盘面复用概率。局面改动后下次调用重算，返回的切片借用 pool.probabilities。
-    ProbabilityResult analyzeProbability(Result &result, Pool &pool);
+    ProbabilityResult analyzeProbability(State &result, Pool &pool);
     // 先同步 Structure，再向指定的概率池追加本次结果。probabilities.distributions 绑定 pool.structure。
-    ProbabilityResult analyzeProbability(Result &result, Pool &pool, Probability::Pool &probabilities);
+    ProbabilityResult analyzeProbability(State &result, Pool &pool, Probability::Pool &probabilities);
     // 先同步 Structure，再返回满足当前盘面和总雷数的摆法数。
-    long double countWays(Result &result, Pool &pool);
+    long double countWays(State &result, Pool &pool);
 
     // 计算点开 cell 后出现 0～8 或踩雷的概率。cell 是隐藏格或未揭必安格。
     // position 的 Structure 已同步。probability 对应当前盘面，切片来自 probabilities。
-    void observe(const Result &position, const ProbabilityResult &probability, const Probability::Pool &probabilities,
+    void observe(const State &position, const ProbabilityResult &probability, const Probability::Pool &probabilities,
                  ObservedBoard::CellId cell, Observe::Result &result);
 
     // 按需分析当前盘面。返回结果和切片借用 result，重新分析后失效，实例 ID 来自 pool.structure。
-    const LogicComponentResult &analyzeLogicComponents(Result &result, Pool &pool);
+    const LogicComponentResult &analyzeLogicComponents(State &result, Pool &pool);
 
     enum class Group { StructureInstance, LogicComponent };
     struct MineCount {
@@ -139,13 +141,13 @@ struct Position {
     };
 
     // 覆写 cell 所在组的可行雷数档。ways 只数本组的摆法，probability 计入整盘剩余雷数。格子不属于所选类型的组时，输出为空。
-    void groupMineCounts(Result &result, Pool &pool, ObservedBoard::CellId cell, Group group, vector<MineCount> &counts);
+    void groupMineCounts(State &result, Pool &pool, ObservedBoard::CellId cell, Group group, vector<MineCount> &counts);
 
   private:
     struct Workspace;
     Workspace &getWorkspace();
-    ObservedBoard::Delta updateBoard(ObservedBoard::Result &board, const vector<ObservedBoard::Delta::Change> &changes, ObservedBoard::Pool &pool);
-    void analyzeDistributions(const Result &result, ShapeSolver::DistributionPool &pool, vector<ShapeSolver::DistributionId> &distributionIds);
+    ObservedBoard::Delta updateBoard(State &state, const vector<ObservedBoard::Delta::Change> &changes, ObservedBoard::Pool &pool);
+    void analyzeDistributions(const State &result, ShapeSolver::DistributionPool &pool, vector<ShapeSolver::DistributionId> &distributionIds);
 };
 
 } // 命名空间 mss

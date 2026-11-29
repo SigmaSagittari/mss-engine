@@ -50,6 +50,8 @@ void Minefield::generate(Grid<char> &layout, int mines, Random &random) {
 struct Game::Workspace {
     vector<ObservedBoard::CellId> safe;
     vector<ObservedBoard::Delta::Change> changes;
+    vector<ObservedBoard::CellId> zeros;
+    DynamicBitset visited;
 };
 
 __declspec(noinline) Game::Workspace &Game::getWorkspace() {
@@ -58,15 +60,16 @@ __declspec(noinline) Game::Workspace &Game::getWorkspace() {
 }
 
 Game::Game(int rows, int cols, int mines, U128 seed, const Position::Config &config, Combination::Pool &combinations)
-    : mines_(rows, cols, 0), firstCandidate_(seed), generated_(false), remainingSafe_(rows * cols - mines), state_(State::Running),
-      positions_(combinations), position_(Position().analyze(ObservedBoard::Result(rows, cols, mines), positions_, config)) {}
+    : mines_(rows, cols, 0), firstCandidate_(seed), generated_(false), state_(State::Running), clicks_(0),
+      positions_(combinations), position_(Position().analyze(ObservedBoard::Result(rows, cols, mines), positions_, config)) {
+    flags_.resize(rows * cols);
+}
 
 Game::Game(const Grid<char> &mines, const ObservedBoard::Result &board, const Position::Config &config, Combination::Pool &combinations)
-    : mines_(mines), firstCandidate_(), generated_(true), remainingSafe_(board.cells.rows() * board.cells.cols() - board.totalMines),
-      state_(State::Running), positions_(combinations), position_(Position().analyze(board, positions_, config)) {
-    for (int row = 0; row < board.cells.rows(); ++row) for (int col = 0; col < board.cells.cols(); ++col)
-        remainingSafe_ -= ObservedBoard().isNumber(board.cells[row][col]);
-    if (remainingSafe_ == 0) state_ = State::Won;
+    : mines_(mines), firstCandidate_(), generated_(true), state_(State::Running), clicks_(0),
+      positions_(combinations), position_(Position().analyze(board, positions_, config)) {
+    flags_.resize(board.cells.rows() * board.cells.cols());
+    if (position_.remainingSafe() == 0) state_ = State::Won;
 }
 
 void Game::reset(U128 seed) {
@@ -76,12 +79,18 @@ void Game::reset(U128 seed) {
     mines_.fill(0);
     firstCandidate_ = seed;
     generated_ = false;
-    remainingSafe_ = rows * cols - mines;
     state_ = State::Running;
+    flags_.resize(0);
+    flags_.resize(rows * cols);
+    clicks_ = 0;
 }
 
 Game::State Game::state() const { return state_; }
-const Position::Result &Game::position() const { return position_; }
+Position::State &Game::position() { return position_; }
+const Position::State &Game::position() const { return position_; }
+Position::Pool &Game::positions() { return positions_; }
+const DynamicBitset &Game::flags() const { return flags_; }
+int Game::clicks() const { return clicks_; }
 
 U128 Game::generate(int first) {
     const int totalMines = position_.board.totalMines;
@@ -95,31 +104,97 @@ U128 Game::generate(int first) {
 
 int Game::play(int x, int y) {
     const ObservedBoard::CellId cell = position_.board.id(y, x);
+    const int before = clicks_;
     play(&cell, 1);
     const ObservedBoard::CellState observed = position_.board.cells[y][x];
-    return ObservedBoard().isNumber(observed) ? ObservedBoard().numberValue(observed) : number(x, y);
+    if (ObservedBoard().isNumber(observed)) return ObservedBoard().numberValue(observed);
+    return clicks_ != before ? 9 : -1;
 }
 
 void Game::play(const ObservedBoard::CellId *cells, int count) {
+    reveal(cells, count, false);
+}
+
+void Game::reveal(const ObservedBoard::CellId *cells, int count, bool chordClick) {
     using Cell = ObservedBoard::CellState;
+    using CellId = ObservedBoard::CellId;
     Workspace &workspace = getWorkspace();
     vector<ObservedBoard::Delta::Change> &changes = workspace.changes;
-    changes.resize(0);
+    vector<CellId> &zeros = workspace.zeros;
+    DynamicBitset &visited = workspace.visited;
     const ObservedBoard::Result &board = position_.board;
+    const int rows = board.cells.rows(), cols = board.cells.cols();
+    changes.resize(0);
+    zeros.resize(0);
+    visited.resize(0);
+    visited.resize(rows * cols);
+    const std::size_t remaining = position_.remainingSafe();
+    auto add = [&](CellId cell, Cell previous, int value) {
+        visited.set(cell);
+        changes.push_back({cell, previous, (Cell)value});
+        if (value == 0) zeros.push_back(cell);
+    };
+    int attempts = 0;
     for (int i = 0; i < count && state_ == State::Running; ++i) {
-        const auto [row, col] = board.pos(cells[i]);
-        const Cell previous = board.cells[row][col];
-        if (previous != Cell::Hidden && previous != Cell::ForcedSafe) continue;
-        if (!generated_) generate(cells[i]);
+        const CellId cell = cells[i];
+        const Cell previous = board.cells[0][cell];
+        if (ObservedBoard().isNumber(previous) || flags_.test(cell) || visited.test(cell)) continue;
+        if (!generated_) generate(cell);
+        ++attempts;
+        const auto [row, col] = board.pos(cell);
         const int value = number(col, row);
         if (value == 9) {
             state_ = State::Lost;
             break;
         }
-        changes.push_back({cells[i], previous, (Cell) value});
-        if (--remainingSafe_ == 0) state_ = State::Won;
+        const std::size_t firstZero = zeros.size;
+        add(cell, previous, value);
+        for (std::size_t j = firstZero; j < zeros.size; ++j) {
+            const auto [y, x] = board.pos(zeros[j]);
+            forEachAdjacent(y, x, rows, cols, [&](int nearRow, int nearCol) {
+                const CellId near = board.id(nearRow, nearCol);
+                const Cell observed = board.cells[nearRow][nearCol];
+                if (flags_.test(near) || visited.test(near) || ObservedBoard().isNumber(observed)) return;
+                add(near, observed, number(nearCol, nearRow));
+            });
+        }
+        if (changes.size == remaining) state_ = State::Won;
     }
     Position().update(position_, changes, positions_);
+    clicks_ += chordClick ? (attempts != 0) : attempts;
+}
+
+bool Game::flag(ObservedBoard::CellId cell) {
+    if (state_ != State::Running || flags_.test(cell) || ObservedBoard().isNumber(position_.board.cells[0][cell])) return false;
+    flags_.set(cell);
+    ++clicks_;
+    return true;
+}
+
+bool Game::unflag(ObservedBoard::CellId cell) {
+    if (state_ != State::Running || !flags_.test(cell)) return false;
+    flags_.reset(cell);
+    ++clicks_;
+    return true;
+}
+
+bool Game::chord(ObservedBoard::CellId cell) {
+    if (state_ != State::Running) return false;
+    const ObservedBoard::Result &board = position_.board;
+    const auto [row, col] = board.pos(cell);
+    const ObservedBoard::CellState observed = board.cells[row][col];
+    if (!ObservedBoard().isNumber(observed)) return false;
+    // 危险：只有收集到的 count 个相邻格会传给 reveal。
+    ObservedBoard::CellId cells[8];
+    int count = 0, flagged = 0;
+    forEachAdjacent(row, col, board.cells.rows(), board.cells.cols(), [&](int y, int x) {
+        const ObservedBoard::CellId near = board.id(y, x);
+        if (flags_.test(near)) ++flagged;
+        else if (!ObservedBoard().isNumber(board.cells[y][x])) cells[count++] = near;
+    });
+    if (count == 0 || flagged != ObservedBoard().numberValue(observed)) return false;
+    reveal(cells, count, true);
+    return true;
 }
 
 int Game::number(int x, int y) const {
@@ -136,7 +211,7 @@ void Game::playUntilNoSafe() {
     vector<ObservedBoard::CellId> &safe = workspace.safe;
     while (state_ == State::Running) {
         safe.resize(0);
-        auto collect = [&](ObservedBoard::CellId cell) { safe.push_back(cell); };
+        auto collect = [&](ObservedBoard::CellId cell) { if (!flags_.test(cell)) safe.push_back(cell); };
         position_.basic.safeCells(collect);
         if (safe.size == 0) {
             const Probability::Pool &probabilities = positions_.probabilities;
@@ -149,32 +224,6 @@ void Game::playUntilNoSafe() {
         }
         play(safe.data, (int)safe.size);
     }
-}
-
-SuggestResult Game::suggest(const MovePolicy::Config &config, Suggest::Pool &pool, bool useCache) {
-    if (state_ != State::Running) return {};
-    bool basicSafe = false;
-    if (useCache) position_.basic.safeCells([&](ObservedBoard::CellId) { basicSafe = true; });
-    const bool cacheable = useCache && !basicSafe;
-    U128 key;
-    if (cacheable) {
-        const ObservedBoard::Result &board = position_.board;
-        U128Hasher hasher;
-        hasher.mix(board.cells.rows(), board.cells.cols(), board.totalMines);
-        hasher.mixBytes(board.cells[0], (std::size_t) board.cells.rows() * board.cells.cols());
-        position_.config().hash(hasher);
-        config.hash(hasher);
-        key = hasher.finalize();
-        if (const Suggest::Pool::Entry *cached = pool.cache.find(key)) {
-            SuggestResult result(cached->engine, cached->reason);
-            result.suggest.push_back(cached->cell);
-            return result;
-        }
-    }
-    SuggestResult result = MovePolicy().suggest(position_, positions_, config, pool, remainingSafe_);
-    if (cacheable && result.reason != SuggestResult::Reason::Safe && result.reason != SuggestResult::Reason::Finished)
-        pool.cache.emplace(key, {result.suggest[0], result.engine, result.reason});
-    return result;
 }
 
 } // 命名空间 mss

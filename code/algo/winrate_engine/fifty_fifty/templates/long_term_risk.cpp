@@ -38,7 +38,7 @@ struct TemplateLongTermRisk::Query {
     using Values = Workspace::Values;
 
     Result &result;
-    Position::Result &position;
+    Position::State &position;
     Position::Pool &positions;
     const FiftyFiftyData::Pool &templates;
     vectorPool<Force> &forces;
@@ -267,7 +267,7 @@ __declspec(noinline) TemplateLongTermRisk::Workspace &TemplateLongTermRisk::getW
     return workspace;
 }
 
-void TemplateLongTermRisk::update(Result &result, const Position::Result &position, const Position::ProbabilityResult &probability,
+void TemplateLongTermRisk::update(Result &result, const Position::State &position, const Position::ProbabilityResult &probability,
                                   const Probability::Pool &probabilities, const FiftyFiftyData::Pool &templates, int limit) {
     using Point = FiftyFiftyData::Point;
     const ObservedBoard::Result &board = position.board;
@@ -361,7 +361,7 @@ void TemplateLongTermRisk::update(Result &result, const Position::Result &positi
 
 template <TemplateLongTermRisk::DetailRequest request>
 TemplateLongTermRisk::InfluenceResult<request> TemplateLongTermRisk::influence(
-    ObservedBoard::CellId cell, Result &result, Position::Result &position, Position::Pool &positions,
+    ObservedBoard::CellId cell, Result &result, Position::State &position, Position::Pool &positions,
     const Position::ProbabilityResult &probability, Probability::Pool &probabilities,
     const FiftyFiftyData::Pool &templates) {
     InfluenceResult<request> answer{};
@@ -474,7 +474,7 @@ TemplateLongTermRisk::InfluenceResult<request> TemplateLongTermRisk::influence(
     return answer;
 }
 
-void TemplateLongTermRisk::coarse(Grid<long double> &output, Result &result, Position::Result &position, Position::Pool &positions,
+void TemplateLongTermRisk::coarse(Grid<long double> &output, Result &result, Position::State &position, Position::Pool &positions,
                                  const Position::ProbabilityResult &probability, Probability::Pool &probabilities,
                                  const FiftyFiftyData::Pool &templates) {
     output.resize(position.board.cells.rows(), position.board.cells.cols(), 0.0L);
@@ -493,10 +493,10 @@ void TemplateLongTermRisk::coarse(Grid<long double> &output, Result &result, Pos
 }
 
 template TemplateLongTermRisk::Score TemplateLongTermRisk::influence<TemplateLongTermRisk::DetailRequest::Score>(
-    ObservedBoard::CellId, Result &, Position::Result &, Position::Pool &, const Position::ProbabilityResult &,
+    ObservedBoard::CellId, Result &, Position::State &, Position::Pool &, const Position::ProbabilityResult &,
     Probability::Pool &, const FiftyFiftyData::Pool &);
 template TemplateLongTermRisk::Details TemplateLongTermRisk::influence<TemplateLongTermRisk::DetailRequest::Details>(
-    ObservedBoard::CellId, Result &, Position::Result &, Position::Pool &, const Position::ProbabilityResult &,
+    ObservedBoard::CellId, Result &, Position::State &, Position::Pool &, const Position::ProbabilityResult &,
     Probability::Pool &, const FiftyFiftyData::Pool &);
 
 } // 命名空间 mss

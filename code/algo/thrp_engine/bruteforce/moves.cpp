@@ -6,42 +6,46 @@
 
 namespace mss {
 
-struct ThrPMoves::Workspace {
-    struct Footprint { int base; ThrPCells opens, flags; };
+template <int Words> struct ThrPMoves<Words>::Workspace {
+    struct Footprint { int base; ThrPCells<Words> opens, flags; };
     vector<int> filtered, sorted;
     vector<Footprint> footprints;
     vector<std::uint8_t> removed;
 };
 
-__declspec(noinline) ThrPMoves::Workspace &ThrPMoves::getWorkspace() {
+template <int Words> __declspec(noinline) ThrPMoves<Words>::Workspace &ThrPMoves<Words>::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }
 
-int ThrPMoves::clicks(const ThrPMove &move, const ThrPView &view) {
-    if (move.kind != ThrPMove::Kind::Chord) return 1;
-    return 1 + !view.revealed.test(move.cell) + move.addFlags.popcount() + move.removeFlags.popcount();
+template <int Words> int ThrPMoves<Words>::clicks(const ThrPMove &move) {
+    if (move.kind != ThrPMove::Kind::Chord && move.kind != ThrPMove::Kind::OpenAndChord) return 1;
+    return 1 + (move.kind == ThrPMove::Kind::OpenAndChord) + std::popcount(move.addFlags) + std::popcount(move.removeFlags);
 }
 
-ThrPMoves::Targets ThrPMoves::targets(const ThrPMove &move, const ThrPView &view) {
+template <int Words> ThrPMoves<Words>::Targets ThrPMoves<Words>::targets(const ThrPGeometry<Words> &geometry, const ThrPMove &move, const ThrPView<Words> &view) {
     Targets result{view.flags, {}};
     if (move.kind == ThrPMove::Kind::Unflag) result.flags.reset(move.cell);
     else if (move.kind == ThrPMove::Kind::Open) result.cells.set(move.cell);
-    else {
-        result.flags = (result.flags | move.addFlags) & ~move.removeFlags;
-        result.cells = ThrPBoard().neighbors()[move.cell] & ~(view.revealed | result.flags);
-        if (!view.revealed.test(move.cell)) result.cells.set(move.cell);
+    else if (move.kind == ThrPMove::Kind::Chord || move.kind == ThrPMove::Kind::OpenAndChord) {
+        const int *neighbors = geometry.board.neighbors[move.cell].cells;
+        for (unsigned mask = move.addFlags; mask; mask &= mask - 1) result.flags.set(neighbors[std::countr_zero(mask)]);
+        for (unsigned mask = move.removeFlags; mask; mask &= mask - 1) result.flags.reset(neighbors[std::countr_zero(mask)]);
+        result.cells = geometry.adjacent[move.cell] & ~(view.revealed | result.flags);
+        if (move.kind == ThrPMove::Kind::OpenAndChord) result.cells.set(move.cell);
     }
     return result;
 }
 
-bool ThrPMoves::play(const ThrPMove &move, const ThrPView &view, const ThrPStrategyBoard &board, ThrPCells &revealed) {
-    const ThrPCells *adjacent = ThrPBoard().neighbors();
-    const Targets target = targets(move, view);
+template <int Words> bool ThrPMoves<Words>::play(const ThrPGeometry<Words> &geometry, const ThrPMove &move, const ThrPView<Words> &view, const ThrPStrategyBoard<Words> &board, ThrPView<Words> &next) {
+    const ThrPCells<Words> *adjacent = geometry.adjacent;
+    const Targets target = targets(geometry, move, view);
     if ((target.cells & board.mines).any()) return false;
-    if (move.kind == ThrPMove::Kind::Chord && ((adjacent[move.cell] & board.mines) != (adjacent[move.cell] & target.flags))) return false;
-    revealed = view.revealed;
-    ThrPCells pending = target.cells;
+    const bool chord = move.kind == ThrPMove::Kind::Chord || move.kind == ThrPMove::Kind::OpenAndChord;
+    if (chord && (adjacent[move.cell] & board.mines) != (adjacent[move.cell] & target.flags)) return false;
+    next = {view.revealed, target.flags};
+    ThrPCells<Words> &revealed = next.revealed;
+    ThrPCells<Words> pending = target.cells;
     while (pending.any()) {
         const int cell = pending.firstSetBit();
         pending.reset(cell);
@@ -51,12 +55,12 @@ bool ThrPMoves::play(const ThrPMove &move, const ThrPView &view, const ThrPStrat
     return true;
 }
 
-int ThrPMoves::group(const ThrPMove &move, const ThrPView &view, const vector<ThrPStrategyBoard> &boards, span<const int> layouts, Result &result) {
-    const ThrPCells *adjacent = ThrPBoard().neighbors();
-    const Targets target = targets(move, view);
-    const bool chord = move.kind == ThrPMove::Kind::Chord;
-    const ThrPCells neighbors = chord ? adjacent[move.cell] : ThrPCells{};
-    const ThrPCells needed = neighbors & target.flags;
+template <int Words> int ThrPMoves<Words>::group(const ThrPGeometry<Words> &geometry, const ThrPMove &move, const ThrPView<Words> &view, const vector<ThrPStrategyBoard<Words>> &boards, span<const int> layouts, Result &result) {
+    const ThrPCells<Words> *adjacent = geometry.adjacent;
+    const Targets target = targets(geometry, move, view);
+    const bool chord = move.kind == ThrPMove::Kind::Chord || move.kind == ThrPMove::Kind::OpenAndChord;
+    const ThrPCells<Words> neighbors = chord ? adjacent[move.cell] : ThrPCells<Words>{};
+    const ThrPCells<Words> needed = neighbors & target.flags;
     result.flags = target.flags;
     result.groups.size = 0;
     result.layouts.data.size = 0;
@@ -65,7 +69,7 @@ int ThrPMoves::group(const ThrPMove &move, const ThrPView &view, const vector<Th
     filtered.resize(layouts.size);
     int accepted = 0;
     for (int id : layouts) {
-        const ThrPCells &mines = boards[id].mines;
+        const ThrPCells<Words> &mines = boards[id].mines;
         if ((target.cells & mines).any() || (chord && (mines & neighbors) != needed)) continue;
         filtered[accepted++] = id;
     }
@@ -73,7 +77,7 @@ int ThrPMoves::group(const ThrPMove &move, const ThrPView &view, const vector<Th
     sorted.resize(accepted);
     result.layouts.data.resize(accepted);
 
-    auto partition = [&](auto &self, int begin, int end, ThrPCells shown, ThrPCells pending) -> void {
+    auto partition = [&](auto &self, int begin, int end, ThrPCells<Words> shown, ThrPCells<Words> pending) -> void {
         while (pending.any()) {
             const int cell = pending.firstSetBit();
             pending.reset(cell);
@@ -81,7 +85,7 @@ int ThrPMoves::group(const ThrPMove &move, const ThrPView &view, const vector<Th
             const int first = boards[filtered[begin]].digits[cell];
             int split = begin + 1;
             while (split < end && boards[filtered[split]].digits[cell] == first) ++split;
-            const ThrPCells expanded = pending | (adjacent[cell] & ~(shown | target.flags));
+            const ThrPCells<Words> expanded = pending | (adjacent[cell] & ~(shown | target.flags));
             if (split == end) {
                 if (!first) pending = expanded;
                 continue;
@@ -110,23 +114,31 @@ int ThrPMoves::group(const ThrPMove &move, const ThrPView &view, const vector<Th
     return target.cells.popcount();
 }
 
-void ThrPMoves::moves(const ThrPView &view, const vector<ThrPStrategyBoard> &boards, span<const int> layouts, bool root, vector<ThrPMove> &moves) {
-    const ThrPCells *adjacent = ThrPBoard().neighbors();
-    constexpr int cells = ThrPBoard::cells;
-    ThrPCells everyMine(cells), anyMine;
+template <int Words> void ThrPMoves<Words>::moves(const ThrPGeometry<Words> &geometry, const ThrPView<Words> &view, const vector<ThrPStrategyBoard<Words>> &boards, span<const int> layouts, bool root, vector<ThrPMove> &moves) {
+    const ThrPCells<Words> *adjacent = geometry.adjacent;
+    const int cells = geometry.board.cells;
+    ThrPCells<Words> everyMine(cells), anyMine;
     for (int id : layouts) {
         everyMine &= boards[id].mines;
         anyMine |= boards[id].mines;
     }
     moves.size = 0;
-    const ThrPStrategyBoard &representative = boards[layouts[0]];
-    auto chords = [&](int cell, int digit, bool compound) {
-        const ThrPCells hidden = adjacent[cell] & ~view.revealed;
+    const ThrPStrategyBoard<Words> &representative = boards[layouts[0]];
+    auto chords = [&](int cell, int digit, ThrPMove::Kind kind) {
+        const ThrPCells<Words> hidden = adjacent[cell] & ~view.revealed;
         if (hidden.popcount() <= digit + !root) return;
         int first[256];
         std::fill_n(first, 256, std::numeric_limits<int>::max());
-        int nearby[8], count = 0;
-        hidden.forEachSetBit([&](int other) { nearby[count++] = other; });
+        const ThrPBoard::Neighbors &neighbors = geometry.board.neighbors[cell];
+        int nearby[8], offsets[8], count = 0;
+        unsigned paid = 0;
+        for (int i = 0; i < neighbors.count; ++i) {
+            const int other = neighbors.cells[i];
+            if (!hidden.test(other)) continue;
+            nearby[count] = other;
+            offsets[count++] = i;
+            paid |= view.flags.test(other) << i;
+        }
         for (int id : layouts) {
             unsigned pattern = 0;
             for (int i = 0; i < count; ++i) pattern |= (unsigned)boards[id].mines.test(nearby[i]) << i;
@@ -135,21 +147,21 @@ void ThrPMoves::moves(const ThrPView &view, const vector<ThrPStrategyBoard> &boa
         int patterns[256], variants = 0;
         for (int pattern = 0; pattern < (1 << count); ++pattern)
             if (first[pattern] != std::numeric_limits<int>::max()) patterns[variants++] = pattern;
-        if (compound)
+        if (kind == ThrPMove::Kind::OpenAndChord)
             std::sort(patterns, patterns + variants, [&](int a, int b) { return first[a] < first[b]; });
         for (int k = 0; k < variants; ++k) {
             const int pattern = patterns[k];
-            ThrPCells flags;
+            unsigned flags = 0;
             for (int i = 0; i < count; ++i)
-                if (pattern & (1 << i)) flags.set(nearby[i]);
-            moves.push_back({ThrPMove::Kind::Chord, cell, flags & ~view.flags, hidden & view.flags & ~flags});
+                if (pattern & (1 << i)) flags |= 1U << offsets[i];
+            moves.push_back(ThrPMove(kind, cell, flags & ~paid, paid & ~flags));
         }
     };
 
     for (int cell = 0; cell < cells; ++cell) {
         if (view.revealed.test(cell)) {
             const int digit = representative.digits[cell];
-            if (digit != 0) chords(cell, digit, false);
+            if (digit != 0) chords(cell, digit, ThrPMove::Kind::Chord);
         } else if (!everyMine.test(cell)) {
             moves.push_back({view.flags.test(cell) ? ThrPMove::Kind::Unflag : ThrPMove::Kind::Open, cell});
         }
@@ -157,16 +169,16 @@ void ThrPMoves::moves(const ThrPView &view, const vector<ThrPStrategyBoard> &boa
     if (root) return;
 
     const bool flagsAreMines = !(view.flags & ~everyMine).any();
-    ThrPCells covered;
+    ThrPCells<Words> covered;
     if (flagsAreMines) {
         for (std::size_t i = 0; i < moves.size; ++i) {
             const ThrPMove &move = moves[i];
-            if (move.kind == ThrPMove::Kind::Chord && !move.addFlags.any() && !move.removeFlags.any())
+            if (move.kind == ThrPMove::Kind::Chord && !move.addFlags && !move.removeFlags)
                 covered |= adjacent[move.cell] & ~view.flags;
         }
     }
 
-    int compound[cells], composites = 0;
+    ThrPCells<Words> openAndChord;
     std::size_t kept = 0;
     for (std::size_t i = 0; i < moves.size; ++i) {
         const ThrPMove move = moves[i];
@@ -174,43 +186,51 @@ void ThrPMoves::moves(const ThrPView &view, const vector<ThrPStrategyBoard> &boa
             if (covered.test(move.cell)) continue;
             const int digit = representative.digits[move.cell];
             bool same = digit > 0 && digit < 9 && !anyMine.test(move.cell);
-            for (int id : layouts) same &= boards[id].digits[move.cell] == digit;
+            if (same)
+                for (int id : layouts) {
+                    if (boards[id].digits[move.cell] == digit) continue;
+                    same = false;
+                    break;
+                }
             if (same) {
-                compound[composites++] = move.cell;
+                openAndChord.set(move.cell);
                 continue;
             }
         }
         moves[kept++] = move;
     }
     moves.size = kept;
-    for (int i = 0; i < composites; ++i) chords(compound[i], representative.digits[compound[i]], true);
-    if (flagsAreMines) removeDominated(view, boards, layouts, moves);
-    if (moves.size > 1) postponeChords(view, boards, layouts, moves);
+    // 单开这样的非零必安格不会拆分雷图，只有紧接着双击该格才值得单开。
+    // 将两步合成一手，才能按完整代价做支配过滤并在优先队列中排序。
+    openAndChord.forEachSetBit([&](int cell) { chords(cell, representative.digits[cell], ThrPMove::Kind::OpenAndChord); });
+    if (flagsAreMines) removeDominated(geometry, view, boards, layouts, moves);
+    if (moves.size > 1) postponeChords(geometry, view, boards, layouts, moves);
 }
 
-void ThrPMoves::removeDominated(const ThrPView &view, const vector<ThrPStrategyBoard> &boards, span<const int> layouts, vector<ThrPMove> &moves) {
-    const ThrPCells *adjacent = ThrPBoard().neighbors();
+template <int Words> void ThrPMoves<Words>::removeDominated(const ThrPGeometry<Words> &geometry, const ThrPView<Words> &view, const vector<ThrPStrategyBoard<Words>> &boards, span<const int> layouts, vector<ThrPMove> &moves) {
+    const ThrPCells<Words> *adjacent = geometry.adjacent;
     // 基础点击以外只比较多插的旗和仍须单开的格。相同代价与覆盖保留较早生成的一手。
     Workspace &workspace = getWorkspace();
-    vector<Workspace::Footprint> &footprints = workspace.footprints;
+    vector<typename Workspace::Footprint> &footprints = workspace.footprints;
     vector<std::uint8_t> &removed = workspace.removed;
     footprints.resize(moves.size);
     removed.resize(moves.size);
-    int supply[ThrPBoard::cells]{};
+    int supply[Words * 64]{};
     for (std::size_t i = 0; i < moves.size; ++i) {
         const ThrPMove &move = moves[i];
-        Workspace::Footprint &step = footprints[i];
-        step = {1, {}, move.addFlags};
+        typename Workspace::Footprint &step = footprints[i];
+        step = {move.kind == ThrPMove::Kind::OpenAndChord ? 2 : 1, {}, {}};
         removed[i] = 0;
-        if (move.kind == ThrPMove::Kind::Chord) {
-            step.opens = targets(move, view).cells;
-            step.base = 1 + !view.revealed.test(move.cell);
+        if (move.kind == ThrPMove::Kind::Chord || move.kind == ThrPMove::Kind::OpenAndChord) {
+            const Targets target = targets(geometry, move, view);
+            step.opens = target.cells;
+            step.flags = target.flags & ~view.flags;
             step.opens.forEachSetBit([&](int cell) { ++supply[cell]; });
         } else if (move.kind == ThrPMove::Kind::Open) step.opens.set(move.cell);
     }
     for (std::size_t b = 0; b < moves.size; ++b) {
         const ThrPMove &replaced = moves[b];
-        const Workspace::Footprint &from = footprints[b];
+        const typename Workspace::Footprint &from = footprints[b];
         if (replaced.kind == ThrPMove::Kind::Unflag || !from.opens.any()) continue;
         int choices[2]{-1, -1};
         from.opens.forEachSetBit([&](int cell) {
@@ -221,15 +241,15 @@ void ThrPMoves::removeDominated(const ThrPView &view, const vector<ThrPStrategyB
         });
         for (int d = 0; d < from.base && choices[d] >= 0 && !removed[b]; ++d) {
             for (int a = (int)moves.size - 1; a >= 0; --a) {
-                if (moves[a].kind != ThrPMove::Kind::Chord || a == (int)b) continue;
-                const Workspace::Footprint &to = footprints[a];
+                if (a == (int)b || (moves[a].kind != ThrPMove::Kind::Chord && moves[a].kind != ThrPMove::Kind::OpenAndChord)) continue;
+                const typename Workspace::Footprint &to = footprints[a];
                 if (!to.opens.test(choices[d])) continue;
-                const ThrPCells extra = to.flags & ~from.flags;
+                const ThrPCells<Words> extra = to.flags & ~from.flags;
                 if ((from.opens & ~to.opens).popcount() + extra.popcount() > from.base - to.base) continue;
                 if (extra.any()) {
                     bool pay = true;
-                    const ThrPCells around = adjacent[replaced.cell];
-                    const ThrPCells required = targets(replaced, view).flags & around;
+                    const ThrPCells<Words> around = adjacent[replaced.cell];
+                    const ThrPCells<Words> required = targets(geometry, replaced, view).flags & around;
                     for (int id : layouts)
                         if ((boards[id].mines & around) == required && (extra & ~boards[id].mines).any()) pay = false;
                     if (!pay) continue;
@@ -247,18 +267,18 @@ void ThrPMoves::removeDominated(const ThrPView &view, const vector<ThrPStrategyB
     moves.size = kept;
 }
 
-void ThrPMoves::postponeChords(const ThrPView &view, const vector<ThrPStrategyBoard> &boards, span<const int> layouts, vector<ThrPMove> &moves) {
-    const ThrPCells *adjacent = ThrPBoard().neighbors();
-    const ThrPStrategyBoard &first = boards[layouts[0]];
-    ThrPCells postponed;
+template <int Words> void ThrPMoves<Words>::postponeChords(const ThrPGeometry<Words> &geometry, const ThrPView<Words> &view, const vector<ThrPStrategyBoard<Words>> &boards, span<const int> layouts, vector<ThrPMove> &moves) {
+    const ThrPCells<Words> *adjacent = geometry.adjacent;
+    const ThrPStrategyBoard<Words> &first = boards[layouts[0]];
+    ThrPCells<Words> postponed;
     std::size_t count = 0;
     for (std::size_t i = 0; i < moves.size; ++i) {
         const ThrPMove &move = moves[i];
-        if (move.kind != ThrPMove::Kind::Chord || !view.revealed.test(move.cell) || move.addFlags.any() || move.removeFlags.any()) continue;
-        const ThrPCells neighbors = adjacent[move.cell] & ~view.revealed;
-        const ThrPCells flags = neighbors & view.flags;
-        const ThrPCells reveals = neighbors & ~flags;
-        const ThrPCells hidden = ~(view.revealed | reveals);
+        if (move.kind != ThrPMove::Kind::Chord || move.addFlags || move.removeFlags) continue;
+        const ThrPCells<Words> neighbors = adjacent[move.cell] & ~view.revealed;
+        const ThrPCells<Words> flags = neighbors & view.flags;
+        const ThrPCells<Words> reveals = neighbors & ~flags;
+        const ThrPCells<Words> hidden = ~(view.revealed | reveals);
         bool same = true;
         reveals.forEachSetBit([&](int cell) {
             if (!same) return;
@@ -281,5 +301,9 @@ void ThrPMoves::postponeChords(const ThrPView &view, const vector<ThrPStrategyBo
         if (moves[i].kind != ThrPMove::Kind::Chord || !postponed.test(moves[i].cell)) moves[kept++] = moves[i];
     moves.size = kept;
 }
+
+template struct ThrPMoves<2>;
+template struct ThrPMoves<4>;
+template struct ThrPMoves<8>;
 
 } // 命名空间 mss

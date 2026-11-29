@@ -2,29 +2,29 @@
 
 namespace mss {
 
-ThrPMove ThrPMoveProof::prove(const ThrPView &view, const std::uint8_t *digits, const Facts &facts) {
-    constexpr int cells = ThrPBoard::cells;
-    const ThrPCells *adjacent = ThrPBoard().neighbors();
-    const ThrPCells hidden = ThrPCells(cells) & ~(view.revealed | facts.mines);
-    ThrPCells zeros = facts.possibleZeros & hidden;
-    ThrPCells centers = hidden;
+template <int Words> ThrPMove ThrPMoveProof<Words>::prove(const ThrPGeometry<Words> &geometry, const ThrPView<Words> &view, const std::uint8_t *digits, const Facts &facts) {
+    const int cells = geometry.board.cells;
+    const ThrPCells<Words> *adjacent = geometry.adjacent;
+    const ThrPCells<Words> hidden = ThrPCells<Words>(cells) & ~(view.revealed | facts.mines);
+    ThrPCells<Words> zeros = facts.possibleZeros & hidden;
+    ThrPCells<Words> centers = hidden;
     for (int cell = 0; cell < cells; ++cell) {
         if (view.revealed.test(cell) && digits[cell] != 0) centers.set(cell);
         if ((adjacent[cell] & facts.mines).any()) zeros.reset(cell);
     }
 
     if (!(view.flags & ~facts.mines).any()) {
-        const ThrPCells unpaidMines = facts.mines & ~view.flags;
+        const ThrPCells<Words> unpaidMines = facts.mines & ~view.flags;
         for (int cell = 0; cell < cells; ++cell) {
             if (!view.revealed.test(cell) || digits[cell] == 0) continue;
-            const ThrPCells mines = adjacent[cell] & facts.mines;
+            const ThrPCells<Words> mines = adjacent[cell] & facts.mines;
             if (mines.popcount() != digits[cell]) continue;
-            const ThrPCells added = mines & unpaidMines;
+            const ThrPCells<Words> added = mines & unpaidMines;
             if (added.popcount() > 1) continue;
-            const ThrPCells targets = adjacent[cell] & hidden;
+            const ThrPCells<Words> targets = adjacent[cell] & hidden;
             if ((targets & zeros).any() || targets.popcount() < 1 + added.popcount()) continue;
 
-            ThrPCells removableFlags = added;
+            ThrPCells<Words> removableFlags = added;
             if (added.any()) {
                 unpaidMines.forEachSetBit([&](int mine) {
                     bool onlyInside = true;
@@ -35,7 +35,7 @@ ThrPMove ThrPMoveProof::prove(const ThrPView &view, const std::uint8_t *digits, 
                 });
             }
             // 每个证人必须保证原策略为揭开它支付的一击可省。
-            struct Witness { ThrPCells opens, chords; };
+            struct Witness { ThrPCells<Words> opens, chords; };
             Witness witnesses[8];
             int count = 0;
             bool proved = false;
@@ -47,7 +47,7 @@ ThrPMove ThrPMoveProof::prove(const ThrPView &view, const std::uint8_t *digits, 
                 (adjacent[target] & centers).forEachSetBit([&](int center) {
                     if (!valid) return;
                     found.chords.set(center);
-                    const ThrPCells outside = adjacent[center] & hidden & ~targets;
+                    const ThrPCells<Words> outside = adjacent[center] & hidden & ~targets;
                     if (!outside.any()) return;
                     if (!targets.test(center)) {
                         valid = false;
@@ -55,7 +55,7 @@ ThrPMove ThrPMoveProof::prove(const ThrPView &view, const std::uint8_t *digits, 
                     }
                     found.opens.set(center);
                     (adjacent[center] & centers).forEachSetBit([&](int other) {
-                        ThrPCells covered = adjacent[other];
+                        ThrPCells<Words> covered = adjacent[other];
                         covered.set(other);
                         if (!(outside & ~covered).any()) return;
                         if (zeros.test(other) || (adjacent[other] & hidden & ~targets).any()) valid = false;
@@ -78,11 +78,11 @@ ThrPMove ThrPMoveProof::prove(const ThrPView &view, const std::uint8_t *digits, 
                 }
                 witnesses[count++] = found;
             });
-            if (proved) return {ThrPMove::Kind::Chord, cell, added};
+            if (proved) return {ThrPMove::Kind::Chord, cell, geometry.neighborFlags(cell, added)};
         }
     }
 
-    const ThrPCells safe = facts.safe & hidden & ~view.flags & ~zeros;
+    const ThrPCells<Words> safe = facts.safe & hidden & ~view.flags & ~zeros;
     for (int cell = 0; cell < cells; ++cell) {
         if (!safe.test(cell) || (adjacent[cell] & zeros).any()) continue;
         bool single = true;
@@ -93,5 +93,9 @@ ThrPMove ThrPMoveProof::prove(const ThrPView &view, const std::uint8_t *digits, 
     }
     return {};
 }
+
+template struct ThrPMoveProof<2>;
+template struct ThrPMoveProof<4>;
+template struct ThrPMoveProof<8>;
 
 } // 命名空间 mss

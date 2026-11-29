@@ -43,19 +43,19 @@ struct TemplateLongTermRisk {
     };
 
     // 下一次更新会清除旧匹配及缓存。limit 为参与联合计数的方向事件上限，须大于零。
-    void update(Result &result, const Position::Result &position, const Position::ProbabilityResult &probability,
+    void update(Result &result, const Position::State &position, const Position::ProbabilityResult &probability,
                 const Probability::Pool &probabilities, const FiftyFiftyData::Pool &templates, int limit);
 
     // 使用 update 的匹配结果，按事件上限 1 查询整盘。正式上限不同则重新缓存逐格补偿。
     // 模板表和概率须与 update 对应。
-    void coarse(Grid<long double> &output, Result &result, Position::Result &position, Position::Pool &positions,
+    void coarse(Grid<long double> &output, Result &result, Position::State &position, Position::Pool &positions,
                 const Position::ProbabilityResult &probability, Probability::Pool &probabilities,
                 const FiftyFiftyData::Pool &templates);
 
     // 返回可加到根层评分的概率。position、probability 和 templates 与 update 对应。
     // 明细请求重新计算事件和分布。临时假设会在返回前撤回。
     template <DetailRequest request = DetailRequest::Score>
-    InfluenceResult<request> influence(ObservedBoard::CellId cell, Result &result, Position::Result &position, Position::Pool &positions,
+    InfluenceResult<request> influence(ObservedBoard::CellId cell, Result &result, Position::State &position, Position::Pool &positions,
                                        const Position::ProbabilityResult &probability, Probability::Pool &probabilities,
                                        const FiftyFiftyData::Pool &templates);
 

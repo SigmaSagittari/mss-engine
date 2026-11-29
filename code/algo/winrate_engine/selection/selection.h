@@ -91,7 +91,7 @@ struct Selection {
     // influences 可借用与盘面同尺寸的粗 LTR。网格保存每格的补偿概率。
     // requested 非空时只在这组互异的 Hidden 或 ForcedSafe 格内按三个开关筛选，启用支配剪枝时先按雷率排序。
     // result.nodes 记录计算数字概率和重算条件概率的次数。
-    void select(Result &result, Position::Result &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
+    void select(Result &result, Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
                 Probability::Pool &probabilities, const Config &config,
                 const vector<ObservedBoard::CellId> &requested, const Grid<long double> *influences);
 
@@ -99,17 +99,17 @@ struct Selection {
     struct Workspace;
     Workspace &getWorkspace();
     // 用当前盘面的雷率筛选并排序，覆盖 cells。每格保留常规范围、第二范围或兜底的归属，供调用方逐格筛选。
-    void collect(vector<Cell> &cells, Position::Result &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
+    void collect(vector<Cell> &cells, Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
                  const Probability::Pool &probabilities, const Config &config, const vector<ObservedBoard::CellId> &requested,
                  const Grid<long double> *influences, int *rootNodes = nullptr);
     bool offEdgeCandidate(const ObservedBoard::Result &board, ObservedBoard::CellId cell);
     bool isDead(const Observe::Result &observation);
-    bool interchangeable(const Position::Result &position, const Position::ProbabilityResult &probability,
+    bool interchangeable(const Position::State &position, const Position::ProbabilityResult &probability,
                          const Probability::Pool &probabilities, ObservedBoard::CellId lhs, ObservedBoard::CellId rhs);
     // 假设 candidate 是雷，按等价和支配规则标记 following 中要删的格。只检查 lastRange 及之前的范围。
     // 返回重算概率的次数，并保存 candidate 为安时带出的必安格数。调用结束时恢复盘面。
     int removeExchange(Candidate &candidate, span<Cell> following, Range lastRange, Frontier &frontier,
-                       Position::Result &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
+                       Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
                        Probability::Pool &probabilities, const Exchange &config);
 };
 

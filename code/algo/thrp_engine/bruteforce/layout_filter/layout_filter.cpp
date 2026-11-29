@@ -6,52 +6,54 @@
 
 namespace mss {
 
-void ThrPLayoutFilter::select(const ObservedBoard::Result &board, const Basic::Result &basic, const ThrPView &view, int spent, int minThrPPercent,
-                             std::uint64_t memoryBytes, Result &result, ThrPObserver<Progress> progress) {
-    vector<ThrPLayout> &matches = result.layouts;
+template <int Words> void ThrPLayoutFilter<Words>::select(const ThrPGeometry<Words> &geometry, const ObservedBoard::Result &board, const Basic::Result &basic, const ThrPView<Words> &view, int spent, int minThrPPercent,
+                             std::uint64_t memoryBytes, Result &result, ThrPObserver<ThrPFilterProgress> progress) {
+    vector<ThrPLayout<Words>> &matches = result.layouts;
     matches.size = result.domCalls = result.nodes = 0;
-    if (spent > 100 * (ThrPBoard::cells - ThrPBoard::mines) / minThrPPercent) return;
+    if (spent > 100 * (geometry.board.cells - geometry.board.mines) / minThrPPercent) return;
 
-    const ThrPConstraints::Result constraints = ThrPConstraints().build(board, basic);
-    if constexpr (ThrPBoard::side == 9) {
-        auto reportNodes = [&](std::uint64_t nodes) { progress({0, 0, 0, nodes}); };
-        if (const std::size_t legal = ThrPJointFilter().select(constraints, view, spent, minThrPPercent, memoryBytes, matches, result.nodes, reportNodes)) {
-            progress({legal, matches.size, 0, result.nodes});
-            return;
+    const typename ThrPConstraints<Words>::Result constraints = ThrPConstraints<Words>().build(geometry, board, basic);
+    if constexpr (Words == 2) {
+        if (geometry.board.rows == 9 && geometry.board.cols == 9) {
+            auto reportNodes = [&](std::uint64_t nodes) { progress({0, 0, 0, nodes}); };
+            if (const std::size_t legal = ThrPJointFilter().select(geometry, constraints, view, spent, minThrPPercent, memoryBytes, matches, result.nodes, reportNodes)) {
+                progress({legal, matches.size, 0, result.nodes});
+                return;
+            }
         }
     }
 
     std::size_t count = 0;
-    auto visit = [&](const ThrPCells &mines) {
+    auto visit = [&](const ThrPCells<Words> &mines) {
         ++count;
-        const int bv = threeBV(mines);
+        const int bv = threeBV(geometry, mines);
         const int budget = 100 * bv / minThrPPercent - spent;
         if (budget >= 0) {
-            const ThrPDom::Result minimum = ThrPDom().minimum(mines, view, budget);
+            const ThrPDom::Result minimum = ThrPDom().minimum(geometry, mines, view, budget);
             result.domCalls += minimum.searched;
-            if (minimum.clicks != ThrPDom::overBudget) matches.push_back({mines, (std::uint8_t)bv, (std::uint8_t)minimum.clicks});
+            if (minimum.clicks != ThrPDom::overBudget) matches.push_back({mines, (std::uint16_t)bv, (std::uint16_t)minimum.clicks});
         }
         if ((count & 511) == 0) progress({count, matches.size, result.domCalls, result.nodes});
     };
-    ThrPConstraints().forEach(constraints, visit);
+    ThrPConstraints<Words>().forEach(constraints, visit);
     progress({count, matches.size, result.domCalls, result.nodes});
 }
 
-int ThrPLayoutFilter::threeBV(const ThrPCells &mines) {
-    constexpr int cells = ThrPBoard::cells;
-    const ThrPCells *adjacent = ThrPBoard().neighbors();
-    ThrPCells nearMines = mines;
+template <int Words> int ThrPLayoutFilter<Words>::threeBV(const ThrPGeometry<Words> &geometry, const ThrPCells<Words> &mines) {
+    const int cells = geometry.board.cells;
+    const ThrPCells<Words> *adjacent = geometry.adjacent;
+    ThrPCells<Words> nearMines = mines;
     mines.forEachSetBit([&](int cell) { nearMines |= adjacent[cell]; });
-    ThrPCells zeros = ThrPCells(cells) & ~nearMines;
-    ThrPCells covered = mines | zeros;
+    ThrPCells<Words> zeros = ThrPCells<Words>(cells) & ~nearMines;
+    ThrPCells<Words> covered = mines | zeros;
     int count = 0;
     while (zeros.any()) {
         ++count;
-        ThrPCells pending;
+        ThrPCells<Words> pending;
         pending.set(zeros.firstSetBit());
         do {
             zeros &= ~pending;
-            ThrPCells connected;
+            ThrPCells<Words> connected;
             pending.forEachSetBit([&](int cell) { connected |= adjacent[cell]; });
             covered |= connected;
             pending = connected & zeros;
@@ -59,5 +61,9 @@ int ThrPLayoutFilter::threeBV(const ThrPCells &mines) {
     }
     return count + cells - covered.popcount();
 }
+
+template struct ThrPLayoutFilter<2>;
+template struct ThrPLayoutFilter<4>;
+template struct ThrPLayoutFilter<8>;
 
 } // 命名空间 mss

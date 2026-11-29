@@ -3,6 +3,7 @@
 #include <chrono>
 #include <utility>
 
+#include "algo/winrate_engine/move_policy.h"
 #include "core/algorithm/rng.h"
 #include "core/assert.h"
 #include "game/game.h"
@@ -34,7 +35,7 @@ long double runGames(const Config &config, const mss::MovePolicy::Config &policy
         for (;;) {
             callback(std::as_const(game));
             if (game.state() != mss::Game::State::Running) break;
-            const mss::SuggestResult result = game.suggest(policyConfig, suggestions);
+            const mss::SuggestResult result = mss::MovePolicy().suggest(game.position(), game.positions(), policyConfig, suggestions, true);
             mss::assert_(result.suggest.size != 0, "整局测试没有可点的建议格");
             game.play(result.suggest.data, (int) result.suggest.size);
         }

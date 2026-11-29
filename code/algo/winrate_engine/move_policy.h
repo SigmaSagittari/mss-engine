@@ -36,9 +36,6 @@ struct MovePolicy {
         Algorithm algorithm;
 
         struct Guess {
-            const Selection::Filter &selection;
-            const Selection::Exchange &exchange; // 自动选首招时使用。
-            bool longTermRisk; // 是否计算粗 LTR 和首招的正式 LTR 补偿。
             FiftyFifty::Config fiftyFifty;
             const AnytimeSearch::Config *anytime; // 借用本次搜索的配置。
         };
@@ -54,13 +51,15 @@ struct MovePolicy {
     };
 
     // 局面须有解。有必安时直接返回，否则按需向 Position 取概率。
-    // 对局已维护未揭安全格数。返回前释放本次搜索的临时结果。
-    SuggestResult suggest(Position::Result &position, Position::Pool &positions, const Config &config,
-                          Suggest::Pool &suggestions, int remainingSafe);
+    // 返回前释放本次搜索的临时结果。
+    // useCache 启用跨局建议缓存，命中时返回推荐格、引擎和原因。
+    SuggestResult suggest(Position::State &position, Position::Pool &positions, const Config &config,
+                          Suggest::Pool &suggestions, bool useCache);
 
     // 指定格互异且尚未揭开。需要猜测时，由 Anytime 的 width[0] 决定保留全部指定格还是按分数取前几格。
+    // 有必安时返回全部必安格。无必安且指定格含必雷时，返回 TargetMine。
     // 同时输出评分明细并保留 Anytime 的续搜结果。放弃时，在改动原盘前调用 suggestions.anytime.clear(positions)。
-    SuggestResult suggest(Position::Result &position, Position::Pool &positions, const Config &config,
+    SuggestResult suggest(Position::State &position, Position::Pool &positions, const Config &config,
                           Suggest::Pool &suggestions, const vector<ObservedBoard::CellId> &requested,
                           AnytimeSearch::Result &search, SuggestResult::Details &details);
 
@@ -68,9 +67,9 @@ struct MovePolicy {
     struct Workspace;
     Workspace &getWorkspace();
     template <bool Details>
-    SuggestResult suggest(Position::Result &position, Position::Pool &positions, const Config &config,
-                          Suggest::Pool &suggestions, int remainingSafe, const vector<ObservedBoard::CellId> &requested,
-                          AnytimeSearch::Result &search, SuggestResult::Details &details);
+    SuggestResult suggest(Position::State &position, Position::Pool &positions, const Config &config,
+                          Suggest::Pool &suggestions, const vector<ObservedBoard::CellId> &requested,
+                          AnytimeSearch::Result *search, SuggestResult::Details *details);
 };
 
 } // 命名空间 mss

@@ -218,6 +218,7 @@
     <ClInclude Include="..\code\test\harness.h" />
     <ClInclude Include="..\code\test\benchmark\thrp_root.h" />
     <ClInclude Include="..\code\test\benchmark\performance.h" />
+    <ClInclude Include="..\code\test\correctness\README.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\code\algo\winrate_engine\fifty_fifty\templates\semi.cpp" />

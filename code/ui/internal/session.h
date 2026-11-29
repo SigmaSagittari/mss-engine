@@ -33,7 +33,6 @@ struct Session {
         SolverOrder = 10, // 概率求解器的计算顺序只接受 auto 或 autoSA。
         AnalysisExpired = 11, // 分析编号格式有误，或与 Session 保存的最近一次分析的编号不符。
         CellIndex = 12, // 开局首点或查询详情的格子编号须为 0 到格数减 1 的整数。
-        ThrPBeginner = 13, // ThrP 分析要求初级盘面（9 行 9 列、10 雷）。
         ThrPClicks = 14, // ThrP 的累计点击数须为非负整数，包含插旗和拔旗。
         ThrPMissingClicks = 15, // 盘面已有揭开的格子，累计点击数却为 0。
         PlayerFlags = 16, // 旗位串须与盘面串等长，每格用 0（无旗）或 1（有旗）表示。
@@ -55,8 +54,7 @@ struct Session {
         HttpMethod = 32, // 原生 HTTP 接口收到 POST 以外的请求方法。
         RequestOrigin = 33, // 请求来源与原生服务地址不符，或会话令牌有误。
         ThrPRootMemoryLimit = 35, // 若传入根筛前沿表内存上限（MiB），须为正整数。
-        ThrPMinPercent = 36, // 若传入最低 ThrP 百分比，须为正整数。
-        ThrPFallback = 37 // 若传入 ThrP 回退策略，只接受 none 或 javaSafeEff。
+        ThrPMinPercent = 36 // 若传入最低 ThrP 百分比，须为正整数。
     };
 
     Session();
@@ -107,16 +105,16 @@ struct Session {
     // 向响应 JSON 流写入带引号的实际雷位，按行排列，0 表示安全，1 表示雷。字段名由调用方写。
     void writeMinefieldJson(std::ostream &responseJson, const Grid<char> &layout) const;
     // 向响应 JSON 对象追加 probabilities 字段，数组按行排列，每格一个雷率。
-    void writeProbabilitiesJson(std::ostream &responseJson, const Position::Result &position, const Probability::BoxResult &boxes, const Probability::Pool &probabilities) const;
+    void writeProbabilitiesJson(std::ostream &responseJson, const Position::State &position, const Probability::BoxResult &boxes, const Probability::Pool &probabilities) const;
     // 按 highlight 请求追加 structureInstances 或 logicComponents 字段，数组中的每组包含要高亮的格号。
-    void writeHighlightJson(std::ostream &responseJson, Position::Result &position, Position::Pool &positions, const std::string &highlight) const;
+    void writeHighlightJson(std::ostream &responseJson, Position::State &position, Position::Pool &positions, const std::string &highlight) const;
     // 生成搜索进度 JSON，写到 moves 数组结束。发布时再补 paused 字段和最后的右花括号。
     std::string searchUpdateJsonPrefix(const SearchTask &task) const;
     // 向该招法的 JSON 对象追加各数字结局的估值（branches）和各搜索深度的估值（history）。
     void writeMoveDetailsJson(std::ostream &responseJson, const SuggestResult::Details &details, ObservedBoard::CellId cell) const;
 
     // 读取概率求解器的计算顺序。algo 字段接受 auto 或 autoSA。
-    bool parseOrderAlgo(const std::vector<FormField> &fields, ShapeSolverConfig::Order &algo);
+    bool parsePositionConfig(const std::vector<FormField> &fields, Position::Config &config);
     // 读取从模板目录开头取多少个模板，以及启用长期风险时计入多少个事件。失败时把错误 JSON 写入 response。
     bool parseFiftyFifty(const std::vector<FormField> &fields, Config &config, std::string &response);
     // 从表单读取暴力接管、Anytime 和 50-50 设置。失败时把错误 JSON 写入 response。

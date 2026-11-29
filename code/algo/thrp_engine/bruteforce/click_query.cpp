@@ -1,28 +1,24 @@
 #include "algo/thrp_engine/bruteforce/click_query.h"
 
 #include <algorithm>
+#include <cstring>
 
 #include "algo/thrp_engine/dom/dom.h"
 
 namespace mss {
 
-std::size_t ThrPClickQuery::Cache::Hash::operator()(const Key &key) const {
-    std::uint64_t revealed = key.revealed.word(0) ^ (key.revealed.word(1) * 0x9e3779b97f4a7c15ULL);
-    std::uint64_t flags = key.flags.word(0) ^ (key.flags.word(1) * 0xd1b54a32d192ed03ULL);
-    if constexpr (ThrPCells::kWordCount == 4) {
-        revealed ^= (key.revealed.word(2) * 0xbf58476d1ce4e5b9ULL) ^ (key.revealed.word(3) * 0x94d049bb133111ebULL);
-        flags ^= (key.flags.word(2) * 0x94d049bb133111ebULL) ^ (key.flags.word(3) * 0xbf58476d1ce4e5b9ULL);
-    }
-    return splitmix64(revealed ^ splitmix64(flags ^ key.layout));
+template <int Words> std::size_t ThrPClickQuery<Words>::Cache::Hash::operator()(const Key &key) const {
+    const U128 hash = key.view.hash();
+    return splitmix64(hash.lo ^ splitmix64(hash.hi ^ key.layout));
 }
 
-void ThrPClickQuery::Cache::clear(const vector<ThrPStrategyBoard> &boards, span<const ThrPCells> regions) {
+template <int Words> void ThrPClickQuery<Words>::Cache::clear(const vector<ThrPStrategyBoard<Words>> &boards, span<const ThrPCells<Words>> regions) {
     queried = 0;
     distances.clear();
     regionDistances.clear();
     regionIds.size = 0;
     estimateIndex.clear();
-    estimates.size = 0;
+    estimates.size = chordCosts.data.size = 0;
     planPool.clear();
     plans.resize(boards.size);
     for (std::size_t i = 0; i < boards.size; ++i) plans[i] = {Coverage::Untried, {0, 0}};
@@ -30,7 +26,7 @@ void ThrPClickQuery::Cache::clear(const vector<ThrPStrategyBoard> &boards, span<
     regionIds.resize(boards.size * regions.size);
     for (int region = 0; region < regions.size; ++region) {
         for (int id = 0; id < (int)boards.size; ++id) {
-            const ThrPCells local = boards[id].mines & regions[region];
+            const ThrPCells<Words> local = boards[id].mines & regions[region];
             int previous = 0;
             while (previous < id && (boards[previous].mines & regions[region]) != local) ++previous;
             const int index = id * regions.size + region;
@@ -39,45 +35,78 @@ void ThrPClickQuery::Cache::clear(const vector<ThrPStrategyBoard> &boards, span<
     }
 }
 
-void ThrPClickQuery::estimate(Cache &cache, int id, const ThrPStrategyBoard &layout, const ThrPView &view, int remaining,
+template <int Words> void ThrPClickQuery<Words>::estimate(const ThrPGeometry<Words> &geometry, Cache &cache, int id, const ThrPStrategyBoard<Words> &layout, const ThrPView<Words> &view, int remaining,
                              bool skipRootOptimum, Estimate &result) {
-    const ThrPClickPlans::Result &entry = cache.plans[id];
+    const typename ThrPClickPlans<Words>::Result &entry = cache.plans[id];
     result.coverage = entry.regions.count && !(skipRootOptimum && entry.coverage == Coverage::RootOptimum) ? entry.coverage : Coverage::Unavailable;
     if (result.coverage == Coverage::Unavailable) return;
-    const Cache::Key key{view.revealed, view.flags, id};
+    const typename Cache::Key key{view, id};
     const std::uint32_t *known = cache.estimateIndex.find(key);
-    // 同一盘面在给定剩余点击数下能采用的单击、双击会变。
-    if (known && cache.estimates[*known].remaining == remaining) {
-        result.moves = cache.estimates[*known].moves;
+    typename Cache::CachedEstimate *cached = known ? &cache.estimates[*known] : nullptr;
+    vectorPool<std::uint16_t> &chordCosts = cache.chordCosts;
+    if (cached) {
+        result.moves.chordMask = cached->chordMask;
+        const vectorPool<std::uint16_t>::vector part = cached->chordCosts;
+        if (part.count)
+            std::memcpy(result.moves.chordCosts, chordCosts.data.data + part.offset, part.count * sizeof(std::uint16_t));
+        if (cached->remaining == remaining) {
+            result.moves.opens = cached->opens;
+            result.moves.bestChords = cached->bestChords;
+            return;
+        }
+    }
+
+    ThrPClickPlans<Words>().estimate(geometry, layout, view, entry, cache.planPool, remaining, result.moves, cached != nullptr);
+    if (cached) {
+        // 余击下界只影响最优动作，当前局面的双击代价切片继续复用。
+        cached->opens = result.moves.opens;
+        cached->bestChords = result.moves.bestChords;
+        cached->remaining = remaining;
         return;
     }
-    ThrPClickPlans().estimate(layout, view, entry, cache.planPool, remaining, result.moves);
-    if (known) cache.estimates[*known] = {result.moves, remaining};
-    else if (cache.estimates.size < (1U << 18)) {
-        cache.estimateIndex.emplace(key, cache.estimates.size);
-        cache.estimates.push_back({result.moves, remaining});
+
+    // 按实际分配的容量计入索引、记录和代价池，扩容接口也计入尚未释放的旧缓冲。
+    constexpr std::uint64_t estimateBudget = 96ULL * 1024 * 1024;
+    std::uint64_t memoryLeft = estimateBudget - cache.estimateIndex.allocatedBytes()
+        - cache.estimates.allocatedBytes() - chordCosts.data.allocatedBytes();
+    const std::size_t index = cache.estimates.size;
+    const std::size_t count = result.moves.chordMask.popcount();
+    const vectorPool<std::uint16_t>::vector part{chordCosts.data.size, count};
+    if (!cache.estimates.push_back({result.moves.opens, result.moves.bestChords, result.moves.chordMask, part, remaining}, memoryLeft)) return;
+    if (!chordCosts.data.resize(part.offset + part.count, memoryLeft) || !cache.estimateIndex.emplace(key, index, memoryLeft)) {
+        cache.estimates.size = index;
+        chordCosts.pop_back(part);
+        return;
     }
+    if (part.count)
+        std::memcpy(chordCosts.data.data + part.offset, result.moves.chordCosts, part.count * sizeof(std::uint16_t));
 }
 
-ThrPClickQuery::Bound ThrPClickQuery::bound(const Estimate &estimate, const ThrPMove &move, bool opensCenter, int remaining, int rootMinimum) {
+template <int Words> ThrPClickQuery<Words>::Bound ThrPClickQuery<Words>::bound(const Estimate &estimate, const ThrPMove &move, int remaining, int rootMinimum) {
     if (estimate.coverage == Coverage::Unavailable) return {remaining, false};
-    const bool chord = move.kind == ThrPMove::Kind::Chord;
-    const bool optimalOpen = opensCenter && estimate.moves.opens.test(move.cell);
     int clicks = remaining;
-    if (opensCenter && !optimalOpen) ++clicks;
-    if (chord) clicks = std::max(clicks, (int)estimate.moves.chords[move.cell]);
-    if (estimate.coverage == Coverage::Complete) return {clicks, move.kind == ThrPMove::Kind::Open || (chord && !opensCenter)};
+    bool exact;
+    if (move.kind == ThrPMove::Kind::Open) {
+        exact = estimate.moves.opens.test(move.cell);
+        clicks += !exact;
+    } else if (move.kind == ThrPMove::Kind::Chord) {
+        clicks = std::max<int>(clicks, estimate.moves.chordCost(move.cell));
+        exact = estimate.moves.bestChords.test(move.cell);
+    } else if (move.kind == ThrPMove::Kind::OpenAndChord) {
+        clicks += !estimate.moves.opens.test(move.cell);
+        clicks = std::max<int>(clicks, estimate.moves.chordCost(move.cell));
+        exact = false;
+    } else return {remaining, false};
+    if (estimate.coverage == Coverage::Complete) return {clicks, move.kind != ThrPMove::Kind::OpenAndChord};
     // 已有方案按下界完成，且能以这一击开头，就已求出走完这一击的最少余击。
-    const bool exact = move.kind == ThrPMove::Kind::Open ? optimalOpen
-        : chord && !opensCenter && estimate.moves.bestChords.test(move.cell);
     return {std::min(clicks, rootMinimum + 1), exact};
 }
 
-int ThrPClickQuery::minimum(Cache &cache, int id, const ThrPStrategyBoard &layout, const Request &request, const Root &root) {
-    ThrPClickPlans::Result &plans = cache.plans[id];
-    const ThrPView &view = request.view;
+template <int Words> int ThrPClickQuery<Words>::minimum(const ThrPGeometry<Words> &geometry, Cache &cache, int id, const ThrPStrategyBoard<Words> &layout, const Request &request, const Root &root) {
+    typename ThrPClickPlans<Words>::Result &plans = cache.plans[id];
+    const ThrPView<Words> &view = request.view;
     const int budget = request.budget;
-    const Cache::Key key{view.revealed, view.flags, id};
+    const typename Cache::Key key{view, id};
     int *known = cache.distances.find(key);
     if (known) {
         if (*known >= 0) return *known <= budget ? *known : overBudget;
@@ -93,37 +122,41 @@ int ThrPClickQuery::minimum(Cache &cache, int id, const ThrPStrategyBoard &layou
     }
 
     if (plans.coverage == Coverage::Untried)
-        plans = ThrPClickPlans().build(layout, root.view, root.minimum, root.budget, cache.planPool);
+        plans = ThrPClickPlans<Words>().build(geometry, layout, root.view, root.minimum, root.budget, cache.planPool);
     if (plans.coverage == Coverage::Complete) {
-        const int distance = ThrPClickPlans().minimum(layout, view, plans, cache.planPool, budget);
+        const int distance = ThrPClickPlans<Words>().minimum(geometry, layout, view, plans, cache.planPool, budget);
         *known = distance == overBudget ? -budget - 1 : distance;
         return distance;
     }
-    const int distance = root.regions.size > 1 ? regionMinimum(cache, id, layout.mines, view, root.regions)
-        : ThrPDom().minimum(layout.mines, view, 2 * ThrPBoard::cells).clicks;
+    const int distance = root.regions.size > 1 ? regionMinimum(geometry, cache, id, layout.mines, view, root.regions)
+        : ThrPDom().minimum(geometry, layout.mines, view, 2 * geometry.board.cells).clicks;
     *known = distance;
     return distance <= budget ? distance : overBudget;
 }
 
-int ThrPClickQuery::regionMinimum(Cache &cache, int id, const ThrPCells &mines, const ThrPView &view, span<const ThrPCells> regions) {
-    constexpr int cells = ThrPBoard::cells;
-    const ThrPCells safe = ThrPCells(cells) & ~mines;
-    const ThrPCells covered = safe & ~view.revealed;
+template <int Words> int ThrPClickQuery<Words>::regionMinimum(const ThrPGeometry<Words> &geometry, Cache &cache, int id, const ThrPCells<Words> &mines, const ThrPView<Words> &view, span<const ThrPCells<Words>> regions) {
+    const int cells = geometry.board.cells;
+    const ThrPCells<Words> safe = ThrPCells<Words>(cells) & ~mines;
+    const ThrPCells<Words> covered = safe & ~view.revealed;
     int total = 0;
     for (int i = 0; i < regions.size; ++i) {
-        const ThrPCells &region = regions[i];
+        const ThrPCells<Words> &region = regions[i];
         if (!(region & covered).any()) continue;
-        const Cache::Key key{view.revealed & region, view.flags & region, cache.regionIds[id * regions.size + i]};
+        const typename Cache::Key key{{view.revealed & region, view.flags & region}, cache.regionIds[id * regions.size + i]};
         if (const int *known = cache.regionDistances.find(key)) total += *known;
         else {
             // 区外安全格视为已开，区域内的可用动作和旗费保持原样。
-            const ThrPView local{key.revealed | (safe & ~region), key.flags};
-            const int clicks = ThrPDom().minimum(mines, local, 2 * cells).clicks;
+            const ThrPView<Words> local{key.view.revealed | (safe & ~region), key.view.flags};
+            const int clicks = ThrPDom().minimum(geometry, mines, local, 2 * cells).clicks;
             cache.regionDistances.emplace(key, clicks);
             total += clicks;
         }
     }
     return total;
 }
+
+template struct ThrPClickQuery<2>;
+template struct ThrPClickQuery<4>;
+template struct ThrPClickQuery<8>;
 
 } // 命名空间 mss

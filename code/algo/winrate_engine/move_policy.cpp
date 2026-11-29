@@ -17,10 +17,7 @@ void MovePolicy::Config::hash(U128Hasher &hasher) const {
     hasher.mix(brute ? brute->limit : 0);
     if (brute) brute->config.hash(hasher);
     if (algorithm == Algorithm::LowRisk) return;
-    guess->selection.hash(hasher);
-    hasher.mix(guess->longTermRisk);
-    guess->fiftyFifty.hash(hasher, guess->longTermRisk);
-    guess->exchange.hash(hasher);
+    guess->fiftyFifty.hash(hasher);
     guess->anytime->hash(hasher);
 }
 
@@ -29,7 +26,6 @@ struct MovePolicy::Workspace {
     vector<ObservedBoard::CellId> detected;
     Selection::Result selected;
     Grid<long double> longTermRisk;
-    SuggestResult::Details details;
 };
 
 __declspec(noinline) MovePolicy::Workspace &MovePolicy::getWorkspace() {
@@ -37,31 +33,50 @@ __declspec(noinline) MovePolicy::Workspace &MovePolicy::getWorkspace() {
     return workspace;
 }
 
-SuggestResult MovePolicy::suggest(Position::Result &position, Position::Pool &positions, const Config &config,
-                                  Suggest::Pool &suggestions, int remainingSafe) {
-    AnytimeSearch::Result search;
-    return suggest<false>(position, positions, config, suggestions, remainingSafe, {}, search, getWorkspace().details);
+SuggestResult MovePolicy::suggest(Position::State &position, Position::Pool &positions, const Config &config,
+                                  Suggest::Pool &suggestions, bool useCache) {
+    if (position.remainingSafe() == 0) return {};
+    bool basicSafe = false;
+    if (useCache) position.basic.safeCells([&](ObservedBoard::CellId) { basicSafe = true; });
+    if (!useCache || basicSafe) return suggest<false>(position, positions, config, suggestions, {}, nullptr, nullptr);
+
+    const ObservedBoard::Result &board = position.board;
+    U128Hasher hasher;
+    hasher.mix(board.cells.rows(), board.cells.cols(), board.totalMines);
+    hasher.mixBytes(board.cells[0], (std::size_t) board.cells.rows() * board.cells.cols());
+    position.config().hash(hasher);
+    config.hash(hasher);
+    const U128 key = hasher.finalize();
+    if (const Suggest::Pool::Entry *cached = suggestions.cache.find(key)) {
+        SuggestResult result(cached->engine, cached->reason);
+        result.suggest.push_back(cached->cell);
+        return result;
+    }
+    SuggestResult result = suggest<false>(position, positions, config, suggestions, {}, nullptr, nullptr);
+    if (result.reason != SuggestResult::Reason::Safe && result.reason != SuggestResult::Reason::Finished)
+        suggestions.cache.emplace(key, {result.suggest[0], result.engine, result.reason});
+    return result;
 }
 
-SuggestResult MovePolicy::suggest(Position::Result &position, Position::Pool &positions, const Config &config,
+SuggestResult MovePolicy::suggest(Position::State &position, Position::Pool &positions, const Config &config,
                                   Suggest::Pool &suggestions, const vector<ObservedBoard::CellId> &requested,
                                   AnytimeSearch::Result &search, SuggestResult::Details &details) {
-    return suggest<true>(position, positions, config, suggestions, 0, requested, search, details);
+    return suggest<true>(position, positions, config, suggestions, requested, &search, &details);
 }
 
 template <bool Details>
-SuggestResult MovePolicy::suggest(Position::Result &position, Position::Pool &positions, const Config &config,
-                                  Suggest::Pool &suggestions, int remainingSafe, const vector<ObservedBoard::CellId> &requested,
-                                  AnytimeSearch::Result &search, SuggestResult::Details &details) {
+SuggestResult MovePolicy::suggest(Position::State &position, Position::Pool &positions, const Config &config,
+                                  Suggest::Pool &suggestions, const vector<ObservedBoard::CellId> &requested,
+                                  AnytimeSearch::Result *search, SuggestResult::Details *details) {
     using CellId = ObservedBoard::CellId;
     const ObservedBoard::Result &board = position.board;
     const Basic::Result &basic = position.basic;
     const bool specified = requested.size != 0;
-    if constexpr (Details) details.clear();
+    if constexpr (Details) details->clear();
     AnytimeSearch::Pool &searchPool = suggestions.anytime;
     auto resetSearch = [&]() {
         searchPool.clear(positions);
-        if constexpr (Details) search = {};
+        if constexpr (Details) *search = AnytimeSearch::Result(position.remainingSafe());
     };
     SuggestResult safe(SuggestResult::Engine::Safe, SuggestResult::Reason::Safe);
     auto addSafe = [&](CellId cell) {
@@ -69,7 +84,7 @@ SuggestResult MovePolicy::suggest(Position::Result &position, Position::Pool &po
         safe.suggest.push_back(cell);
     };
     basic.safeCells(addSafe);
-    if (safe.suggest.size != 0) {
+    if (!Details && safe.suggest.size != 0) {
         resetSearch();
         return safe;
     }
@@ -82,16 +97,21 @@ SuggestResult MovePolicy::suggest(Position::Result &position, Position::Pool &po
     });
     if (basic.unknownSum != 0 && tMine == 0.0L) basic.tCells(addSafe);
     if (safe.suggest.size != 0) {
+        if constexpr (Details) {
+            std::sort(safe.suggest.data, safe.suggest.data + safe.suggest.size);
+            for (int i = 0; i < (int)safe.suggest.size; ++i) safe.candidates[i].cell = safe.suggest[i];
+        }
         resetSearch();
         return safe;
     }
 
-    if constexpr (Details) {
-        remainingSafe = board.cells.rows() * board.cells.cols() - board.totalMines;
-        for (int row = 0; row < board.cells.rows(); ++row) for (int col = 0; col < board.cells.cols(); ++col)
-            remainingSafe -= ObservedBoard().isNumber(board.cells[row][col]);
-    }
-    if (remainingSafe == 0) {
+    if constexpr (Details)
+        for (int i = 0; i < (int)requested.size; ++i)
+            if (Probability().mineProbability(probability.boxes, probabilities, requested[i], board, basic, position.structure) == 1.0L) {
+                resetSearch();
+                return {SuggestResult::Engine::None, SuggestResult::Reason::TargetMine};
+            }
+    if (position.remainingSafe() == 0) {
         resetSearch();
         return {};
     }
@@ -122,12 +142,13 @@ SuggestResult MovePolicy::suggest(Position::Result &position, Position::Pool &po
 
     Workspace &workspace = getWorkspace();
     const Config::Guess &guess = *config.guess;
+    const AnytimeSearch::Config &anytime = *guess.anytime;
     const FiftyFifty::Config &fiftyFifty = guess.fiftyFifty;
     FiftyFifty::Pool &fiftyPool = suggestions.fiftyFifty;
     TemplateLongTermRisk::Result &risk = workspace.risk;
     vector<CellId> &detected = workspace.detected;
     Grid<long double> &longTermRisk = workspace.longTermRisk;
-    const Selection::Config selection{guess.selection, specified ? Selection::Exchange{} : guess.exchange};
+    const Selection::Config selection{anytime.selection.filter, specified ? Selection::Exchange{} : anytime.selection.exchange};
     const FiftyFiftyKind semi = specified ? FiftyFiftyKind::None :
         FiftyFifty().detect(detected, position, probability, probabilities, fiftyFifty, fiftyPool);
 
@@ -135,7 +156,7 @@ SuggestResult MovePolicy::suggest(Position::Result &position, Position::Pool &po
                                          semi == FiftyFiftyKind::Semi ? SuggestResult::Reason::Semi : SuggestResult::Reason::ScoreWins;
     const vector<CellId> &candidates = semi != FiftyFiftyKind::None ? detected : requested;
 
-    const bool compensate = guess.longTermRisk && semi == FiftyFiftyKind::None;
+    const bool compensate = fiftyFifty.eventLimit != nullptr && semi == FiftyFiftyKind::None;
     const Grid<long double> *influences = compensate && !specified ? &longTermRisk : nullptr;
     const FiftyFiftyData::Pool *templates = compensate
         ? &FiftyFifty().prepareRisk(risk, position, positions, probability, probabilities, fiftyFifty, fiftyPool,
@@ -153,13 +174,12 @@ SuggestResult MovePolicy::suggest(Position::Result &position, Position::Pool &po
             longTermRisk[row][col] = TemplateLongTermRisk().influence(candidate.cell, risk, position, positions, probability, probabilities, *templates).compensation;
         }
 
-    const AnytimeSearch::Config &anytime = *guess.anytime;
     AnytimeSearch::Result searched = Details
-        ? AnytimeSearch().analyze(position, positions, probability, selected, longTermRisk, remainingSafe, anytime, searchPool, details)
-        : AnytimeSearch().analyze(position, positions, probability, selected, longTermRisk, remainingSafe, anytime, searchPool);
+        ? AnytimeSearch().analyze(position, positions, probability, selected, longTermRisk, anytime, searchPool, *details)
+        : AnytimeSearch().analyze(position, positions, probability, selected, longTermRisk, anytime, searchPool);
     if (semi != FiftyFiftyKind::None) searched.reason = reason;
     SuggestResult result = searched.snapshot(searchPool);
-    if constexpr (Details) search = searched;
+    if constexpr (Details) *search = searched;
     else searchPool.clear(positions);
     return result;
 }

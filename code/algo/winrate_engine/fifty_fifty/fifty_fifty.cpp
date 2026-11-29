@@ -16,12 +16,12 @@ const FiftyFiftyData::Pool &FiftyFifty::prepareTemplates(Pool &pool, int prefix)
     return pool.templates;
 }
 
-FiftyFiftyKind FiftyFifty::detect(vector<ObservedBoard::CellId> &cells, const Position::Result &position, const Position::ProbabilityResult &probability,
+FiftyFiftyKind FiftyFifty::detect(vector<ObservedBoard::CellId> &cells, const Position::State &position, const Position::ProbabilityResult &probability,
                                  const Probability::Pool &probabilities, const Config &config, Pool &pool) {
     return TemplateSemi().detect(cells, position, probability, probabilities, prepareTemplates(pool, config.prefix));
 }
 
-const FiftyFiftyData::Pool &FiftyFifty::prepareRisk(TemplateLongTermRisk::Result &result, Position::Result &position, Position::Pool &positions,
+const FiftyFiftyData::Pool &FiftyFifty::prepareRisk(TemplateLongTermRisk::Result &result, Position::State &position, Position::Pool &positions,
                                                  const Position::ProbabilityResult &probability, Probability::Pool &probabilities,
                                                  const Config &config, Pool &pool, Grid<long double> *coarse) {
     const int prefix = config.prefix, eventLimit = *config.eventLimit;
