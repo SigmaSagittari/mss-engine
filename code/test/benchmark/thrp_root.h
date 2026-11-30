@@ -511,7 +511,10 @@ struct ThrPRoot {
         mss::assert_(!error, "无法创建采集目录");
         std::atomic<std::uint64_t> next(config.seed);
         std::thread *threads = new std::thread[config.workers - 1];
-        auto worker = [&](int threadId) { work(threadId, next, config, stop); };
+        auto worker = [&](int threadId) {
+            if (threadId != 0) mss::FloatingPoint().initializeThread();
+            work(threadId, next, config, stop);
+        };
         for (int i = 0; i < config.workers - 1; ++i) threads[i] = std::thread(worker, i + 1);
         worker(0);
         for (int i = 0; i < config.workers - 1; ++i) threads[i].join();

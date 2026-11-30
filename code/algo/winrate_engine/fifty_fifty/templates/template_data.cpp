@@ -31,7 +31,7 @@ struct FiftyFiftyData::Workspace {
     vector<Node> nodes;
 };
 
-MSS_NOINLINE FiftyFiftyData::Table &FiftyFiftyData::getTable() {
+FiftyFiftyData::Table &FiftyFiftyData::getTable() {
     static Table table;
     return table;
 }
@@ -51,7 +51,7 @@ const FiftyFiftyData::Compiled &FiftyFiftyData::get(int prefix) {
     return compile(table, prefix);
 }
 
-MSS_NOINLINE const FiftyFiftyData::Compiled &FiftyFiftyData::compile(Table &table, int prefix) {
+const FiftyFiftyData::Compiled &FiftyFiftyData::compile(Table &table, int prefix) {
     const std::lock_guard<std::mutex> lock(table.writer);
     if (const Compiled *entry = table.slots[prefix].load(std::memory_order_relaxed)) return *entry;
 

@@ -13,6 +13,7 @@
 #include <shellapi.h>
 #include <objbase.h>
 
+#include "core/compiler.h"
 #include "core/config.h"
 
 namespace mss::UI {
@@ -268,6 +269,7 @@ void HttpServer::run(bool openBrowser) {
                     DWORD sendTimeout = 1000;
                     setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, (const char *)&sendTimeout, sizeof(sendTimeout));
                     analysisStream = std::jthread([this, client](std::stop_token stop) {
+                        FloatingPoint().initializeThread();
                         std::chrono::steady_clock::time_point next = std::chrono::steady_clock::now();
                         while (!stop.stop_requested()) {
                             next += std::chrono::milliseconds(100);

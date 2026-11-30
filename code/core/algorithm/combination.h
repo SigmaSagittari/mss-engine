@@ -4,7 +4,7 @@
 
 namespace mss {
 
-// 二项式系数。通用入口复用逐行展开的 Pascal 三角缓存。
+// 二项式系数。通用入口复用带独立指数的阶乘与倒数缓存。
 struct Combination {
     // 前置条件：0 <= k <= n <= 9。
     long double chooseSmall(int n, int k) {
@@ -28,8 +28,8 @@ struct Combination {
 
   private:
     struct Table;
-    MSS_NOINLINE Table &getTable();
-    MSS_NOINLINE void extend(Table &table, int n);
+    Table &getTable();
+    void extend(Table &table, int n);
 };
 
 } // 命名空间 mss

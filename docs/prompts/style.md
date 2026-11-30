@@ -155,7 +155,7 @@ vector() : data(nullptr), size(0), capacity(0) {}
 
 - 模块通过普通成员函数 `getWorkspace()` 取得内部的 `Workspace&`。
 - 函数内以 `static thread_local Workspace` 持有并复用临时容器及已分配内存，避免重复申请和释放。
-- getter 定义使用 `MSS_NOINLINE`：把 TLS 寻址和初始化检查留在 getter 里，算法入口取得引用后使用普通地址。
+- 返回 `static thread_local` `Workspace` 或 `Pool` 引用的 getter 必须使用 `MSS_NOINLINE`，将线程局部寻址和初始化检查留在 getter 内。其他函数禁止使用该标注。
 - 公开算法接口省去工作区参数。完整工作区及内部辅助数据类型定义留在 `.cpp`；头文件保留必要的前置声明、getter 和算法函数声明。
 - 函数体内不得新建 STL 容器，也不得用自定义 `vector` 或局部结构体绕过。
 - 跨调用保留的数据由所属的结果、`Pool`、`Table` 或状态对象持有。
@@ -235,7 +235,7 @@ vector() : data(nullptr), size(0), capacity(0) {}
 ### Table
 
 - `Table` 是跨调用、跨局面、跨线程共享的进程级只读查表缓存。内容只由纯数学规则或编译期常量决定，与调用顺序无关。严禁保存盘面或对局状态。
-- 完整定义留在所属模块的 `.cpp`。模块通过私有的 `MSS_NOINLINE getTable()` 取得函数内进程级 `static Table` 的引用。公开 API 省去 `Table` 参数和类型。
+- 完整定义留在所属模块的 `.cpp`。模块通过私有的 `getTable()` 取得函数内进程级 `static Table` 的引用。公开 API 省去 `Table` 参数和类型。
 - 表只追加。已发布的分块禁止移动、覆盖或提前释放，已有引用在退程析构前一直有效。读者用 acquire 读取发布状态，命中时无锁。缺项时通过表自己的 `std::mutex` 串行扩容，持锁后二次检查，完整写入后用 release 发布。退程析构前应结束所有访问。
 - 按索引动态追加的表复用 [vector.h](../../code/core/datastructure/vector.h) 的 `extendableVector<T>`。该容器每个实例固定额外占用 32 个原子指针槽，仅用于进程级 `Table`。严禁用于普通局部容器、临时容器或高频创建的对象。
 
