@@ -225,7 +225,7 @@ void HttpServer::run(bool openBrowser) {
         }
         if (request.host != host) {
             sendResponse(client, 403, "text/plain; charset=utf-8", "Forbidden");
-        } else if (request.path == "/" || request.path == "/i18n.js" || request.path == "/state.js" || request.path == "/game.js" || request.path == "/view.js" || request.path == "/analysis.js" || request.path == "/anytime_search.js" || request.path == "/main.js" || request.path == "/znt.js" || request.path == "/znt_data.js" || request.path == "/style.css") {
+        } else if (request.path == "/" || request.path == "/i18n.js" || request.path == "/state.js" || request.path == "/api.js" || request.path == "/game.js" || request.path == "/view.js" || request.path == "/analysis.js" || request.path == "/anytime_search.js" || request.path == "/main.js" || request.path == "/znt.js" || request.path == "/znt_data.js" || request.path == "/style.css") {
             if (request.method != "GET") {
                 sendResponse(client, 405, "text/plain; charset=utf-8", "Method Not Allowed");
             } else {

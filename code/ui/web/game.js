@@ -47,34 +47,42 @@ function numberCells(minefield, state) {
 }
 
 function countThreeBV(state) {
-    const { numbers } = state;
+    const { cells, numbers } = state;
     const covered = new Uint8Array(numbers.length);
     const pending = [];
-    let count = 0;
+    let total = 0;
+    let solved = 0;
     // 每个零区计一次，零区边缘的数字格已随零区揭开。
     for (let cell = 0; cell < numbers.length; ++cell) {
         if (numbers[cell] !== "0" || covered[cell])
             continue;
-        ++count;
+        ++total;
+        let complete = true;
         covered[cell] = 1;
         pending.push(cell);
-        while (pending.length > 0)
-            for (const neighbor of neighbors(pending.pop(), state)) {
+        while (pending.length > 0) {
+            const zero = pending.pop();
+            if (cells[zero] !== "0") complete = false;
+            for (const neighbor of neighbors(zero, state)) {
                 if (covered[neighbor])
                     continue;
                 covered[neighbor] = 1;
                 if (numbers[neighbor] === "0")
                     pending.push(neighbor);
             }
+        }
+        if (complete) ++solved;
     }
     for (let cell = 0; cell < numbers.length; ++cell)
-        if (numbers[cell] !== "*" && !covered[cell])
-            ++count;
-    return count;
+        if (numbers[cell] !== "*" && !covered[cell]) {
+            ++total;
+            if (cells[cell] === numbers[cell]) ++solved;
+        }
+    return { solved, total };
 }
 
 function createPlayState(rows, cols, mines, generated) {
-    const state = { rows, cols, mines, cells: "?".repeat(rows * cols), clicks: 0, startedAt: null, firstMove: true, lost: false, won: false, lostCell: -1 };
+    const state = { rows, cols, mines, cells: "?".repeat(rows * cols), playerFlags: new Set(), clicks: 0, startedAt: null, firstMove: true, lost: false, won: false, lostCell: -1 };
     if (generated) {
         state.seed = generated.seed;
         state.minefield = generated.minefield;
@@ -86,18 +94,14 @@ function createPlayState(rows, cols, mines, generated) {
 
 async function generate(state, first) {
     const { rows, cols, mines } = state;
-    const { seed, nextSeed, minefield } = await post("/api/generate-board", { rows, cols, mines, first, seed: formatRngSeed(rng) });
+    const { seed, nextSeed, minefield } = await requestApi("/api/generate-board", { rows, cols, mines, first, seed: formatRngSeed(rng) });
     return { seed, nextSeed: parseRngSeed(nextSeed), minefield, numbers: numberCells(minefield, state) };
 }
 
 function revealLocally(cell) {
-    revealLocallyBatch([cell]);
-}
-
-function revealLocallyBatch(seedCells) {
     const cells = playState.cells.split("");
     playState.firstMove = false;
-    const pending = [...seedCells];
+    const pending = [cell];
     const visited = new Set();
     while (pending.length > 0) {
         const current = pending.pop();
@@ -117,7 +121,7 @@ function revealLocallyBatch(seedCells) {
         cells[current] = playState.numbers[current];
         if (cells[current] === "0")
             for (const neighbor of neighbors(current, playState))
-                if (cells[neighbor] === "?" && !flags.has(neighbor))
+                if (cells[neighbor] === "?" && !playState.playerFlags.has(neighbor))
                     pending.push(neighbor);
     }
     playState.cells = cells.join("");
@@ -129,22 +133,38 @@ function revealLocallyBatch(seedCells) {
         }
 }
 
-function showVictory(finishedAt) {
-    playState.finishedAt = finishedAt;
-    const seconds = Math.max(1, finishedAt - playState.startedAt) / 1000;
-    const threeBV = countThreeBV(playState);
-    const cls = playState.clicks;
-    setMessage(boardMessage, "victoryStats", "success", seconds.toFixed(3), threeBV, (threeBV / seconds).toFixed(2), cls, (100 * threeBV / cls).toFixed(2));
+async function showPlayResult() {
+    const state = playState;
+    const { rows, cols, mines, minefield, clicks, won, startedAt, finishedAt } = state;
+    const seconds = (finishedAt - startedAt) / 1000;
+    const { solved, total } = countThreeBV(state);
+    const threeBV = won ? total : `${solved} / ${total}`;
+    const speed = (solved / Math.max(seconds, 0.001)).toFixed(2);
+    const thrp = (100 * solved / clicks).toFixed(2);
+    const stats = `3BV ${threeBV}\n3BV/s ${speed}\nCLS ${clicks}\nThrP ${thrp}%`;
+    const show = (zini) => {
+        let details = `${stats}\nZini ${zini > 0 ? zini : "—"}`;
+        if (won) details += `\nZini/clicks ${zini > 0 ? (zini / clicks).toFixed(2) : "—"}`;
+        setMessage(boardMessage, "playResultStats", won ? "success" : "error", won ? "victory" : "lostMessage", seconds.toFixed(3), details);
+    };
+    if (!state.ziniRequest) {
+        show(null);
+        state.ziniRequest = requestApi("/api/zini", { rows, cols, mines, minefield }).then(({ zini }) => zini, (error) => {
+            console.error(error);
+            return null;
+        });
+    }
+    const zini = await state.ziniRequest;
+    if (mode === "play" && playState === state) show(zini);
 }
 
 function finishPlayMove() {
-    const finishedAt = performance.now();
+    const finished = playState.won || playState.lost;
+    if (finished) playState.finishedAt = performance.now();
     scheduleProbabilityUpdate(true);
     render();
-    if (playState.lost)
-        setMessage(boardMessage, "lostMessage", "error");
-    else if (playState.won)
-        showVictory(finishedAt);
+    if (finished)
+        showPlayResult();
     else
         setMessage(boardMessage, "");
 }
@@ -168,7 +188,7 @@ async function revealCell(cell) {
     }
     clearThrPResult();
     playState = { ...playState, startedAt, clicks: playState.clicks + 1 };
-    flags.delete(cell);
+    playState.playerFlags.delete(cell);
     revealLocally(cell);
     finishPlayMove();
 }
@@ -176,18 +196,18 @@ async function revealCell(cell) {
 function chord(cell) {
     const number = Number(playState.cells[cell]);
     const around = neighbors(cell, playState);
-    const flagCount = around.filter((next) => flags.has(next)).length;
+    const { playerFlags } = playState;
+    const flagCount = around.filter((next) => playerFlags.has(next)).length;
     if (flagCount !== number)
         return;
-    const targets = around.filter((next) => playState.cells[next] === "?" && !flags.has(next));
+    const targets = around.filter((next) => playState.cells[next] === "?" && !playerFlags.has(next));
     if (targets.length === 0)
         return;
     clearThrPResult();
     playState = { ...playState, clicks: playState.clicks + 1 };
     for (const target of targets) {
-        if (playState.cells[target] !== "?" || flags.has(target))
+        if (playState.cells[target] !== "?" || playerFlags.has(target))
             continue;
-        flags.delete(target);
         revealLocally(target);
         if (playState.lost || playState.won)
             break;
@@ -196,11 +216,9 @@ function chord(cell) {
 }
 
 function activatePlayCell(cell) {
-    if (operationBusy || cell < 0 || playState.lost || playState.won)
-        return;
     const value = playState.cells[cell];
     if (value === "?") {
-        if (!flags.has(cell))
+        if (!playState.playerFlags.has(cell))
             revealCell(cell);
     } else if (value >= "1" && value <= "8")
         chord(cell);
@@ -211,7 +229,7 @@ function toggleFlag(cell) {
     const state = activeState();
     if (mode === "play")
         state.startedAt ??= performance.now();
-    const playerFlags = mode === "play" ? flags : state.playerFlags;
+    const { playerFlags } = state;
     const wasFlagged = playerFlags.has(cell);
     if (wasFlagged)
         playerFlags.delete(cell);
@@ -228,14 +246,20 @@ function startNewGame(rows, cols, mines, seed = null, generated = null) {
     if (boardElement.contains(document.activeElement))
         document.activeElement.blur();
     playState = createPlayState(rows, cols, mines, generated);
-    mode = "play";
+    openPlay(mines / (rows * cols));
+}
+
+function openPlay(initialProbability) {
     clearThrPResult();
-    flags = new Set();
     boardPresses.clear();
+    mode = "play";
     hoveredCell = -1;
     scheduleProbabilityUpdate();
+    if (initialProbability !== undefined && probabilityPending)
+        probabilities = Array(playState.cells.length).fill(initialProbability);
     render();
-    setMessage(boardMessage, "");
+    if (playState.won || playState.lost) showPlayResult();
+    else setMessage(boardMessage, "");
 }
 
 async function playUntilNoSafe() {
@@ -246,7 +270,7 @@ async function playUntilNoSafe() {
         setMessage(boardMessage, "openedSafe", "success", 0);
         return;
     }
-    stopAnalysis();
+    search.clear();
     operationBusy = true;
     ++probabilityRevision;
     const highlight = highlightDisplay.value;
@@ -256,7 +280,7 @@ async function playUntilNoSafe() {
     try {
         const { nextSeed, ...generated } = needsBoard ? await generate(playState, 0) : {};
         const state = needsBoard ? { ...playState, ...generated } : playState;
-        const result = await post("/api/play-until-no-safe", {
+        const result = await requestApi("/api/play-until-no-safe", {
             rows: state.rows, cols: state.cols, mines: state.mines, cells: state.cells,
             minefield: state.minefield, algo: shapeAlgo.value, includeProbabilities: probabilityDisplay.checked, highlight
         });
@@ -268,9 +292,10 @@ async function playUntilNoSafe() {
         playState = { ...state, rows: result.rows, cols: result.cols, mines: result.mines, minefield: result.minefield, cells: result.cells, clicks: state.clicks + opened, lost: result.lost, won: result.won, firstMove: state.firstMove && opened === 0 };
         if (opened > 0)
             playState.startedAt = startedAt;
-        for (const cell of flags)
+        if (result.won || result.lost) playState.finishedAt = finishedAt;
+        for (const cell of playState.playerFlags)
             if (result.cells[cell] !== "?") {
-                flags.delete(cell);
+                playState.playerFlags.delete(cell);
                 ++playState.clicks;
             }
         if (highlight) showHighlight(result[highlight]);
@@ -278,8 +303,8 @@ async function playUntilNoSafe() {
         probabilityPending = false;
         probabilities = result.probabilities ?? null;
         candidateCount = result.candidateCount ?? "";
-        if (result.won)
-            showVictory(finishedAt);
+        if (result.won || result.lost)
+            showPlayResult();
         else
             setMessage(boardMessage, "openedSafe", "success", opened);
     } catch (error) {

@@ -7,6 +7,18 @@ longPressDuration.addEventListener("change", () => {
         longPressDuration.value = longPressDuration.defaultValue;
 });
 
+function cellFromTarget(target) {
+    const button = target?.closest(".cell");
+    return button ? Number(button.dataset.cell) : -1;
+}
+
+function selectAnalysisCell(cell) {
+    if (mode !== "analysis" || hoveredCell === cell) return;
+    if (hoveredCell >= 0) boardElement.children[hoveredCell].classList.remove("hovered");
+    hoveredCell = cell;
+    if (hoveredCell >= 0) boardElement.children[hoveredCell].classList.add("hovered");
+}
+
 function activateBoardCell(cell, flag = false) {
     if (cell < 0 || operationBusy || (mode === "play" && (playState.lost || playState.won)))
         return;
@@ -80,18 +92,11 @@ function paintBoardPress(press, event) {
         press.y = clientY;
     }
 
-    const previous = analysisState.cells;
+    const firstEdit = analysisState.cells === press.before;
     const flagCount = analysisState.playerFlags.size;
-    const changed = editAnalysisCells(targets, press.brush);
+    const changed = editAnalysisCells(targets, press.brush, firstEdit);
     if (!changed.length) return;
-    if (previous.replaceAll("G", "?") !== analysisState.cells.replaceAll("G", "?"))
-        ++probabilityRevision;
-    if (previous === press.before) {
-        ++detailRequest;
-        clearThrPResult();
-        stopAnalysis();
-        render();
-    } else if (flagCount !== analysisState.playerFlags.size)
+    if (firstEdit || flagCount !== analysisState.playerFlags.size)
         render();
     else
         for (const cell of changed)
@@ -142,6 +147,16 @@ function finishBoardPress(event) {
     activateBoardCell(cell, event.timeStamp >= press.flagAt);
 }
 
+boardElement.addEventListener("mouseenter", event => {
+    const cell = cellFromTarget(event.target);
+    if (cell >= 0) selectAnalysisCell(cell);
+}, true);
+boardElement.addEventListener("mouseleave", event => {
+    if (cellFromTarget(event.target) === hoveredCell) selectAnalysisCell(-1);
+}, true);
+boardElement.addEventListener("contextmenu", event => {
+    if (cellFromTarget(event.target) >= 0) event.preventDefault();
+});
 boardElement.addEventListener("pointerdown", beginBoardPress);
 document.addEventListener("pointerup", finishBoardPress);
 document.addEventListener("pointermove", (event) => {
@@ -201,17 +216,21 @@ let playDifficulty = difficulty.value;
 let effDifficulty = playDifficulty;
 effDom.checked = effDifficulty === "beginner";
 let effActive = false;
-let effThreshold = "";
 let effGeneration = null;
 
 function updateGameForm() {
+    const busy = !!effGeneration;
     customSettings.hidden = difficulty.value !== "custom";
-    customSettings.disabled = customSettings.hidden || !!effGeneration;
+    customSettings.disabled = customSettings.hidden || busy;
     minesInput.max = Math.max(0, rowsInput.valueAsNumber * colsInput.valueAsNumber - 1);
+    for (const control of [difficulty, effInput, rngSeedInput, newForm.querySelector('[type="submit"]')])
+        control.disabled = busy;
+    reuseSeed.disabled = busy || !playState.seed;
+    effDom.disabled = busy || !customSettings.hidden;
 }
 
 function updateEffInputFeedback() {
-    effInput.setCustomValidity(effThreshold && !(effInput.valueAsNumber > 0) ? tr("invalidEffInput") : "");
+    effInput.setCustomValidity(effInput.value && !(effInput.valueAsNumber > 0) ? tr("invalidEffInput") : "");
     effInfo.hidden = effDifficulty === "custom";
     effWarning.hidden = !(effInput.valueAsNumber > effDefaults[effDifficulty]);
 }
@@ -221,12 +240,10 @@ function updateEffForm() {
         effDifficulty = difficulty.value;
         effDom.checked = effDifficulty === "beginner";
         effActive = false;
-        effThreshold = "";
+        effInput.value = "";
     }
-    effInput.value = effThreshold;
     effInput.placeholder = effActive ? tr("noEffLimit") : effDefaults[effDifficulty] ?? tr("noEffLimit");
     effInput.classList.toggle("eff-inactive", !effActive);
-    effDom.disabled = effDifficulty === "custom" || !!effGeneration;
     updateEffInputFeedback();
 }
 
@@ -237,7 +254,6 @@ function showNewGame() {
     colsInput.value = cols;
     minesInput.value = mines;
     rngSeedInput.value = "";
-    reuseSeed.disabled = !playState.seed;
     setLocalizedText(effProgress);
     updateGameForm();
     updateEffForm();
@@ -248,11 +264,6 @@ function showNewGame() {
 function setGeneration(controller) {
     effGeneration?.abort();
     effGeneration = controller;
-    const busy = !!controller;
-    for (const control of [difficulty, effInput, rngSeedInput, newForm.querySelector('[type="submit"]')])
-        control.disabled = busy;
-    reuseSeed.disabled = busy || !playState.seed;
-    effDom.disabled = busy || effDifficulty === "custom";
     updateGameForm();
 }
 
@@ -268,9 +279,9 @@ async function generateNewGame(size, level, seed, threshold, dom) {
     showProgress();
     const [rows, cols, mines] = size;
     try {
-        await pauseSearch();
+        await search.pause();
         while (newDialog.open && !controller.signal.aborted) {
-            const result = await post("/api/eff-board", { rows, cols, mines, znt: threshold, seed: nextSeed, difficulty: level, dom }, controller.signal);
+            const result = await requestApi("/api/eff-board", { rows, cols, mines, znt: threshold, seed: nextSeed, difficulty: level, dom }, { signal: controller.signal });
             if (!newDialog.open || controller.signal.aborted) return;
             attempts += result.attempts;
             domCalls += result.domCalls;
@@ -310,13 +321,10 @@ difficulty.addEventListener("change", () => {
 effInput.addEventListener("focus", () => {
     if (effActive) return;
     effActive = true;
-    effThreshold = effDefaults[effDifficulty]?.toString() ?? "";
+    effInput.value = effDefaults[effDifficulty] ?? "";
     updateEffForm();
 });
-effInput.addEventListener("input", () => {
-    effThreshold = effInput.value;
-    updateEffInputFeedback();
-});
+effInput.addEventListener("input", updateEffInputFeedback);
 document.getElementById("open-znt").addEventListener("click", () => {
     showZntDistribution(effDifficulty, effWarning.hidden ? undefined : effInput.valueAsNumber);
 });
@@ -331,8 +339,8 @@ newForm.addEventListener("submit", event => {
     const level = difficulty.value;
     const size = presets[level] || [rowsInput.valueAsNumber, colsInput.valueAsNumber, minesInput.valueAsNumber];
     const seed = parseRngSeed(rngSeedInput.value);
-    if (effThreshold)
-        return generateNewGame(size, level, seed, effThreshold, effDom.checked);
+    if (effInput.value)
+        return generateNewGame(size, level, seed, effInput.value, effDom.checked);
     newDialog.close();
     playDifficulty = level;
     startNewGame(...size, seed);
@@ -342,7 +350,7 @@ const language = document.getElementById("language");
 language.addEventListener("change", () => {
     applyLanguage(language.value);
     updateEffForm();
-    if (thrpResult) showThrPResult(thrpResult);
+    if (!thrpResultPanel.hidden) renderThrPResult();
     render();
 });
 applyLanguage(language.value);
@@ -370,7 +378,7 @@ document.getElementById("export-json").addEventListener("click", () => {
     setLocalizedText(boardExportStatus, "selectedJson");
 });
 document.getElementById("export-davidnhill").addEventListener("click", () => {
-    const board = JSON.parse(currentBoardString());
+    const board = boardSnapshot(activeState());
     const lines = [`${board.cols}x${board.rows}x${board.mines}`];
     for (let row = 0; row < board.rows; ++row)
         lines.push(board.cells.slice(row * board.cols, (row + 1) * board.cols).replace(/[?MSG]/g, "H"));
@@ -410,14 +418,7 @@ function importBoardString(text) {
         if (value !== "?" && value !== "M" && value !== "S" && value !== "G" && !(value >= "0" && value <= "8"))
             throw new UiError("invalidCellState");
     }
-    clearThrPResult();
-    boardPresses.clear();
-    analysisState = { rows: board.rows, cols: board.cols, mines: board.mines, cells: board.cells, clicks: null, playerFlags: new Set() };
-    hoveredCell = -1;
-    analysisBrush = null;
-    scheduleProbabilityUpdate();
-    render();
-    setMessage(boardMessage, "importedBoard", "success");
+    openAnalysis({ rows: board.rows, cols: board.cols, mines: board.mines, cells: board.cells, clicks: null, playerFlags: new Set() }, "importedBoard");
 }
 
 importBoardStringButton.addEventListener("click", () => {
@@ -445,9 +446,10 @@ document.addEventListener("paste", (event) => {
     }
 });
 window.addEventListener("resize", render);
-probabilityDisplay.addEventListener("change", () => {
+for (const input of [probabilityDisplay, shapeAlgo]) input.addEventListener("change", () => {
     clearThrPResult();
     scheduleProbabilityUpdate(true);
+    if (input === shapeAlgo && mode === "analysis" && selectedCell >= 0) requestDetail(selectedCell);
     render();
 });
 highlightDisplay.addEventListener("change", async () => {
@@ -462,12 +464,6 @@ highlightDisplay.addEventListener("change", async () => {
         if (highlight === highlightDisplay.value && state === activeState()) setErrorMessage(boardMessage, error);
     }
 });
-shapeAlgo.addEventListener("change", () => {
-    clearThrPResult();
-    scheduleProbabilityUpdate(true);
-    if (mode === "analysis" && selectedCell >= 0) requestDetail(selectedCell);
-    render();
-});
 function updatePolicySettings() {
     document.getElementById("brute-settings").hidden = !bruteEnabled.checked;
     document.getElementById("endgame-max-threads-row").hidden = !endgameMultithread.checked;
@@ -476,7 +472,7 @@ function updatePolicySettings() {
 }
 cellSizeSetting.addEventListener("change", render);
 for (const input of [templatePrefix, ltrEventLimit, policyNodeBudget, bruteEnabled, endgameCandidateLimit, endgameCheckAllMoves, endgameMultithread, endgameMaxThreads, ...searchWidths]) input.addEventListener("change", () => {
-    stopAnalysis();
+    search.clear();
     clearThrPResult();
     updatePolicySettings();
     if ((input === templatePrefix || input === ltrEventLimit) && mode === "analysis" && selectedCell >= 0) requestDetail(selectedCell);
@@ -485,20 +481,8 @@ for (const input of [templatePrefix, ltrEventLimit, policyNodeBudget, bruteEnabl
 bruteEnabled.checked = Number(endgameCandidateLimit.value) > 0;
 endgameCheckAllMoves.value = endgameCheckAllMoves.dataset.all === "checked" ? "all" : "best";
 updatePolicySettings();
-document.getElementById("play-mode").addEventListener("change", () => {
-    clearThrPResult();
-    boardPresses.clear();
-    mode = "play";
-    hoveredCell = -1;
-    scheduleProbabilityUpdate();
-    render();
-    if (playState.won) showVictory(playState.finishedAt);
-    else setMessage(boardMessage, playState.lost ? "lostMessage" : "", playState.lost ? "error" : "");
-});
-document.getElementById("analysis-mode").addEventListener("change", () => {
-    boardPresses.clear();
-    openAnalysis();
-});
+document.getElementById("play-mode").addEventListener("change", () => openPlay());
+document.getElementById("analysis-mode").addEventListener("change", () => openAnalysis());
 cellEditor.addEventListener("click", event => {
     const key = event.target.closest("button[data-value]");
     if (!key) return;
@@ -507,7 +491,7 @@ cellEditor.addEventListener("click", event => {
 });
 document.getElementById("play-until-no-safe").addEventListener("click", playUntilNoSafe);
 analysisGoal.addEventListener("change", () => {
-    stopAnalysis();
+    search.clear();
     clearThrPResult();
     render();
 });
@@ -562,7 +546,7 @@ document.addEventListener("keydown", (event) => {
         return;
     event.preventDefault();
     const size = [playState.rows, playState.cols, playState.mines];
-    if (effDifficulty === playDifficulty && effThreshold) {
+    if (effDifficulty === playDifficulty && effInput.value) {
         showNewGame();
         newForm.requestSubmit();
     } else {
