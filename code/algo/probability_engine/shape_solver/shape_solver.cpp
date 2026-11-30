@@ -10,10 +10,7 @@
 namespace mss {
 
 void ShapeSolverConfig::hash(U128Hasher &hasher) const {
-    hasher.mix(graphThreshold, (int) order);
-    if (order == Order::Auto || order == Order::AutoSA) hasher.mix(window3Threshold);
-    if (order == Order::SA || order == Order::AutoSA)
-        hasher.mix(sa->rounds, sa->iterations, sa->startTemperature, sa->endTemperature);
+    hasher.mix((int) order);
 }
 
 struct ShapeSolver::Workspace {
@@ -60,7 +57,7 @@ ShapeSolver::DistributionId ShapeSolver::analyze(const Structure::Instance &inst
     const Structure::Pool &shapes = pool.shapes;
     const Structure::Shape &shape = shapes.shapes.list.data[instance.shape];
     const ShapeSolverType::Boxes boxes(shapes.instances.boxes.data.data + instance.boxes.offset, (int)instance.boxes.count);
-    const Distribution distribution = boxes.size < config.graphThreshold
+    const Distribution distribution = boxes.size < graphThreshold
         ? ShapeSolverDfs().analyze(shape, shapes.shapes, boxes, pool.values)
         : ShapeSolverGraph().analyze(shape, shapes.shapes, boxes, config, pool.values);
     const DistributionId id = (DistributionId)pool.list.size;
@@ -143,7 +140,7 @@ ShapeSolver::DistributionId ShapeSolver::combine(const vector<DistributionId> &f
 void ShapeSolver::observe(const Structure::Instance &instance, const Structure::Pool &shapes, const vector<int> &adjacentBoxCells, Structure::BoxId xBox, const Config &config, Observed &result) {
     const Structure::Shape &shape = shapes.shapes.list.data[instance.shape];
     const ShapeSolverType::Boxes boxes(shapes.instances.boxes.data.data + instance.boxes.offset, (int)instance.boxes.count);
-    if (boxes.size < config.graphThreshold)
+    if (boxes.size < graphThreshold)
         ShapeSolverDfs().observe(shape, shapes.shapes, boxes, adjacentBoxCells, xBox, result);
     else
         ShapeSolverGraph().observe(shape, shapes.shapes, boxes, adjacentBoxCells, xBox, config, result);

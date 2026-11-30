@@ -67,6 +67,13 @@ struct ShapeSolverGraphStep {
     StepPlan makeStep(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes, ShapeSolverType::Boxes boxes, const vector<Structure::BoxId> &order, int step, Sequence &sequence);
 
   private:
+    // Auto 的前沿峰值超过此值时尝试 Window3，AutoSA 在 Auto 结果仍超过此值时尝试退火。
+    static constexpr int window3Threshold = 15;
+    static constexpr int saRounds = 8; // 退火轮数，每轮从种子顺序重新开始。
+    static constexpr int saIterations = 50000; // 每轮的迭代次数。
+    static constexpr double saStartTemperature = 40000.0; // 每轮的起始温度。
+    static constexpr double saEndTemperature = 0.1; // 每轮的目标终温。
+
     struct Workspace;
     Workspace &getWorkspace();
     const Structure::Shape::Constraint *shapeConstraints(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes);
@@ -76,9 +83,9 @@ struct ShapeSolverGraphStep {
     Structure::BoxId farthestBox(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, Structure::BoxId source);
     void makeGreedyOrder(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, Structure::BoxId first, vector<Structure::BoxId> &order);
     void makeWindow3Order(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, vector<Structure::BoxId> &order);
-    void makeSAOrder(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, const vector<Structure::BoxId> &seed, const ShapeSolverConfig &config, vector<Structure::BoxId> &best);
-    void makeAutoOrder(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, const ShapeSolverConfig &config, vector<Structure::BoxId> &order);
-    void makeAutoSAOrder(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, const ShapeSolverConfig &config, vector<Structure::BoxId> &order);
+    void makeSAOrder(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, const vector<Structure::BoxId> &seed, vector<Structure::BoxId> &best);
+    void makeAutoOrder(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, vector<Structure::BoxId> &order);
+    void makeAutoSAOrder(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, vector<Structure::BoxId> &order);
 };
 
 } // 命名空间 mss

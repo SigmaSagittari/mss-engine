@@ -208,6 +208,7 @@
     <ClCompile Include="..\code\algo\winrate_engine\basic\lowrisk\lowrisk.cpp" />
     <ClCompile Include="..\code\algo\winrate_engine\fifty_fifty\fifty_fifty.cpp" />
     <ClCompile Include="..\code\algo\winrate_engine\fifty_fifty\templates\long_term_risk.cpp" />
+    <ClCompile Include="..\code\algo\winrate_engine\fifty_fifty\templates\template_data.cpp" />
     <ClInclude Include="..\code\algo\winrate_engine\basic\lowrisk\lowrisk.h" />
     <ClInclude Include="..\code\algo\winrate_engine\fifty_fifty\fifty_fifty.h" />
     <ClInclude Include="..\code\algo\winrate_engine\fifty_fifty\templates\template_catalog.h" />

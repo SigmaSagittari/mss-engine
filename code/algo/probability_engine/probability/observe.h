@@ -24,7 +24,6 @@ struct Observe {
     Workspace &getWorkspace();
     void multiplyPoly(const vector<long double> &left, const Poly &right, vector<long double> &output);
     void swapValues(vector<long double> &left, vector<long double> &right);
-    long double choose(int n, int k, Combination::Pool &combinations);
 };
 
 } // 命名空间 mss

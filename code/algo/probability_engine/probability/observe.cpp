@@ -59,12 +59,6 @@ void Observe::swapValues(vector<long double> &left, vector<long double> &right) 
     std::swap(left.capacity, right.capacity);
 }
 
-long double Observe::choose(int n, int k, Combination::Pool &combinations) {
-    if (n <= 9)
-        return Combination().chooseSmall(n, k);
-    return Combination().chooseLarge(n, k, combinations);
-}
-
 void Observe::observe(const ObservedBoard::Result &board, const Basic::Result &basic, const Structure::Result &structure,
                       const Probability::BoxResult &boxes, long double totalWays, const Probability::Pool &probabilities,
                       const ShapeSolver::Config &config, ObservedBoard::CellId cell, Result &result) {
@@ -213,7 +207,7 @@ void Observe::observe(const ObservedBoard::Result &board, const Basic::Result &b
             const long double ways = rest.coefficients.data[i];
             const int componentMines = restStart + i;
             for (int tMines = (std::max)(0, minRestMines - componentMines); tMines <= (std::min)(tPool, totalMines - componentMines); ++tMines)
-                rest.ways.data[componentMines + tMines] += ways * choose(tPool, tMines, probabilities.combinations);
+                rest.ways.data[componentMines + tMines] += ways * Combination().choose(tPool, tMines);
         }
     }
 

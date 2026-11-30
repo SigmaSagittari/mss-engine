@@ -59,8 +59,8 @@
 | --- | --- |
 | `main` 上的跨文件修改 | 先列出文件和原因，取得用户同意 |
 | 非 `main` 分支的修改 | 按任务需要改，不需要事前审核 |
-| `main` 上的 `Config` / `Workspace` 修改 | 先取得用户授权 |
-| 非 `main` 上的 `Config` / `Workspace` 修改 | 不需要授权（`probability_engine` 除外） |
+| `main` 上的 `Config` / `Workspace` / `Table` 修改 | 先取得用户授权 |
+| 非 `main` 上的 `Config` / `Workspace` / `Table` 修改 | 不需要授权（`probability_engine` 除外） |
 | `probability_engine` 修改 | 任何分支都先取得授权；任务里点名不算授权，同一任务内要重复确认 |
 | 非 `main` 分支的本地提交 | 不需要额外审核 |
 | `main` 上的提交、合并主线、上传远端、创建 tag、改写 `main` 历史 | 都必须用户明确同意 |
@@ -75,6 +75,10 @@
 ### 改规则
 
 修改规则本身，无论大小，都必须先通报用户并取得审批。
+
+### 进程级 Table
+
+`Table` 由多个线程共享。扩容时严禁搬动正在被并发读取的内存。按索引动态追加的表统一使用 [vector.h](code/core/datastructure/vector.h) 的 `extendableVector<T>`，以只追加、写锁和 acquire/release 发布保住已发布元素的地址。每个实例自带 32 个原子指针槽，严禁用作普通临时容器。完整规约见 [style.md 的 Table 章节](docs/prompts/style.md#table)。
 
 ### 授权从哪来
 

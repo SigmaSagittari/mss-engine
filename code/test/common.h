@@ -27,7 +27,7 @@ long double runGames(const Config &config, const mss::MovePolicy::Config &policy
     mss::Random random(config.seed.lo, config.seed.hi);
     const mss::ObservedBoard::CellId first = config.cols - 1;
     const Clock::time_point start = Clock::now();
-    mss::Game game(config.rows, config.cols, config.mines, {random.next(), random.next()}, config.position, suggestions.combinations);
+    mss::Game game(config.rows, config.cols, config.mines, {random.next(), random.next()}, config.position);
     for (int games = 0; games < config.maxGames && std::chrono::duration<long double>(Clock::now() - start).count() < config.seconds; ++games) {
         if (games != 0) game.reset({random.next(), random.next()});
         callback(std::as_const(game));

@@ -406,6 +406,9 @@
     <ClCompile Include="..\code\algo\winrate_engine\fifty_fifty\templates\long_term_risk.cpp">
       <Filter>algo\winrate_engine\fifty_fifty\templates</Filter>
     </ClCompile>
+    <ClCompile Include="..\code\algo\winrate_engine\fifty_fifty\templates\template_data.cpp">
+      <Filter>algo\winrate_engine\fifty_fifty\templates</Filter>
+    </ClCompile>
     <ClInclude Include="..\code\algo\winrate_engine\basic\lowrisk\lowrisk.h">
       <Filter>algo\winrate_engine\basic\lowrisk</Filter>
     </ClInclude>

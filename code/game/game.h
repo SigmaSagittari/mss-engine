@@ -19,12 +19,11 @@ struct Minefield {
 struct Game {
     enum class State { Running, Won, Lost };
 
-    // 两种构造都借用 combinations，该池须覆盖 Game 的生命周期，可供多局串行共用。
     // rows 和 cols 为正，0 <= mines < rows * cols。布雷时从 seed 开始试盘，直到首格安全。
-    Game(int rows, int cols, int mines, U128 seed, const Position::Config &config, Combination::Pool &combinations);
+    Game(int rows, int cols, int mines, U128 seed, const Position::Config &config);
     // 雷位为 0 或 1，须与可见盘面的尺寸、总雷数、已揭数字及强制标记一致。
     // 从所给盘面开始计击，初始无玩家旗。
-    Game(const Grid<char> &mines, const ObservedBoard::Result &board, const Position::Config &config, Combination::Pool &combinations);
+    Game(const Grid<char> &mines, const ObservedBoard::Result &board, const Position::Config &config);
 
     // 按原尺寸和雷数重开空盘。
     void reset(U128 seed);

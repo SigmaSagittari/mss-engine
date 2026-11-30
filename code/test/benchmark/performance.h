@@ -39,10 +39,7 @@ struct Performance {
 
 inline void lowRiskPerformance() {
     const mss::ShapeSolver::Config shapeConfig{
-        .graphThreshold = 24,
-        .order = mss::ShapeSolverConfig::Order::Auto,
-        .window3Threshold = 24,
-        .sa = nullptr
+        .order = mss::ShapeSolverConfig::Order::Auto
     };
     const Config benchmarkConfig{
         .cols = 30,

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -95,6 +97,73 @@ template <typename T> struct vector {
         data = next;
         capacity = newCapacity;
     }
+};
+
+// 只用于进程级 Table。每个实例固定带 32 个原子指针槽，严禁用作普通局部或临时容器。
+//
+// 单写者、多读者。capacity、reserve 和 push_back 由外部 Table 持锁串行调用。
+// 读者通过 size() 或所属 Table 的发布状态确认下标已写入，再无锁读取。
+// [0, size()) 内已发布元素的引用在容器析构前一直有效。
+// 析构前须结束所有读写。
+template <typename T> struct extendableVector {
+    static_assert(std::is_trivially_copyable_v<T>);
+    static_assert(std::atomic<T *>::is_always_lock_free);
+    static_assert(std::atomic<std::size_t>::is_always_lock_free);
+
+    extendableVector() : chunks{}, size_(0), capacity_(0) {}
+    extendableVector(const extendableVector &) = delete;
+    extendableVector &operator=(const extendableVector &) = delete;
+
+    ~extendableVector() {
+        for (const std::atomic<T *> &chunk : chunks) {
+            T *data = chunk.load(std::memory_order_relaxed);
+            if constexpr (alignof(T) > __STDCPP_DEFAULT_NEW_ALIGNMENT__)
+                ::operator delete(data, std::align_val_t{alignof(T)});
+            else
+                ::operator delete(data);
+        }
+    }
+
+    std::size_t size() const { return size_.load(std::memory_order_acquire); }
+    std::size_t capacity() const { return capacity_; }
+
+    const T &operator[](std::size_t index) const {
+        // 第 b 块有 2^b 个元素，从下标 2^b - 1 起。
+        const std::uint32_t key = index + 1;
+        const int block = std::bit_width(key) - 1;
+        return chunks[block].load(std::memory_order_acquire)[key - (std::size_t{1} << block)];
+    }
+
+    // 前置条件：count 不超过 2^32 - 1，所需分块的字节数可用 std::size_t 表示。
+    // 危险：预留的分块不初始化元素。push_back 写入槽位后才发布新增长度。
+    void reserve(std::size_t count) {
+        while (capacity_ < count) {
+            const std::size_t length = capacity_ + 1;
+            T *data;
+            if constexpr (alignof(T) > __STDCPP_DEFAULT_NEW_ALIGNMENT__)
+                data = (T *)::operator new(length * sizeof(T), std::align_val_t{alignof(T)});
+            else
+                data = (T *)::operator new(length * sizeof(T));
+            chunks[std::bit_width(length) - 1].store(data, std::memory_order_release);
+            capacity_ += length;
+        }
+    }
+
+    // 前置条件：追加后元素总数不超过 2^32 - 1，所需分块的字节数可用 std::size_t 表示。
+    void push_back(T value) {
+        const std::size_t index = size_.load(std::memory_order_relaxed);
+        if (index == capacity_) reserve(index + 1);
+        const std::uint32_t key = index + 1;
+        const int block = std::bit_width(key) - 1;
+        T *const slot = chunks[block].load(std::memory_order_relaxed) + (key - (std::size_t{1} << block));
+        std::memcpy(slot, &value, sizeof(T));
+        size_.store(key, std::memory_order_release);
+    }
+
+  private:
+    std::atomic<T *> chunks[32];
+    std::atomic<std::size_t> size_;
+    std::size_t capacity_;
 };
 
 } // 命名空间 mss

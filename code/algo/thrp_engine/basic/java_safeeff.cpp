@@ -33,10 +33,9 @@ struct JavaSafeEff::Workspace {
 
     ObservedBoard::Result marked;
     ObservedBoard::Result counted;
-    Combination::Pool combinations;
     Position::Pool adjusted;
 
-    Workspace() : marked(0, 0, 0), counted(0, 0, 0), adjusted(combinations) {}
+    Workspace() : marked(0, 0, 0), counted(0, 0, 0) {}
 };
 
 MSS_NOINLINE JavaSafeEff::Workspace &JavaSafeEff::getWorkspace() {

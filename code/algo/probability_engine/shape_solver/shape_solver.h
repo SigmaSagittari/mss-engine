@@ -77,6 +77,9 @@ struct ShapeSolver {
     span<const char> sampleAssignment(const AssignmentPool &pool, const Assignments &assignments, int componentMines, long double unit);
 
   private:
+    // Box 数达到此值改用 Graph，只影响后端选择，不影响结果。
+    static constexpr int graphThreshold = 35;
+
     struct Workspace;
     Workspace &getWorkspace();
     DistributionId combine(const vector<DistributionId> &factors, int tCount, DistributionPool &pool);

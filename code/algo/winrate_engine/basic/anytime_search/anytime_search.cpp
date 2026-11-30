@@ -53,8 +53,8 @@ struct AnytimeSearch::Pool::ProbabilityLayer {
     vector<Position::ProbabilityResult> results;
     int pending; // 尚未生成候选或永久终结的局面数。
 
-    ProbabilityLayer(ShapeSolver::DistributionPool &distributions, Combination::Pool &combinations)
-        : pool(distributions, combinations), pending(0) {}
+    ProbabilityLayer(ShapeSolver::DistributionPool &distributions)
+        : pool(distributions), pending(0) {}
 };
 
 AnytimeSearch::Pool::~Pool() {
@@ -108,7 +108,7 @@ SuggestResult AnytimeSearch::Result::snapshot(const Pool &pool) const {
 }
 
 AnytimeSearch::Evaluation AnytimeSearch::evaluate(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
-                                                   Probability::Pool &probabilities, const Config &config, const Selection::Candidate &candidate,
+                                                   Probability::Pool &probabilities, const Selection::Candidate &candidate,
                                                    int remaining, long double floor, vectorPool<Outcome> &outcomes, long double compensation) {
     using Cell = ObservedBoard::CellState;
     using CellId = ObservedBoard::CellId;
@@ -131,7 +131,7 @@ AnytimeSearch::Evaluation AnytimeSearch::evaluate(Position::State &position, Pos
                 progress += digitProbability[digit];
             }
         }
-        return std::pair{value, 1.0L + (mine == 0.0L ? 0.0L : progress * config.progressContribution)};
+        return std::pair{value, 1.0L + (mine == 0.0L ? 0.0L : progress * progressContribution)};
     };
     auto pruned = [&]() {
         if (floor < 0.0L) return false;
@@ -231,7 +231,7 @@ vectorPool<AnytimeSearch::Pool::Move>::vector AnytimeSearch::appendMoves(Pool &p
         if (evaluated.outcomes.count != 0) {
             while (depth >= (int)pool.probabilities.size) pool.probabilities.push_back(nullptr);
             Pool::ProbabilityLayer *&slot = pool.probabilities[depth];
-            if (!slot) slot = new Pool::ProbabilityLayer(probabilities.distributions, probabilities.combinations);
+            if (!slot) slot = new Pool::ProbabilityLayer(probabilities.distributions);
             Pool::ProbabilityLayer &layer = *slot;
             for (const Outcome &outcome : outcomes.span(evaluated.outcomes)) {
                 Position::ProbabilityResult child = outcome.probability;
@@ -295,7 +295,7 @@ AnytimeSearch::Result AnytimeSearch::buildRoot(Position::State &position, Positi
     for (int i = 0; i < (int)selected.candidates.size; ++i) {
         const Selection::Candidate &candidate = selected.candidates[i];
         const auto [row, col] = board.pos(candidate.cell);
-        const Evaluation evaluated = evaluate(position, positions, probability, probabilities, config, candidate, result.remainingSafe, -1.0L,
+        const Evaluation evaluated = evaluate(position, positions, probability, probabilities, candidate, result.remainingSafe, -1.0L,
                                               outcomes, longTermRisk[row][col]);
         result.nodes += evaluated.nodes;
         evaluations.push_back(evaluated);
@@ -340,25 +340,24 @@ void AnytimeSearch::select(Position::State &position, Position::Pool &positions,
     accepted.resize(0);
     frontier.knownSafe = -1;
     Selection selection;
-    if (safe < 0) selection.collect(cells, position, positions, probability, probabilities, config.selection, {}, nullptr);
+    if (safe < 0) selection.collect(cells, position, positions, probability, probabilities, nullptr, nullptr);
     else {
         cells.resize(1);
         cells[0] = {safe, 0.0L, true, Range::First, false};
     }
-    const bool exchange = safe < 0 && (config.selection.exchange.equivalence || config.selection.exchange.dominance);
     auto score = [&](Selection::Candidate &candidate, int index, Range range) {
         const long double floor = (int)evaluations.size == limit ? evaluations[limit - 1].score() : -1.0L;
         if (floor >= 0.0L) {
             long double safety = 0.0L;
             for (int digit = 0; digit <= 8; ++digit) safety += candidate.observation.probability[digit];
-            if (safety * (1.0L + safety * config.progressContribution) < floor) return;
+            if (safety * (1.0L + safety * progressContribution) < floor) return;
         }
-        if (exchange && range != Range::Fallback) {
+        if (safe < 0 && range != Range::Fallback) {
             const Range lastRange = accepted.size >= 2 ? range : Range::Fallback;
             budget -= selection.removeExchange(candidate, {cells.data + index + 1, (int)cells.size - index - 1}, lastRange,
-                                               frontier, position, positions, probability, probabilities, config.selection.exchange);
+                                               frontier, position, positions, probability, probabilities);
         }
-        const Evaluation evaluated = evaluate(position, positions, probability, probabilities, config, candidate, remaining, floor, outcomes);
+        const Evaluation evaluated = evaluate(position, positions, probability, probabilities, candidate, remaining, floor, outcomes);
         budget -= evaluated.nodes;
         if (!evaluated.valid) return;
         evaluations.push_back(evaluated);
@@ -378,7 +377,7 @@ void AnytimeSearch::select(Position::State &position, Position::Pool &positions,
         range = cell.range;
         if (cell.removed && accepted.size >= 2) {
             // 已经数够两格。后面若有活格与本格位置互换，本格也是活格，可以直接比较。
-            if (config.selection.exchange.interchangeable) accepted.push_back(cell.cell);
+            accepted.push_back(cell.cell);
             continue;
         }
         Selection::Candidate candidate{cell.cell, {}};
@@ -388,7 +387,7 @@ void AnytimeSearch::select(Position::State &position, Position::Pool &positions,
             if (accepted.size == 0 && dead.cell < 0) dead = candidate;
             continue;
         }
-        if (config.selection.exchange.interchangeable && std::any_of(accepted.data, accepted.data + accepted.size, [&](CellId other) {
+        if (std::any_of(accepted.data, accepted.data + accepted.size, [&](CellId other) {
             return selection.interchangeable(position, probability, probabilities, cell.cell, other);
         })) continue;
         accepted.push_back(cell.cell);
@@ -397,7 +396,7 @@ void AnytimeSearch::select(Position::State &position, Position::Pool &positions,
     }
     if (accepted.size == 0) {
         assert_(dead.cell >= 0, "Anytime 未结束的子局面应有候选格");
-        const Evaluation evaluated = evaluate(position, positions, probability, probabilities, config, dead, remaining, -1.0L, outcomes);
+        const Evaluation evaluated = evaluate(position, positions, probability, probabilities, dead, remaining, -1.0L, outcomes);
         budget -= evaluated.nodes;
         evaluations.push_back(evaluated);
     }
