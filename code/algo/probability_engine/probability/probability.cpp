@@ -4,6 +4,7 @@
 #include <bit>
 #include <utility>
 
+#include "core/algorithm/combination.h"
 #include "core/algorithm/poly.h"
 #include "core/algorithm/rng.h"
 #include "core/assert.h"
@@ -130,14 +131,7 @@ MSS_NOINLINE Probability::Workspace &Probability::getWorkspace() {
     return workspace;
 }
 
-// 自由格填 freeMines 个雷的组合数；小规模查表，大规模走缓存。
-long double Probability::pickFreeWays(int freeCells, int freeMines, Combination::Pool &combinations) {
-    if (freeCells <= 9)
-        return Combination().chooseSmall(freeCells, freeMines);
-    return Combination().chooseLarge(freeCells, freeMines, combinations);
-}
-
-long double Probability::countWeightedWays(const Poly &polynomial, int totalMines, int freeCells, Combination::Pool &combinations) {
+long double Probability::countWeightedWays(const Poly &polynomial, int totalMines, int freeCells) {
     // 每项前沿方案数再乘上恰好填入 freeMines 个自由格的组合数。
     const int excess = totalMines - polynomial.start;
     const int first = (std::max)(0, excess - freeCells);
@@ -145,7 +139,7 @@ long double Probability::countWeightedWays(const Poly &polynomial, int totalMine
     long double result = 0.0L;
     const long double *coefficients = polynomial.data();
     for (int i = first; i <= last; ++i)
-        result += coefficients[i] * pickFreeWays(freeCells, excess - i, combinations);
+        result += coefficients[i] * Combination().choose(freeCells, excess - i);
     return result;
 }
 
@@ -209,7 +203,7 @@ long double Probability::countWays(const vector<ShapeSolver::DistributionId> &di
     int tSum;
     if (!collectFrontiers(distributionIds, results.distributions, frontiers, tSum)) return 0.0L;
     const Poly all = PolyProductTree().multiplyAll(frontiers, nodes, values);
-    return countWeightedWays(all, totalMines, tSum, results.combinations);
+    return countWeightedWays(all, totalMines, tSum);
 }
 
 Probability::Result Probability::analyze(const vector<ShapeSolver::DistributionId> &distributionIds, int totalMines, Pool &results) {
@@ -223,7 +217,7 @@ Probability::Result Probability::analyze(const vector<ShapeSolver::DistributionI
     int tSum;
     if (!collectFrontiers(distributionIds, distributions, frontiers, tSum)) return result;
     const Poly all = PolyProductTree().multiplyAll(frontiers, nodes, values);
-    result.totalWays = countWeightedWays(all, totalMines, tSum, results.combinations);
+    result.totalWays = countWeightedWays(all, totalMines, tSum);
     if (result.totalWays == 0.0L) return result;
     PolyProductTree().forEachOutside(frontiers, nodes, values, outside, [&](int component, const Poly &outside) {
         const ShapeSolver::Distribution &distribution = distributions.list.data[distributionIds.data[component]];
@@ -236,8 +230,8 @@ Probability::Result Probability::analyze(const vector<ShapeSolver::DistributionI
         const int end = (std::min)(maxLocalMines, totalMines - outside.start);
         vectorPool<long double>::vector probabilities = results.blockProbabilities.push_back();
         for (int mines = start; mines <= end; ++mines) {
-            const long double localWays = countWeightedWays(frontier, mines, tCount, results.combinations);
-            const long double outsideWays = localWays == 0.0L ? 0.0L : countWeightedWays(outside, totalMines - mines, outsideTCount, results.combinations);
+            const long double localWays = countWeightedWays(frontier, mines, tCount);
+            const long double outsideWays = localWays == 0.0L ? 0.0L : countWeightedWays(outside, totalMines - mines, outsideTCount);
             const long double chance = outsideWays == 0.0L ? 0.0L : localWays * outsideWays / result.totalWays;
             results.blockProbabilities.push_back(probabilities, chance);
         }
@@ -291,7 +285,7 @@ Probability::BoxResult Probability::projectBoxes(const Result &result, const vec
     return boxes;
 }
 
-void Probability::sampleMineBoard(const ObservedBoard::Result &board, const Basic::Result &basic, const Structure::Result &structure, ShapeSolver::AssignmentPool &assignments, Combination::Pool &combinations, U128 seed, Grid<char> &result) {
+void Probability::sampleMineBoard(const ObservedBoard::Result &board, const Basic::Result &basic, const Structure::Result &structure, ShapeSolver::AssignmentPool &assignments, U128 seed, Grid<char> &result) {
     Workspace &workspace = getWorkspace();
     const Structure::Pool &pool = assignments.shapes;
     const int componentCount = (int)structure.instanceIds.size;
@@ -342,7 +336,7 @@ void Probability::sampleMineBoard(const ObservedBoard::Result &board, const Basi
         const int freeMines = remainingMines - frontierStart - i;
         if (freeMines < 0 || freeMines > freeCount)
             continue;
-        totalWays += frontierWays[i] * pickFreeWays(freeCount, freeMines, combinations);
+        totalWays += frontierWays[i] * Combination().choose(freeCount, freeMines);
     }
     assert_(totalWays != 0.0L, "Probability::sampleMineBoard: 没有合法全盘雷分布");
 
@@ -354,7 +348,7 @@ void Probability::sampleMineBoard(const ObservedBoard::Result &board, const Basi
         const int freeMines = remainingMines - frontierStart - i;
         if (freeMines < 0 || freeMines > freeCount)
             continue;
-        accumulated += frontierWays[i] * pickFreeWays(freeCount, freeMines, combinations);
+        accumulated += frontierWays[i] * Combination().choose(freeCount, freeMines);
         if (frontierDraw < accumulated / totalWays) {
             frontierMines = frontierStart + i;
             break;

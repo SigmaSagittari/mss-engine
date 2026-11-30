@@ -63,14 +63,14 @@ struct ThrPRoot {
         int paid, remainingSafe;
         State state;
         Episode(const Bits &mines, const mss::ObservedBoard::Result &view, const mss::DynamicBitset &flags,
-                int paid, const Config &config, mss::Combination::Pool &combinations)
-            : mines(mines), positions(combinations), position(mss::Position().analyze(view, positions, config.position)), flags(flags),
+                int paid, const Config &config)
+            : mines(mines), position(mss::Position().analyze(view, positions, config.position)), flags(flags),
               paid(paid), remainingSafe(216), state(State::Running) {
             for (int cell = 0; cell < 256; ++cell) remainingSafe -= mss::ObservedBoard().isNumber(view.cells[0][cell]);
             if (remainingSafe == 0) state = State::Won;
         }
-        Episode(const Bits &mines, const Config &config, mss::Combination::Pool &combinations)
-            : mines(mines), positions(combinations), position(mss::Position().analyze(mss::ObservedBoard::Result(16, 16, 40), positions, config.position)),
+        Episode(const Bits &mines, const Config &config)
+            : mines(mines), position(mss::Position().analyze(mss::ObservedBoard::Result(16, 16, 40), positions, config.position)),
               paid(0), remainingSafe(216), state(State::Running) { flags.resize(256); }
     };
     struct Workspace {
@@ -186,7 +186,7 @@ struct ThrPRoot {
     }
     unsigned char rollout(const World &world, const mss::ObservedBoard::Result &view, const mss::DynamicBitset &flags,
                           int paid, const Move &move, mss::Suggest::Pool &suggestions, const Config &config) {
-        Episode branch(world.mines, view, flags, paid, config, suggestions.combinations);
+        Episode branch(world.mines, view, flags, paid, config);
         apply(branch, move);
         while (branch.state == Episode::State::Running) apply(branch, suggest(branch, suggestions, config));
         releaseSuggestions(branch, suggestions);
@@ -303,7 +303,7 @@ struct ThrPRoot {
         mss::Random random(result.drawSeed.lo, result.drawSeed.hi);
         for (int i = (int)result.worlds.size - 1; i > 0; --i) std::swap(result.worlds[i], result.worlds[uniform(random, i + 1)]);
     }
-    bool ensure(int at, Result &result, mss::Position::State &position, mss::Position::Pool &positions,
+    bool ensure(int at, Result &result, mss::Position::State &position,
                 mss::ShapeSolver::AssignmentPool &assignments, mss::Random &random, const Config &config,
                 std::uint64_t gameId, int threadId, int paid) {
         if (result.enumerated) return at < (int)result.worlds.size;
@@ -311,8 +311,7 @@ struct ThrPRoot {
         std::uint64_t draws = 0, rejected = 0;
         while (at >= (int)result.worlds.size) {
             const mss::U128 seed{random.next(), random.next()};
-            mss::Probability().sampleMineBoard(position.board, position.basic, position.structure, assignments,
-                positions.probabilities.combinations, seed, workspace.layout);
+            mss::Probability().sampleMineBoard(position.board, position.basic, position.structure, assignments, seed, workspace.layout);
             const std::size_t before = result.worlds.size;
             appendWorld(result, workspace.layout, config.highPotential);
             ++draws;
@@ -414,14 +413,14 @@ struct ThrPRoot {
         std::fflush(stdout);
     }
     Move collect(Episode &actual, mss::U128 gameSeed, std::uint64_t id, int threadId, mss::Suggest::Pool &suggestions, const Config &config) {
-        mss::Position::Pool positions(suggestions.combinations);
+        mss::Position::Pool positions;
         mss::Position::State position = mss::Position().analyze(actual.position.board, positions, config.position);
         const long double total = mss::Position().countWays(position, positions);
         const mss::U128 drawSeed{mss::splitmix64(id), mss::splitmix64(actual.paid)};
         Result result(drawSeed, total < config.enumerationLimit);
         mss::ShapeSolver::AssignmentPool assignments(positions.structure);
         mss::Random random(drawSeed.lo, drawSeed.hi);
-        auto ensureWorld = [&](int at) { return ensure(at, result, position, positions, assignments, random, config, id, threadId, actual.paid); };
+        auto ensureWorld = [&](int at) { return ensure(at, result, position, assignments, random, config, id, threadId, actual.paid); };
         if (result.enumerated) { enumerate(position, positions, result, config); shuffle(result); }
         else ensureWorld(0);
         mss::assert_(result.worlds.size != 0, "当前局面没有相容的合格雷图");
@@ -474,7 +473,7 @@ struct ThrPRoot {
             if (!config.highPotential || accepted(layout, threeBV(layout))) break;
             actualSeed = {random.next(), random.next()};
         }
-        Episode episode(mask(layout), config, suggestions.combinations);
+        Episode episode(mask(layout), config);
         for (int corner : {0, 15, 240, 255}) {
             if (episode.state != Episode::State::Running) break;
             if (mss::ObservedBoard().isNumber(episode.position.board.cells[0][corner])) continue;
@@ -500,10 +499,8 @@ struct ThrPRoot {
     }
     void run() { run("ioe-40000", 1, true, nullptr); }
     void run(const char *directory, int workers, bool highPotential, const std::atomic<bool> *stop) {
-        const int eventLimit = 1;
-        const mss::AnytimeSearch::Config anytime{{{8, 0.10L, 0.20L}, {true, true, true}}, 0.001L, 1024, {6, 3, 1}};
-        const mss::MovePolicy::Config::Guess guess{{2, &eventLimit, 2, 1}, &anytime};
-        const Config config{directory, workers, highPotential, timestamp(), 40000, 40000, {{35, mss::ShapeSolverConfig::Order::Auto, 15, nullptr}},
+        const mss::MovePolicy::Config::Guess guess{{2, 1, 2, 1}, {1024, {6, 3, 1}}};
+        const Config config{directory, workers, highPotential, timestamp(), 40000, 40000, {{mss::ShapeSolverConfig::Order::Auto}},
             {mss::MovePolicy::Algorithm::Anytime, &guess, nullptr}};
         run(config, stop);
     }

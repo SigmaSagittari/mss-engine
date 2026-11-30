@@ -83,7 +83,7 @@ void TemplateSemi::propagate(Facts &facts, vector<int> &pending, vector<unsigned
     }
 }
 
-bool TemplateSemi::matches(const FiftyFiftyData::Pool &templates, const FiftyFiftyData::Rooted &rooted,
+bool TemplateSemi::matches(const FiftyFiftyData::Compiled &templates, const FiftyFiftyData::Rooted &rooted,
                            const Facts &facts, ObservedBoard::CellId root) {
     using Point = FiftyFiftyData::Point;
     const FiftyFiftyData::Pattern &pattern = templates.patterns[rooted.pattern];
@@ -108,7 +108,8 @@ bool TemplateSemi::matches(const FiftyFiftyData::Pool &templates, const FiftyFif
 
 FiftyFiftyKind TemplateSemi::detect(vector<ObservedBoard::CellId> &cells, const Position::State &position,
                                 const Position::ProbabilityResult &probability, const Probability::Pool &probabilities,
-                                const FiftyFiftyData::Pool &templates) {
+                                int prefix) {
+    const FiftyFiftyData::Compiled &templates = FiftyFiftyData().get(prefix);
     Workspace &workspace = getWorkspace();
     Facts &facts = workspace.facts;
     vector<std::uint64_t> &found = workspace.found;

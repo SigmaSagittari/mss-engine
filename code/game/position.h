@@ -85,8 +85,8 @@ struct Position {
         ShapeSolver::DistributionPool distributions;
         Probability::Pool probabilities;
 
-        Pool(Combination::Pool &combinations)
-            : basic(board), distributions(structure), probabilities(distributions, combinations),
+        Pool()
+            : basic(board), distributions(structure), probabilities(distributions),
               logicComponentVersion(0), probabilityVersion(0), cachedProbability{} {}
         Pool(const Pool &) = delete;
         Pool &operator=(const Pool &) = delete;

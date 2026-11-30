@@ -60,15 +60,15 @@ MSS_NOINLINE Game::Workspace &Game::getWorkspace() {
     return workspace;
 }
 
-Game::Game(int rows, int cols, int mines, U128 seed, const Position::Config &config, Combination::Pool &combinations)
+Game::Game(int rows, int cols, int mines, U128 seed, const Position::Config &config)
     : mines_(rows, cols, 0), firstCandidate_(seed), generated_(false), state_(State::Running), clicks_(0),
-      positions_(combinations), position_(Position().analyze(ObservedBoard::Result(rows, cols, mines), positions_, config)) {
+      position_(Position().analyze(ObservedBoard::Result(rows, cols, mines), positions_, config)) {
     flags_.resize(rows * cols);
 }
 
-Game::Game(const Grid<char> &mines, const ObservedBoard::Result &board, const Position::Config &config, Combination::Pool &combinations)
+Game::Game(const Grid<char> &mines, const ObservedBoard::Result &board, const Position::Config &config)
     : mines_(mines), firstCandidate_(), generated_(true), state_(State::Running), clicks_(0),
-      positions_(combinations), position_(Position().analyze(board, positions_, config)) {
+      position_(Position().analyze(board, positions_, config)) {
     flags_.resize(board.cells.rows() * board.cells.cols());
     if (position_.remainingSafe() == 0) state_ = State::Won;
 }

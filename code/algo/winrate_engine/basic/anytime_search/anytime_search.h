@@ -8,15 +8,12 @@ namespace mss {
 
 struct AnytimeSearch {
     struct Config {
-        Selection::Config selection; // 子局面的候选筛选。
-        long double progressContribution; // 非负。
         long long nodeLimit; // 本次续搜预算，0 只保留已完成的评分。根层初始化另计。
         // 首招数、第二步候选数、更深的候选数。首招数为 0 时保留全部传入候选，后两项为正。
         int width[3];
 
         void hash(U128Hasher &hasher) const {
-            selection.hash(hasher);
-            hasher.mix(progressContribution, (std::uint64_t) nodeLimit, width[0], width[1], width[2]);
+            hasher.mix((std::uint64_t) nodeLimit, width[0], width[1], width[2]);
         }
     };
 
@@ -96,13 +93,16 @@ struct AnytimeSearch {
                 SuggestResult::Details &details);
 
   private:
+    // 推进权重用于候选筛选和展开排序。根层最终打分只用原始分和补偿。
+    static constexpr long double progressContribution = 0.001L;
+
     struct Workspace;
     struct Outcome;
     struct Evaluation;
 
     Workspace &getWorkspace();
     Evaluation evaluate(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
-                        Probability::Pool &probabilities, const Config &config, const Selection::Candidate &candidate,
+                        Probability::Pool &probabilities, const Selection::Candidate &candidate,
                         int remaining, long double floor, vectorPool<Outcome> &outcomes, long double compensation = 0.0L);
     vectorPool<Pool::Move>::vector appendMoves(Pool &pool, int parent, int depth, const vector<Evaluation> &evaluations,
                                                const vectorPool<Outcome> &outcomes, Probability::Pool &probabilities);

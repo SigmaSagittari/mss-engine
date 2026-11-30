@@ -14,20 +14,8 @@ struct ShapeSolverConfig {
         AutoSA,   // Auto 仍不理想时追加 SA。
     };
 
-    // Box 数达到此值改用 Graph；只影响后端选择，不影响结果。
-    int graphThreshold;
     // Graph 的消元顺序；analyze 和 observe 共用。
     Order order;
-    // Auto/AutoSA 中 frontier 峰值超过此值时尝试 Window3/SA。
-    int window3Threshold;
-    // SA 的轮数、每轮迭代次数和温度区间；迭代次数必须 >= 2，温度必须为正。
-    struct SA {
-        int rounds;
-        int iterations;
-        double startTemperature;
-        double endTemperature;
-    };
-    const SA *sa; // SA 和 AutoSA 借用，其他排序传 nullptr。借用期覆盖使用本配置的盘面。
 
     void hash(U128Hasher &hasher) const;
 };

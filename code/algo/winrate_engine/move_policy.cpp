@@ -9,7 +9,6 @@ namespace mss {
 
 void Suggest::Pool::clear(Position::Pool &positions) {
     anytime.clear(positions);
-    fiftyFifty = {};
     cache.clear();
 }
 
@@ -19,7 +18,7 @@ void MovePolicy::Config::hash(U128Hasher &hasher) const {
     if (brute) brute->config.hash(hasher);
     if (algorithm == Algorithm::LowRisk) return;
     guess->fiftyFifty.hash(hasher);
-    guess->anytime->hash(hasher);
+    guess->anytime.hash(hasher);
 }
 
 struct MovePolicy::Workspace {
@@ -143,28 +142,33 @@ SuggestResult MovePolicy::suggest(Position::State &position, Position::Pool &pos
 
     Workspace &workspace = getWorkspace();
     const Config::Guess &guess = *config.guess;
-    const AnytimeSearch::Config &anytime = *guess.anytime;
+    const AnytimeSearch::Config &anytime = guess.anytime;
     const FiftyFifty::Config &fiftyFifty = guess.fiftyFifty;
-    FiftyFifty::Pool &fiftyPool = suggestions.fiftyFifty;
     TemplateLongTermRisk::Result &risk = workspace.risk;
     vector<CellId> &detected = workspace.detected;
     Grid<long double> &longTermRisk = workspace.longTermRisk;
-    const Selection::Config selection{anytime.selection.filter, specified ? Selection::Exchange{} : anytime.selection.exchange};
     const FiftyFiftyKind semi = specified ? FiftyFiftyKind::None :
-        FiftyFifty().detect(detected, position, probability, probabilities, fiftyFifty, fiftyPool);
+        FiftyFifty().detect(detected, position, probability, probabilities, fiftyFifty);
 
     const SuggestResult::Reason reason = semi == FiftyFiftyKind::Forced ? SuggestResult::Reason::Forced :
                                          semi == FiftyFiftyKind::Semi ? SuggestResult::Reason::Semi : SuggestResult::Reason::ScoreWins;
-    const vector<CellId> &candidates = semi != FiftyFiftyKind::None ? detected : requested;
 
-    const bool compensate = fiftyFifty.eventLimit != nullptr && semi == FiftyFiftyKind::None;
-    const Grid<long double> *influences = compensate && !specified ? &longTermRisk : nullptr;
-    const FiftyFiftyData::Pool *templates = compensate
-        ? &FiftyFifty().prepareRisk(risk, position, positions, probability, probabilities, fiftyFifty, fiftyPool,
-                                   specified ? nullptr : &longTermRisk)
-        : nullptr;
+    const bool compensate = fiftyFifty.eventLimit > 0 && semi == FiftyFiftyKind::None;
+    if (compensate)
+        FiftyFifty().prepareRisk(risk, position, positions, probability, probabilities, fiftyFifty, specified ? nullptr : &longTermRisk);
     Selection::Result &selected = workspace.selected;
-    Selection().select(selected, position, positions, probability, probabilities, selection, candidates, influences);
+    if (specified) {
+        selected.candidates.resize(0);
+        selected.nodes = (int)requested.size;
+        for (int i = 0; i < (int)requested.size; ++i) {
+            Selection::Candidate candidate{requested[i], {}};
+            Position().observe(position, probability, probabilities, candidate.cell, candidate.observation);
+            selected.candidates.push_back(candidate);
+        }
+    } else {
+        Selection().select(selected, position, positions, probability, probabilities,
+                           semi != FiftyFiftyKind::None ? &detected : nullptr, compensate ? &longTermRisk : nullptr);
+    }
     longTermRisk.resize(board.cells.rows(), board.cells.cols(), 0.0L);
     if (compensate)
         for (int i = 0; i < (int)selected.candidates.size; ++i) {
@@ -172,7 +176,7 @@ SuggestResult MovePolicy::suggest(Position::State &position, Position::Pool &pos
             const long double mine = candidate.observation.probability[9];
             if (mine == 0.0L || mine == 1.0L) continue;
             const auto [row, col] = board.pos(candidate.cell);
-            longTermRisk[row][col] = TemplateLongTermRisk().influence(candidate.cell, risk, position, positions, probability, probabilities, *templates).compensation;
+            longTermRisk[row][col] = TemplateLongTermRisk().influence(candidate.cell, risk, position, positions, probability, probabilities).compensation;
         }
 
     AnytimeSearch::Result searched = Details

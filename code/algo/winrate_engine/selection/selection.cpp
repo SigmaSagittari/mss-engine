@@ -63,12 +63,11 @@ bool Selection::interchangeable(const Position::State &position, const Position:
 
 int Selection::removeExchange(Candidate &candidate, span<Cell> following, Range lastRange, Frontier &frontier,
                               Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
-                              Probability::Pool &probabilities, const Exchange &config) {
+                              Probability::Pool &probabilities) {
     const long double mine = candidate.observation.probability[9];
     if (mine == 1.0L) return 0;
     auto compare = [&](const Selection::Cell &other) {
-        return !other.removed && other.range <= lastRange && other.mine > 0.0L && other.mine < 1.0L &&
-               (other.mine > mine ? config.dominance : other.mine == mine && config.equivalence);
+        return !other.removed && other.range <= lastRange && other.mine > 0.0L && other.mine < 1.0L && other.mine >= mine;
     };
     if (mine == 0.0L) {
         for (Selection::Cell &other : following)
@@ -120,14 +119,13 @@ int Selection::removeExchange(Candidate &candidate, span<Cell> following, Range 
 }
 
 void Selection::collect(vector<Cell> &cells, Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
-                        const Probability::Pool &probabilities, const Config &config, const vector<ObservedBoard::CellId> &requested,
+                        const Probability::Pool &probabilities, const vector<ObservedBoard::CellId> *detected,
                         const Grid<long double> *influences, int *rootNodes) {
     cells.resize(0);
 
     const ObservedBoard::Result &board = position.board;
     const Basic::Result &basic = position.basic;
     const Structure::Result &structure = position.structure;
-    const bool specified = requested.size != 0;
     const long double offEdgeMine = probability.boxes.tCellProbability;
     const bool hasOffEdge = basic.unknownSum != 0 && offEdgeMine != 1.0L;
     auto isOffEdge = [&](ObservedBoard::CellId cell) {
@@ -144,12 +142,12 @@ void Selection::collect(vector<Cell> &cells, Position::State &position, Position
     auto longTermRiskCandidate = [&](ObservedBoard::CellId cell, long double mine) {
         if (!useLongTermRisk) return false;
         const long double compensation = influence(cell);
-        const long double cutoff = 1.0L - lowestBoardMine - config.filter.selectionThreshold;
+        const long double cutoff = 1.0L - lowestBoardMine - selectionThreshold;
         return compensation > 0.0L && 1.0L - mine + compensation > cutoff;
     };
-    if (specified) {
-        for (int i = 0; i < (int)requested.size; ++i) {
-            const ObservedBoard::CellId cell = requested[i];
+    if (detected) {
+        for (int i = 0; i < (int)detected->size; ++i) {
+            const ObservedBoard::CellId cell = (*detected)[i];
             const long double mine = Probability().mineProbability(probability.boxes, probabilities, cell, board, basic, structure);
             cells.push_back({cell, mine, true, Range::First, false});
         }
@@ -198,7 +196,7 @@ void Selection::collect(vector<Cell> &cells, Position::State &position, Position
         }
     }
     if (cells.size == 0) return;
-    if (!specified && config.filter.spaceThreshold > 1) {
+    if (!detected) {
         Workspace &workspace = getWorkspace();
         const Position::LogicComponentResult &components = Position().analyzeLogicComponents(position, positions);
         const Structure::Pool::Instances &instances = positions.structure.instances;
@@ -223,48 +221,42 @@ void Selection::collect(vector<Cell> &cells, Position::State &position, Position
         }
         if (std::any_of(cells.data, cells.data + cells.size, [&](const Selection::Cell &cell) {
             const int component = cellComponents[cell.cell];
-            return component >= 0 && componentSizes[component] >= config.filter.spaceThreshold;
+            return component >= 0 && componentSizes[component] >= spaceThreshold;
         })) {
             const Selection::Cell *end = std::remove_if(cells.data, cells.data + cells.size, [&](const Selection::Cell &cell) {
                 const int component = cellComponents[cell.cell];
-                return cell.mine != 0.0L && componentSizes[component] < config.filter.spaceThreshold;
+                return cell.mine != 0.0L && componentSizes[component] < spaceThreshold;
             });
             cells.resize(end - cells.data);
         }
-    }
-    if (!specified) {
         const long double lowestMine = shiftedThresholds ? lowestBoardMine : std::min_element(cells.data, cells.data + cells.size, [](const Selection::Cell &a, const Selection::Cell &b) {
             return a.mine < b.mine;
         })->mine;
-        const long double secondMineLimit = lowestBoardMine == 0.0L ? 0.0L : lowestBoardMine + config.filter.selectionThreshold2;
+        const long double secondMineLimit = lowestBoardMine == 0.0L ? 0.0L : lowestBoardMine + selectionThreshold2;
         for (int i = 0; i < (int)cells.size; ++i) {
             Selection::Cell &cell = cells[i];
-            if (cell.mine - lowestMine <= config.filter.selectionThreshold || isOffEdge(cell.cell) || longTermRiskCandidate(cell.cell, cell.mine)) continue;
+            if (cell.mine - lowestMine <= selectionThreshold || isOffEdge(cell.cell) || longTermRiskCandidate(cell.cell, cell.mine)) continue;
             cell.range = cell.mine <= secondMineLimit ? Range::Second : Range::Fallback;
         }
     }
-    // 支配剪枝只看排在后面的格，所以启用它时，传入的候选也要按雷率从低到高排。
-    if (!specified || config.exchange.dominance) {
-        std::sort(cells.data, cells.data + cells.size, [](const Selection::Cell &a, const Selection::Cell &b) {
-            if (a.range != b.range) return a.range < b.range;
-            if (a.mine != b.mine) return a.mine < b.mine;
-            if (a.preferred != b.preferred) return a.preferred;
-            return a.cell < b.cell;
-        });
-    }
+    // 支配剪枝只比较排在后面的格，同一档候选按雷率从低到高排。
+    std::sort(cells.data, cells.data + cells.size, [](const Selection::Cell &a, const Selection::Cell &b) {
+        if (a.range != b.range) return a.range < b.range;
+        if (a.mine != b.mine) return a.mine < b.mine;
+        if (a.preferred != b.preferred) return a.preferred;
+        return a.cell < b.cell;
+    });
 }
 
 void Selection::select(Result &result, Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
-                       Probability::Pool &probabilities, const Config &config,
-                       const vector<ObservedBoard::CellId> &requested, const Grid<long double> *influences) {
+                       Probability::Pool &probabilities, const vector<ObservedBoard::CellId> *detected, const Grid<long double> *influences) {
     Workspace &workspace = getWorkspace();
     vector<Cell> &cells = workspace.cells;
     result.candidates.resize(0);
     result.nodes = 0;
-    collect(cells, position, positions, probability, probabilities, config, requested, influences, &result.nodes);
+    collect(cells, position, positions, probability, probabilities, detected, influences, &result.nodes);
     Frontier &frontier = workspace.frontier;
     frontier.knownSafe = -1;
-    const bool specified = requested.size != 0;
     bool onlyDead = false;
     Range range = Range::First;
     for (int i = 0; i < (int)cells.size; ++i) {
@@ -277,7 +269,7 @@ void Selection::select(Result &result, Position::State &position, Position::Pool
         Candidate candidate{cell.cell, {}};
         Position().observe(position, probability, probabilities, cell.cell, candidate.observation);
         ++result.nodes;
-        if (!specified && cell.mine != 0.0L && isDead(candidate.observation)) {
+        if (!detected && cell.mine != 0.0L && isDead(candidate.observation)) {
             if (result.candidates.size == 0) {
                 result.candidates.push_back(candidate);
                 onlyDead = true;
@@ -289,13 +281,13 @@ void Selection::select(Result &result, Position::State &position, Position::Pool
             result.candidates.resize(0);
             onlyDead = false;
         }
-        if (config.exchange.interchangeable && std::any_of(result.candidates.data, result.candidates.data + result.candidates.size, [&](const Candidate &other) {
+        if (std::any_of(result.candidates.data, result.candidates.data + result.candidates.size, [&](const Candidate &other) {
             return interchangeable(position, probability, probabilities, candidate.cell, other.cell);
         })) continue;
-        if (range != Range::Fallback && (config.exchange.equivalence || config.exchange.dominance)) {
+        if (range != Range::Fallback) {
             const Range lastRange = result.candidates.size == 0 ? Range::Fallback : range;
             result.nodes += removeExchange(candidate, {cells.data + i + 1, (int)cells.size - i - 1}, lastRange,
-                                           frontier, position, positions, probability, probabilities, config.exchange);
+                                           frontier, position, positions, probability, probabilities);
         }
         result.candidates.push_back(candidate);
         if (range == Range::Fallback && result.candidates.size >= 2) break;

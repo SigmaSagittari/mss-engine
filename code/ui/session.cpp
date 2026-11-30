@@ -50,16 +50,13 @@ struct Session::Analysis {
     Position::CheckedResult checked;
 
     Analysis(int id, const Position::Config &config, const ObservedBoard::Result &board)
-        : id(id), positions(suggestions.combinations), checked(Position().analyzeChecked(board, positions, config, positions.probabilities)) {}
+        : id(id), checked(Position().analyzeChecked(board, positions, config, positions.probabilities)) {}
     ~Analysis() { suggestions.clear(positions); }
 
     bool matches(const ObservedBoard::Result &board, const Position::Config &config) const {
         const ShapeSolver::Config &cachedConfig = checked.state.config().shapeSolver;
         const ShapeSolver::Config &requested = config.shapeSolver;
-        // 退火参数由同一个 Session 持有，解析配置时只选择是否借用它。
-        if (cachedConfig.graphThreshold != requested.graphThreshold || cachedConfig.order != requested.order
-            || cachedConfig.window3Threshold != requested.window3Threshold || cachedConfig.sa != requested.sa)
-            return false;
+        if (cachedConfig.order != requested.order) return false;
         const ObservedBoard::Result &cached = checked.state.board;
         const int rows = board.cells.rows(), cols = board.cells.cols();
         return cached.totalMines == board.totalMines && cached.cells.rows() == rows && cached.cells.cols() == cols
@@ -91,7 +88,7 @@ struct Session::SearchTask {
 
     SuggestResult initialize(const Config &settings, const vector<ObservedBoard::CellId> &targets) {
         config.nodeLimit = 0;
-        const MovePolicy::Config::Guess guess{{settings.fiftyFifty.prefix, settings.longTermRisk ? &settings.fiftyFifty.eventLimit : nullptr, 100, 1}, &config};
+        const MovePolicy::Config::Guess guess{settings.fiftyFifty, config};
         const MovePolicy::Config policy{MovePolicy::Algorithm::Anytime, &guess, settings.brute.limit != 0 ? &settings.brute : nullptr};
         return MovePolicy().suggest(analysis->checked.state, analysis->positions, policy, analysis->suggestions, targets, result, details);
     }
@@ -269,14 +266,13 @@ bool Session::parsePositionConfig(const std::vector<FormField> &fields, Position
     else
         return false;
     config.shapeSolver.order = algo;
-    config.shapeSolver.sa = algo == ShapeSolverConfig::Order::AutoSA ? &config_.annealing : nullptr;
     return true;
 }
 
 bool Session::parseFiftyFifty(const std::vector<FormField> &fields, Config &config, std::string &response) {
     int prefix;
     if (!parseInteger(formFieldText(fields, "templatePrefix"), prefix) || prefix < 1 || prefix > FiftyFiftyData().count()) { response = error(Error::TemplatePrefix); return false; }
-    if (config.longTermRisk && (!parseInteger(formFieldText(fields, "ltrEventLimit"), config.fiftyFifty.eventLimit) || config.fiftyFifty.eventLimit < 1)) {
+    if (!parseInteger(formFieldText(fields, "ltrEventLimit"), config.fiftyFifty.eventLimit) || config.fiftyFifty.eventLimit < 1) {
         response = error(Error::LtrEventLimit);
         return false;
     }
@@ -497,12 +493,10 @@ std::string Session::analyze(const std::vector<FormField> &fields) {
             else {
                 Config config = config_;
                 if (!parseFiftyFifty(fields, config, response)) return response;
-                const FiftyFifty::Config fifty{config.fiftyFifty.prefix, &config.fiftyFifty.eventLimit, 100, 1};
                 TemplateLongTermRisk::Result risk;
-                FiftyFifty::Pool &pool = analysis_->suggestions.fiftyFifty;
-                const FiftyFiftyData::Pool &table = FiftyFifty().prepareRisk(risk, position, positions, probability, positions.probabilities, fifty, pool);
+                FiftyFifty().prepareRisk(risk, position, positions, probability, positions.probabilities, config.fiftyFifty);
                 const TemplateLongTermRisk::Details details = TemplateLongTermRisk().influence<TemplateLongTermRisk::DetailRequest::Details>(
-                    cell, risk, position, positions, probability, positions.probabilities, table);
+                    cell, risk, position, positions, probability, positions.probabilities);
                 result << ",\"longTermRisk\":{\"algorithm\":\"templates\",\"bodyUnion\":" << details.body << ",\"restrictionCounts\":[";
                 for (int k = 0; k < (int)details.restrictions.size; ++k) {
                     if (k != 0) result << ',';
@@ -797,8 +791,7 @@ std::string Session::playUntilNoSafe(const std::vector<FormField> &fields) {
     }
     if (count != board.totalMines)
         return error(Error::MineCount);
-    Combination::Pool combinations;
-    Game game(grid, ObservedBoard::Result(rows, cols, totalMines), config, combinations);
+    Game game(grid, ObservedBoard::Result(rows, cols, totalMines), config);
     vector<ObservedBoard::CellId> revealed;
     for (int row = 0; row < rows; ++row)
         for (int col = 0; col < cols; ++col) {
@@ -816,7 +809,7 @@ std::string Session::playUntilNoSafe(const std::vector<FormField> &fields) {
     const bool includeProbabilities = formFieldText(fields, "includeProbabilities") == "true";
     const std::string highlight = formFieldText(fields, "highlight");
     if ((includeProbabilities || !highlight.empty()) && game.state() == Game::State::Running) {
-        Position::Pool positions(combinations);
+        Position::Pool positions;
         Position::State position = Position().analyze(played, positions, config);
         if (includeProbabilities) {
             const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);

@@ -18,8 +18,6 @@ struct Pool {
         SuggestResult::Reason reason;
     };
 
-    Combination::Pool combinations;
-    FiftyFifty::Pool fiftyFifty;
     AnytimeSearch::Pool anytime;
     FlatHashTable<U128, Entry, U128Hash> cache;
 
@@ -37,7 +35,7 @@ struct MovePolicy {
 
         struct Guess {
             FiftyFifty::Config fiftyFifty;
-            const AnytimeSearch::Config *anytime; // 借用本次搜索的配置。
+            AnytimeSearch::Config anytime;
         };
         const Guess *guess; // 借用本次选招的配置。LowRisk 传 nullptr。
 

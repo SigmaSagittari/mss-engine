@@ -6,16 +6,11 @@
 
 namespace mss::UI {
 
-// UI 持有搜索参数；MovePolicy 仅在调用期间借用这些值。
+// UI 持有搜索参数。
 struct Config {
-    struct Fifty {
-        int prefix, eventLimit;
-    };
-    ShapeSolverConfig::SA annealing;
     Position::Config position;
-    bool longTermRisk;
     AnytimeSearch::Config anytime;
-    Fifty fiftyFifty;
+    FiftyFifty::Config fiftyFifty;
     MovePolicy::Config::Brute brute;
 
     Config(bool parallel);

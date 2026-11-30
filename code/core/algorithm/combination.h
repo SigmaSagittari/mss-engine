@@ -1,26 +1,11 @@
 #pragma once
 
-#include <algorithm>
-#include <cstddef>
-
-#include "core/datastructure/vector.h"
+#include "core/compiler.h"
 
 namespace mss {
 
-// 二项式系数：小规模查表，大规模复用逐行展开的 Pascal 三角缓存。
+// 二项式系数。通用入口复用逐行展开的 Pascal 三角缓存。
 struct Combination {
-    // 各行沿用生成时的浮点精度；跨线程接续计算时复用已缓存系数。
-    struct Pool {
-        // -1 表示尚未展开任何一行。
-        Pool() : max_n(-1) {}
-
-      private:
-        friend struct Combination;
-
-        int max_n;
-        vector<long double> values;
-    };
-
     // 前置条件：0 <= k <= n <= 9。
     long double chooseSmall(int n, int k) {
         static const long double values[10][10] = {
@@ -39,7 +24,12 @@ struct Combination {
     }
 
     // 前置条件：0 <= k <= n。
-    long double chooseLarge(int n, int k, Pool &pool);
+    long double choose(int n, int k);
+
+  private:
+    struct Table;
+    MSS_NOINLINE Table &getTable();
+    MSS_NOINLINE void extend(Table &table, int n);
 };
 
 } // 命名空间 mss

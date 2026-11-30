@@ -6,7 +6,6 @@
 #include "algo/probability_engine/observed_board/observed_board.h"
 #include "algo/probability_engine/shape_solver/shape_solver.h"
 #include "algo/probability_engine/structure/structure.h"
-#include "core/algorithm/combination.h"
 #include "core/datastructure/grid.h"
 #include "core/datastructure/vector.h"
 #include "core/datastructure/vector_pool.h"
@@ -47,13 +46,12 @@ struct Probability {
     // 两种结果的切片在池清空、销毁或对应段被截断时失效。
     struct Pool {
         ShapeSolver::DistributionPool &distributions;
-        Combination::Pool &combinations;
         vectorPool<Result::Block> blocks;
         vectorPool<long double> blockProbabilities;
         vectorPool<vectorPool<long double>::vector> instanceBoxes;
         vectorPool<long double> boxProbabilities;
 
-        Pool(ShapeSolver::DistributionPool &distributions, Combination::Pool &combinations) : distributions(distributions), combinations(combinations) {}
+        Pool(ShapeSolver::DistributionPool &distributions) : distributions(distributions) {}
         void clear();
     };
 
@@ -70,7 +68,7 @@ struct Probability {
 
     // 输入必须来自同一当前盘面且至少存在一种合法全盘布局；assignments 与 assignments.shapes 同期清空。
     // 按具体全盘雷位近似均匀抽样；函数会 resize 并清零 result，1 表示雷。
-    void sampleMineBoard(const ObservedBoard::Result &board, const Basic::Result &basic, const Structure::Result &structure, ShapeSolver::AssignmentPool &assignments, Combination::Pool &combinations, U128 seed, Grid<char> &result);
+    void sampleMineBoard(const ObservedBoard::Result &board, const Basic::Result &basic, const Structure::Result &structure, ShapeSolver::AssignmentPool &assignments, U128 seed, Grid<char> &result);
 
     // 查询同一盘面的格子雷概率，要求全盘有解。判定约定见 BoxResult。
     long double mineProbability(const BoxResult &result, const Pool &pool, ObservedBoard::CellId cell, const ObservedBoard::Result &board, const Basic::Result &basic, const Structure::Result &structure);
@@ -80,9 +78,8 @@ struct Probability {
     friend struct PolyProductTree;
     Workspace &getWorkspace();
     bool collectFrontiers(const vector<ShapeSolver::DistributionId> &distributionIds, const ShapeSolver::DistributionPool &distributions, vector<Poly> &frontiers, int &tSum);
-    long double countWeightedWays(const Poly &polynomial, int totalMines, int freeCells, Combination::Pool &combinations);
+    long double countWeightedWays(const Poly &polynomial, int totalMines, int freeCells);
     long double limitProbability(long double probability);
-    long double pickFreeWays(int freeCells, int freeMines, Combination::Pool &combinations);
 };
 
 template <typename Callback>

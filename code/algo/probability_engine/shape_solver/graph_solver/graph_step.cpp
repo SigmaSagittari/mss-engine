@@ -192,7 +192,7 @@ void ShapeSolverGraphStep::makeWindow3Order(const vector<int> &offsets, const ve
 }
 
 // 从 seed 出发做模拟退火，最优顺序写入 best。
-void ShapeSolverGraphStep::makeSAOrder(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, const vector<Structure::BoxId> &seed, const ShapeSolverConfig &config, vector<Structure::BoxId> &best) {
+void ShapeSolverGraphStep::makeSAOrder(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, const vector<Structure::BoxId> &seed, vector<Structure::BoxId> &best) {
     Workspace &workspace = getWorkspace();
     const int boxCount = seed.size;
     auto nextRandom = [](std::uint64_t &state) {
@@ -209,9 +209,8 @@ void ShapeSolverGraphStep::makeSAOrder(const vector<int> &offsets, const vector<
     current = seed;
     candidate = seed;
     std::pair<int, int> bestScore = orderScore(offsets, adjacentBoxes, best);
-    const ShapeSolverConfig::SA &sa = *config.sa;
-    const double cooling = std::pow(sa.endTemperature / sa.startTemperature, 1.0 / (sa.iterations - 1));
-    for (int round = 0; round < sa.rounds; ++round) {
+    const double cooling = std::pow(saEndTemperature / saStartTemperature, 1.0 / (saIterations - 1));
+    for (int round = 0; round < saRounds; ++round) {
         std::uint64_t state = 0x9e3779b97f4a7c15ULL + (std::uint64_t)round * 0x6a09e667f3bcc909ULL;
         current = seed;
         for (int perturb = 0; perturb < round; ++perturb) {
@@ -221,8 +220,8 @@ void ShapeSolverGraphStep::makeSAOrder(const vector<int> &offsets, const vector<
         }
         std::pair<int, int> currentScore = orderScore(offsets, adjacentBoxes, current);
         int currentEnergy = energy(currentScore);
-        double temperature = sa.startTemperature;
-        for (int iteration = 0; iteration < sa.iterations; ++iteration) {
+        double temperature = saStartTemperature;
+        for (int iteration = 0; iteration < saIterations; ++iteration) {
             candidate = current;
             const int left = (int)(nextRandom(state) % (std::uint64_t)boxCount);
             const int right = (int)(nextRandom(state) % (std::uint64_t)boxCount);
@@ -258,13 +257,13 @@ void ShapeSolverGraphStep::makeSAOrder(const vector<int> &offsets, const vector<
     }
 }
 
-void ShapeSolverGraphStep::makeAutoOrder(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, const ShapeSolverConfig &config, vector<Structure::BoxId> &order) {
+void ShapeSolverGraphStep::makeAutoOrder(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, vector<Structure::BoxId> &order) {
     Workspace &workspace = getWorkspace();
     vector<Structure::BoxId> &candidate = workspace.order.candidate;
     const Structure::BoxId initial = farthestBox(offsets, adjacentBoxes, 0);
     makeGreedyOrder(offsets, adjacentBoxes, initial, order);
     const std::pair<int, int> bestScore = orderScore(offsets, adjacentBoxes, order);
-    if (bestScore.first > config.window3Threshold) {
+    if (bestScore.first > window3Threshold) {
         candidate = order;
         makeWindow3Order(offsets, adjacentBoxes, candidate);
         if (orderScore(offsets, adjacentBoxes, candidate) < bestScore)
@@ -272,16 +271,16 @@ void ShapeSolverGraphStep::makeAutoOrder(const vector<int> &offsets, const vecto
     }
 }
 
-void ShapeSolverGraphStep::makeAutoSAOrder(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, const ShapeSolverConfig &config, vector<Structure::BoxId> &order) {
+void ShapeSolverGraphStep::makeAutoSAOrder(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, vector<Structure::BoxId> &order) {
     Workspace &workspace = getWorkspace();
     vector<Structure::BoxId> &seed = workspace.order.seed;
     vector<Structure::BoxId> &best = workspace.order.best;
-    makeAutoOrder(offsets, adjacentBoxes, config, order);
+    makeAutoOrder(offsets, adjacentBoxes, order);
     const std::pair<int, int> bestScore = orderScore(offsets, adjacentBoxes, order);
-    if (bestScore.first <= config.window3Threshold)
+    if (bestScore.first <= window3Threshold)
         return;
     makeGreedyOrder(offsets, adjacentBoxes, -1, seed);
-    makeSAOrder(offsets, adjacentBoxes, seed, config, best);
+    makeSAOrder(offsets, adjacentBoxes, seed, best);
     if (orderScore(offsets, adjacentBoxes, best) < bestScore)
         order = best;
 }
@@ -353,16 +352,16 @@ void ShapeSolverGraphStep::makeOrder(const vector<int> &offsets, const vector<St
     }
     if (config.order == ShapeSolverConfig::Order::SA) {
         makeGreedyOrder(offsets, adjacent, -1, scratch.seed);
-        makeSAOrder(offsets, adjacent, scratch.seed, config, scratch.best);
+        makeSAOrder(offsets, adjacent, scratch.seed, scratch.best);
         order = scratch.best;
         return;
     }
     if (config.order == ShapeSolverConfig::Order::Auto) {
-        makeAutoOrder(offsets, adjacent, config, order);
+        makeAutoOrder(offsets, adjacent, order);
         return;
     }
     if (config.order == ShapeSolverConfig::Order::AutoSA) {
-        makeAutoSAOrder(offsets, adjacent, config, order);
+        makeAutoSAOrder(offsets, adjacent, order);
         return;
     }
     assert_(false, "ShapeSolverGraphStep::makeOrder: 无效的消元顺序策略");
