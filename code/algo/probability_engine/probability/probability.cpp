@@ -7,6 +7,7 @@
 #include "core/algorithm/poly.h"
 #include "core/algorithm/rng.h"
 #include "core/assert.h"
+#include "core/compiler.h"
 
 namespace mss {
 
@@ -124,7 +125,7 @@ struct PolyProductTree {
     }
 };
 
-__declspec(noinline) Probability::Workspace &Probability::getWorkspace() {
+MSS_NOINLINE Probability::Workspace &Probability::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }

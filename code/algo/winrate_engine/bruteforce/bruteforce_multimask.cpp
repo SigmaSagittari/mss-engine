@@ -9,6 +9,7 @@
 #include <thread>
 #endif
 
+#include "core/compiler.h"
 #include "core/datastructure/grid.h"
 
 namespace mss {
@@ -70,7 +71,7 @@ struct BruteForceMultimask::Workspace {
     vector<long long> nodes;
 };
 
-__declspec(noinline) BruteForceMultimask::Workspace &BruteForceMultimask::getWorkspace() {
+MSS_NOINLINE BruteForceMultimask::Workspace &BruteForceMultimask::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }

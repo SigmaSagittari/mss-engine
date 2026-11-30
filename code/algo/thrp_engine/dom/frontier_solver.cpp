@@ -5,6 +5,7 @@
 #include <limits>
 #include <numeric>
 
+#include "core/compiler.h"
 #include "core/datastructure/bit_mask.h"
 #include "core/datastructure/flat_hashtable.h"
 #include "core/datastructure/vector.h"
@@ -372,7 +373,7 @@ struct FrontierSolver::Workspace {
     } pruning;
 };
 
-__declspec(noinline) FrontierSolver::Workspace &FrontierSolver::getWorkspace() {
+MSS_NOINLINE FrontierSolver::Workspace &FrontierSolver::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }

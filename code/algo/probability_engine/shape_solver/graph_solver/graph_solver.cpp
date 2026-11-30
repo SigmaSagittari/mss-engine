@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "core/algorithm/combination.h"
+#include "core/compiler.h"
 
 namespace mss {
 
@@ -69,7 +70,7 @@ struct ShapeSolverGraph::Workspace {
     ObservedLayer observedCurrent, observedNext;
 };
 
-__declspec(noinline) ShapeSolverGraph::Workspace &ShapeSolverGraph::getWorkspace() {
+MSS_NOINLINE ShapeSolverGraph::Workspace &ShapeSolverGraph::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }

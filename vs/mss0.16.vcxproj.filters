@@ -289,6 +289,9 @@
     <ClInclude Include="..\code\core\assert.h">
       <Filter>core</Filter>
     </ClInclude>
+    <ClInclude Include="..\code\core\compiler.h">
+      <Filter>core</Filter>
+    </ClInclude>
     <ClInclude Include="..\code\core\config.h">
       <Filter>core</Filter>
     </ClInclude>

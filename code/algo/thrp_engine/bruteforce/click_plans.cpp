@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 
+#include "core/compiler.h"
 #include "core/datastructure/flat_hashtable.h"
 
 namespace mss {
@@ -63,7 +64,7 @@ template <int Words> struct ThrPClickPlans<Words>::Workspace {
     FlatHashTable<std::uint64_t, int> sparse[maxCenters];
 };
 
-template <int Words> __declspec(noinline) ThrPClickPlans<Words>::Workspace &ThrPClickPlans<Words>::getWorkspace() {
+template <int Words> MSS_NOINLINE ThrPClickPlans<Words>::Workspace &ThrPClickPlans<Words>::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }

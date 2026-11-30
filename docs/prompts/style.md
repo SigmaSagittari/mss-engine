@@ -155,7 +155,7 @@ vector() : data(nullptr), size(0), capacity(0) {}
 
 - 模块通过普通成员函数 `getWorkspace()` 取得内部的 `Workspace&`。
 - 函数内以 `static thread_local Workspace` 持有并复用临时容器及已分配内存，避免重复申请和释放。
-- getter 定义使用 `__declspec(noinline)`：把 TLS 寻址和初始化检查留在 getter 里，算法入口取得引用后使用普通地址。
+- getter 定义使用 `MSS_NOINLINE`：把 TLS 寻址和初始化检查留在 getter 里，算法入口取得引用后使用普通地址。
 - 公开算法接口省去工作区参数。完整工作区及内部辅助数据类型定义留在 `.cpp`；头文件保留必要的前置声明、getter 和算法函数声明。
 - 函数体内不得新建 STL 容器，也不得用自定义 `vector` 或局部结构体绕过。
 - 跨调用保留的结果、缓存和状态，由对应的结果、池或状态对象持有，不要放进工作区。

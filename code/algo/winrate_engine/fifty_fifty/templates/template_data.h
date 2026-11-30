@@ -4,6 +4,7 @@
 
 #include "algo/probability_engine/observed_board/observed_board.h"
 #include "algo/winrate_engine/fifty_fifty/templates/template_catalog.h"
+#include "core/compiler.h"
 #include "core/datastructure/grid.h"
 #include "core/datastructure/vector_pool.h"
 
@@ -73,7 +74,7 @@ struct FiftyFiftyData {
         vector<Node> nodes;
     };
 
-    __declspec(noinline) Workspace &getWorkspace() {
+    MSS_NOINLINE Workspace &getWorkspace() {
         static thread_local Workspace workspace;
         return workspace;
     }

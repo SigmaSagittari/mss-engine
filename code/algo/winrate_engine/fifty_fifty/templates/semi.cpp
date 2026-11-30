@@ -5,6 +5,7 @@
 
 #include "algo/winrate_engine/fifty_fifty/fifty_fifty.h"
 #include "core/algorithm/neighbors.h"
+#include "core/compiler.h"
 
 namespace mss {
 
@@ -27,7 +28,7 @@ struct TemplateSemi::Workspace {
     vector<unsigned char> queued;
 };
 
-__declspec(noinline) TemplateSemi::Workspace &TemplateSemi::getWorkspace() {
+MSS_NOINLINE TemplateSemi::Workspace &TemplateSemi::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }

@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "core/assert.h"
+#include "core/compiler.h"
 
 namespace mss {
 
@@ -42,7 +43,7 @@ struct AnytimeSearch::Workspace {
     vector<int> path;
 };
 
-__declspec(noinline) AnytimeSearch::Workspace &AnytimeSearch::getWorkspace() {
+MSS_NOINLINE AnytimeSearch::Workspace &AnytimeSearch::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }

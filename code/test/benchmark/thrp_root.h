@@ -15,6 +15,7 @@
 #include "algo/winrate_engine/move_policy.h"
 #include "core/algorithm/neighbors.h"
 #include "game/game.h"
+#include "core/compiler.h"
 
 namespace test::benchmark {
 
@@ -83,7 +84,7 @@ struct ThrPRoot {
             mss::vector<int> freeCells, suffixMin, suffixMax;
         } enumeration;
     };
-    __declspec(noinline) Workspace &getWorkspace() {
+    MSS_NOINLINE Workspace &getWorkspace() {
         static thread_local Workspace workspace;
         return workspace;
     }
@@ -140,7 +141,7 @@ struct ThrPRoot {
         suggestions.anytime.clear(episode.positions);
         suggestions.cache.clear();
     }
-    // 一次付费动作的零区展开收齐后，只更新一次本局 Position。
+    // 双击可能同时翻完安全格和踩雷，整次开格无雷才更新盘面。
     void reveal(Episode &episode, const Move &move) {
         Workspace &workspace = getWorkspace();
         mss::vector<int> &queue = workspace.queue;
@@ -154,20 +155,19 @@ struct ThrPRoot {
         else mss::forEachAdjacent(move.cell / 16, move.cell % 16, 16, 16, [&](int y, int x) { add(y * 16 + x); });
         for (int at = 0; at < (int)queue.size; ++at) {
             const int cell = queue[at];
-            if (number(episode, cell) == 0)
+            const int digit = number(episode, cell);
+            if (digit == 9) { episode.state = Episode::State::Lost; return; }
+            if (digit == 0)
                 mss::forEachAdjacent(cell / 16, cell % 16, 16, 16, [&](int y, int x) { add(y * 16 + x); });
         }
         mss::vector<mss::ObservedBoard::Delta::Change> &changes = workspace.changes;
         changes.resize(0);
-        for (int at = 0; at < (int)queue.size && episode.state == Episode::State::Running; ++at) {
+        for (int at = 0; at < (int)queue.size; ++at) {
             const int cell = queue[at];
-            const Cell previous = episode.position.board.cells[0][cell];
-            if (previous != Cell::Hidden && previous != Cell::ForcedSafe) continue;
-            const int digit = number(episode, cell);
-            if (digit == 9) { episode.state = Episode::State::Lost; break; }
-            changes.push_back({cell, previous, (Cell)digit});
-            if (--episode.remainingSafe == 0) episode.state = Episode::State::Won;
+            changes.push_back({cell, episode.position.board.cells[0][cell], (Cell)number(episode, cell)});
+            --episode.remainingSafe;
         }
+        if (episode.remainingSafe == 0) episode.state = Episode::State::Won;
         mss::Position().update(episode.position, changes, episode.positions);
     }
     void apply(Episode &episode, const Move &move) {
@@ -304,16 +304,24 @@ struct ThrPRoot {
         for (int i = (int)result.worlds.size - 1; i > 0; --i) std::swap(result.worlds[i], result.worlds[uniform(random, i + 1)]);
     }
     bool ensure(int at, Result &result, mss::Position::State &position, mss::Position::Pool &positions,
-                mss::ShapeSolver::AssignmentPool &assignments, mss::Random &random, const Config &config) {
+                mss::ShapeSolver::AssignmentPool &assignments, mss::Random &random, const Config &config,
+                std::uint64_t gameId, int threadId, int paid) {
         if (result.enumerated) return at < (int)result.worlds.size;
         Workspace &workspace = getWorkspace();
+        std::uint64_t draws = 0, rejected = 0;
         while (at >= (int)result.worlds.size) {
             const mss::U128 seed{random.next(), random.next()};
             mss::Probability().sampleMineBoard(position.board, position.basic, position.structure, assignments,
                 positions.probabilities.combinations, seed, workspace.layout);
             const std::size_t before = result.worlds.size;
             appendWorld(result, workspace.layout, config.highPotential);
+            ++draws;
             if (config.highPotential && result.worlds.size != before) result.seeds.push_back(seed);
+            if (result.worlds.size == before && ++rejected % 100000 == 0) {
+                std::fprintf(stderr, "threadId=%d gameId=%llu paid=%d draws=%llu rejected=%llu\n", threadId,
+                    (unsigned long long)gameId, paid, (unsigned long long)draws, (unsigned long long)rejected);
+                std::fflush(stderr);
+            }
         }
         return true;
     }
@@ -375,7 +383,7 @@ struct ThrPRoot {
     void save(const Config &config, std::uint64_t gameId, int threadId, mss::U128 gameSeed, Episode &actual, const Result &result) {
         std::size_t maps = 0;
         for (const Arm *arm = result.arms.data; arm != result.arms.data + result.arms.size; ++arm) maps = (std::max)(maps, arm->records.count);
-        char path[4096], temporary[4096];
+        char path[4096], temporary[sizeof(path) + sizeof(".part") - 1];
         const std::uint64_t time = timestamp();
         std::snprintf(path, sizeof(path), "%s/%s-%llu-t%d-%llu-%d.ioe", config.directory, config.highPotential ? "high" : "ordinary",
             (unsigned long long)time, threadId, (unsigned long long)gameId, actual.paid);
@@ -403,6 +411,7 @@ struct ThrPRoot {
         mss::assert_(std::fclose(file) == 0, "关闭采集文件失败");
         std::filesystem::rename(temporary, path, error); mss::assert_(!error, "发布采集文件失败");
         std::printf("%s：%zu 张图，%zu 招，%d 条记录\n", path, maps, result.arms.size, result.calls);
+        std::fflush(stdout);
     }
     Move collect(Episode &actual, mss::U128 gameSeed, std::uint64_t id, int threadId, mss::Suggest::Pool &suggestions, const Config &config) {
         mss::Position::Pool positions(suggestions.combinations);
@@ -412,13 +421,14 @@ struct ThrPRoot {
         Result result(drawSeed, total < config.enumerationLimit);
         mss::ShapeSolver::AssignmentPool assignments(positions.structure);
         mss::Random random(drawSeed.lo, drawSeed.hi);
+        auto ensureWorld = [&](int at) { return ensure(at, result, position, positions, assignments, random, config, id, threadId, actual.paid); };
         if (result.enumerated) { enumerate(position, positions, result, config); shuffle(result); }
-        else ensure(0, result, position, positions, assignments, random, config);
+        else ensureWorld(0);
         mss::assert_(result.worlds.size != 0, "当前局面没有相容的合格雷图");
         candidates(position.board, actual.flags, result.arms);
         mss::assert_(result.arms.size != 0, "当前局面没有可用招法");
         for (int at = 0; at < 4 && result.calls < config.rollouts; ++at) {
-            if (!ensure(at, result, position, positions, assignments, random, config)) break;
+            if (!ensureWorld(at)) break;
             for (int arm = 0; arm < (int)result.arms.size && result.calls < config.rollouts; ++arm) take(arm, at, result, actual, suggestions, config);
         }
         Workspace &workspace = getWorkspace();
@@ -442,7 +452,7 @@ struct ThrPRoot {
                 const long double value = 0.5L * std::erfc(-p.mean / std::sqrt(2 * v / n)) * v / (n * (n + 1.0L) * pending);
                 if (value > priority) { priority = value; selected = arm; at = n; }
             }
-            if (selected < 0 || !ensure(at, result, position, positions, assignments, random, config)) break;
+            if (selected < 0 || !ensureWorld(at)) break;
             const int pending[2] = {leader, selected};
             for (int i = 0; i < 2; ++i) if (result.arms[pending[i]].records.count == (std::size_t)at)
                 take(pending[i], at, result, actual, suggestions, config);
@@ -451,12 +461,13 @@ struct ThrPRoot {
         save(config, id, threadId, gameSeed, actual, result);
         return chosen;
     }
-    void game(std::uint64_t id, int threadId, mss::Suggest::Pool &suggestions, const Config &config) {
+    void game(std::uint64_t id, int threadId, mss::Suggest::Pool &suggestions, const Config &config, const std::atomic<bool> *stop) {
         mss::Random random(mss::splitmix64(id), mss::splitmix64(config.seed));
         mss::U128 actualSeed{random.next(), random.next()};
         Workspace &workspace = getWorkspace();
         mss::Grid<char> &layout = workspace.layout;
         for (;;) {
+            if (stop && stop->load(std::memory_order_relaxed)) return;
             actualSeed = mss::Minefield().safeSeed(256, 40, actualSeed, 0);
             mss::Random generation(actualSeed.lo, actualSeed.hi);
             layout.resize(16, 16, 0); mss::Minefield().generate(layout, 40, generation);
@@ -472,38 +483,42 @@ struct ThrPRoot {
                 episode.position.board, episode.position.basic, episode.position.structure) == 1.0L) continue;
             apply(episode, Move(Move::Kind::Open, corner));
         }
-        while (episode.state == Episode::State::Running) {
+        while (episode.state == Episode::State::Running && (!stop || !stop->load(std::memory_order_relaxed))) {
             const Move move = uniform(random, 10) == 0 ? collect(episode, actualSeed, id, threadId, suggestions, config) :
                 suggest(episode, suggestions, config);
             apply(episode, move);
         }
         releaseSuggestions(episode, suggestions);
     }
-    // 编号按值传入，每个工作线程持有独立选招池，next 和 config 覆盖整个无限采集过程。
-    void work(int threadId, std::atomic<std::uint64_t> &next, const Config &config) {
+    // 每个工作线程持有独立选招池，采集完当前样本后才检查停机。
+    void work(int threadId, std::atomic<std::uint64_t> &next, const Config &config, const std::atomic<bool> *stop) {
         mss::Suggest::Pool suggestions;
-        for (;;) game(next.fetch_add(1), threadId, suggestions, config);
+        while (!stop || !stop->load(std::memory_order_relaxed)) game(next.fetch_add(1), threadId, suggestions, config, stop);
     }
     std::uint64_t timestamp() {
         return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     }
-    // 本机入口；服务器线程数、盘源和两个额度都在这份配置中明确设置。
-    void run() {
+    void run() { run("ioe-40000", 1, true, nullptr); }
+    void run(const char *directory, int workers, bool highPotential, const std::atomic<bool> *stop) {
         const int eventLimit = 1;
         const mss::AnytimeSearch::Config anytime{{{8, 0.10L, 0.20L}, {true, true, true}}, 0.001L, 1024, {6, 3, 1}};
         const mss::MovePolicy::Config::Guess guess{{2, &eventLimit, 2, 1}, &anytime};
-        const Config config{"ioe-40000", 1, true, timestamp(), 40000, 40000, {{35, mss::ShapeSolverConfig::Order::Auto, 15, nullptr}},
+        const Config config{directory, workers, highPotential, timestamp(), 40000, 40000, {{35, mss::ShapeSolverConfig::Order::Auto, 15, nullptr}},
             {mss::MovePolicy::Algorithm::Anytime, &guess, nullptr}};
-        run(config);
+        run(config, stop);
     }
-    void run(const Config &config) {
+    // stop 若非空，调用方须保留至 run 返回。已开始的样本按原预算采完并发布。
+    void run(const Config &config, const std::atomic<bool> *stop = nullptr) {
         mss::assert_(config.workers > 0 && config.rollouts > 0 && config.enumerationLimit > 0 && !config.policy.brute, "采集配置无效：续打必须关闭胜率暴力残局");
         std::error_code error; std::filesystem::create_directories(config.directory, error);
         mss::assert_(!error, "无法创建采集目录");
         std::atomic<std::uint64_t> next(config.seed);
-        for (int threadId = 1; threadId < config.workers; ++threadId)
-            std::thread([this, threadId, &next, &config]() { work(threadId, next, config); }).detach();
-        work(0, next, config);
+        std::thread *threads = new std::thread[config.workers - 1];
+        auto worker = [&](int threadId) { work(threadId, next, config, stop); };
+        for (int i = 0; i < config.workers - 1; ++i) threads[i] = std::thread(worker, i + 1);
+        worker(0);
+        for (int i = 0; i < config.workers - 1; ++i) threads[i].join();
+        delete[] threads;
     }
 };
 

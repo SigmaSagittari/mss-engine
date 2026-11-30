@@ -1,4 +1,5 @@
 #include "algo/thrp_engine/bruteforce/layout_filter/constraints.h"
+#include "core/compiler.h"
 
 #include <algorithm>
 
@@ -23,7 +24,7 @@ template <int Words> struct ThrPConstraints<Words>::Workspace {
     vector<Ranked> sorted;
 };
 
-template <int Words> __declspec(noinline) ThrPConstraints<Words>::Workspace &ThrPConstraints<Words>::getWorkspace() {
+template <int Words> MSS_NOINLINE ThrPConstraints<Words>::Workspace &ThrPConstraints<Words>::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }

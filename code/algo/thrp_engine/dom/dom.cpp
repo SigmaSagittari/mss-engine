@@ -6,6 +6,7 @@
 #include <type_traits>
 
 #include "algo/thrp_engine/dom/frontier_solver.h"
+#include "core/compiler.h"
 #include "core/datastructure/bit_mask.h"
 
 namespace mss::thrp_dom {
@@ -524,7 +525,7 @@ private:
         } order;
     };
 
-    __declspec(noinline) Workspace &getWorkspace() {
+    MSS_NOINLINE Workspace &getWorkspace() {
         static thread_local Workspace workspace;
         return workspace;
     }

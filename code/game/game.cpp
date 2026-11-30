@@ -4,6 +4,7 @@
 
 #include "core/algorithm/neighbors.h"
 #include "core/algorithm/rng.h"
+#include "core/compiler.h"
 
 namespace mss {
 
@@ -11,7 +12,7 @@ struct Minefield::Workspace {
     vector<int> order;
 };
 
-__declspec(noinline) Minefield::Workspace &Minefield::getWorkspace() {
+MSS_NOINLINE Minefield::Workspace &Minefield::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }
@@ -54,7 +55,7 @@ struct Game::Workspace {
     DynamicBitset visited;
 };
 
-__declspec(noinline) Game::Workspace &Game::getWorkspace() {
+MSS_NOINLINE Game::Workspace &Game::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }

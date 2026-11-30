@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "algo/winrate_engine/basic/lowrisk/lowrisk.h"
+#include "core/compiler.h"
 
 namespace mss {
 
@@ -28,7 +29,7 @@ struct MovePolicy::Workspace {
     Grid<long double> longTermRisk;
 };
 
-__declspec(noinline) MovePolicy::Workspace &MovePolicy::getWorkspace() {
+MSS_NOINLINE MovePolicy::Workspace &MovePolicy::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }

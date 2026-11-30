@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "core/algorithm/neighbors.h"
+#include "core/compiler.h"
 
 namespace mss {
 
@@ -262,7 +263,7 @@ struct TemplateLongTermRisk::Query {
     }
 };
 
-__declspec(noinline) TemplateLongTermRisk::Workspace &TemplateLongTermRisk::getWorkspace() {
+MSS_NOINLINE TemplateLongTermRisk::Workspace &TemplateLongTermRisk::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }

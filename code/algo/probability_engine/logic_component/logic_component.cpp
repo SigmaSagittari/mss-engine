@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "core/algorithm/neighbors.h"
+#include "core/compiler.h"
 
 namespace mss {
 
@@ -13,7 +14,7 @@ struct LogicComponent::Workspace {
     vector<ObservedBoard::CellId> pending;
 };
 
-__declspec(noinline) LogicComponent::Workspace &LogicComponent::getWorkspace() {
+MSS_NOINLINE LogicComponent::Workspace &LogicComponent::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }
