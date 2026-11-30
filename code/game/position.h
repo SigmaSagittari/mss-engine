@@ -124,6 +124,9 @@ struct Position {
     ProbabilityResult analyzeProbability(State &result, Pool &pool, Probability::Pool &probabilities);
     // 先同步 Structure，再返回满足当前盘面和总雷数的摆法数。
     long double countWays(State &result, Pool &pool);
+    // 变更契约同 update。临时应用变更，校验受影响的数字约束后计数，并立即撤回。
+    // 原盘面的概率缓存与 LogicComponent 结果均保持有效。
+    long double countWays(State &result, const vector<ObservedBoard::Delta::Change> &changes, Pool &pool);
 
     // 计算点开 cell 后出现 0～8 或踩雷的概率。cell 是隐藏格或未揭必安格。
     // position 的 Structure 已同步。probability 对应当前盘面，切片来自 probabilities。
@@ -148,6 +151,8 @@ struct Position {
     Workspace &getWorkspace();
     ObservedBoard::Delta updateBoard(State &state, const vector<ObservedBoard::Delta::Change> &changes, ObservedBoard::Pool &pool);
     void analyzeDistributions(const State &result, ShapeSolver::DistributionPool &pool, vector<ShapeSolver::DistributionId> &distributionIds);
+    long double countWaysUncached(const State &result, Pool &pool);
+    bool validBasicDelta(const ObservedBoard::Result &board, const Basic::Result &basic, const Basic::Delta &delta, const Basic::Pool &pool);
 };
 
 } // 命名空间 mss
