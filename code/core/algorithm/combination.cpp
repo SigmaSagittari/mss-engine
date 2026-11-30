@@ -1,60 +1,90 @@
 #include "core/algorithm/combination.h"
 
-#include <atomic>
+#include <bit>
+#include <cmath>
 #include <cstdint>
-#include <limits>
 #include <mutex>
 
-#include "core/assert.h"
 #include "core/datastructure/vector.h"
 
 namespace mss {
 
 struct Combination::Table {
-    static_assert(std::atomic<int>::is_always_lock_free);
+    struct Factor {
+        long double mantissa;
+        long double inverse;
+        std::int64_t exponent;
+        std::int64_t inverseExponent;
+    };
 
-    extendableVector<long double> values;
-    std::atomic<int> maxN; // 已发布的最大行号，-1 表示尚未展开。
+    extendableVector<Factor> factors;
     std::mutex writer;
+    double high, low;
+    std::int64_t exponent;
 
-    Table() : maxN(-1) {}
+    Table() : high(0.5), low(0.0), exponent(1) {}
+
+    // 用有符号整数承接尾数，转换为 x87 扩展格式时不依赖当前的运算精度。
+    long double mantissa(double high, double low) {
+        const std::int64_t top = (std::int64_t)(high * 0x1p63);
+        return (long double)(top + std::llround(low * 0x1p63));
+    }
+
+    void append() {
+        const double inverse = 1.0 / high;
+        const double correction = (std::fma(-inverse, high, 1.0) - inverse * low) / high;
+        const double sum = inverse + correction;
+        int shift;
+        const double invHigh = std::frexp(sum, &shift);
+        const double invLow = std::ldexp(correction - (sum - inverse), -shift);
+        factors.push_back({mantissa(high, low), mantissa(invHigh, invLow), exponent - 63, (std::int64_t)shift - exponent - 63});
+    }
 };
 
-MSS_NOINLINE Combination::Table &Combination::getTable() {
+Combination::Table &Combination::getTable() {
     static Table table;
     return table;
 }
 
 long double Combination::choose(int n, int k) {
+    const int complement = n - k;
+    if (k == 0 || complement == 0) return 1.0L;
+    if (k == 1 || complement == 1) return n;
     Table &table = getTable();
-    if (table.maxN.load(std::memory_order_acquire) < n) extend(table, n);
-    const std::uint64_t row = n;
-    return table.values[(std::size_t)(row * (row + 1) / 2 + k)];
+    if (table.factors.size() <= (std::size_t)n) extend(table, n);
+    const Table::Factor &a = table.factors[n], &b = table.factors[k], &c = table.factors[complement];
+    const std::int64_t shift = a.exponent + b.inverseExponent + c.inverseExponent;
+    const long double product = a.mantissa * b.inverse * c.inverse;
+    if (shift >= -1022 && shift <= 1023) {
+        const long double value = product * std::bit_cast<double>((std::uint64_t)(shift + 1023) << 52);
+        // 在阶乘舍入误差小于半个整数的范围内，恢复精确系数。
+        return value < 0x1p49L ? (long double)(std::int64_t)((double)value + 0.5) : value;
+    }
+    return std::ldexp(product, shift > 16384 ? 16384 : (int)shift);
 }
 
-MSS_NOINLINE void Combination::extend(Table &table, int n) {
+void Combination::extend(Table &table, int n) {
     const std::lock_guard<std::mutex> lock(table.writer);
-    const int maxN = table.maxN.load(std::memory_order_relaxed);
-    if (maxN >= n) return;
-
-    const std::uint64_t rows = (std::uint64_t)n + 1;
-    const std::uint64_t required = rows * (rows + 1) / 2;
-    assert_(required <= (std::numeric_limits<std::size_t>::max)(), "二项式系数表的元素数超出地址范围");
-    extendableVector<long double> &values = table.values;
-    values.reserve((std::size_t)required);
-
-    // 只追加能完整放入已分配分块的行，下一次缺行时才需要扩容。
-    const std::uint64_t capacity = values.capacity();
-    std::size_t offset = values.size();
-    int row = maxN + 1;
-    for (; (std::uint64_t)offset + row + 1 <= capacity; ++row) {
-        values.push_back(1.0L);
-        for (int column = 1; column < row; ++column)
-            values.push_back(values[offset - row + column - 1] + values[offset - row + column]);
-        if (row != 0) values.push_back(1.0L);
-        offset += row + 1;
+    std::size_t i = table.factors.size();
+    if (i > (std::size_t)n) return;
+    table.factors.reserve((std::size_t)n + 1);
+    if (i == 0) {
+        table.append();
+        ++i;
     }
-    table.maxN.store(row - 1, std::memory_order_release);
+
+    // 在写入新阶乘时保留低位误差，查询只读取已发布的尾数和指数。
+    for (; i < table.factors.capacity(); ++i) {
+        const double factor = (double)i;
+        const double product = table.high * factor;
+        const double error = std::fma(table.high, factor, -product) + table.low * factor;
+        const double sum = product + error;
+        int shift;
+        table.high = std::frexp(sum, &shift);
+        table.low = std::ldexp(error - (sum - product), -shift);
+        table.exponent += shift;
+        table.append();
+    }
 }
 
 } // 命名空间 mss

@@ -47,8 +47,8 @@ struct FiftyFiftyData {
 
   private:
     struct Table;
-    MSS_NOINLINE Table &getTable();
-    MSS_NOINLINE const Compiled &compile(Table &table, int prefix);
+    Table &getTable();
+    const Compiled &compile(Table &table, int prefix);
 
     struct Node;
     struct Workspace;

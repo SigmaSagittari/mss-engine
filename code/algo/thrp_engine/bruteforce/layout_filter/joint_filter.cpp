@@ -139,8 +139,7 @@ struct ThrPJointFilter::FrontierStep {
     }
 
   private:
-    // 缓存命中只查表。合并编译后，保留未命中时的函数调用更快。
-    MSS_NOINLINE Transition compute(std::uint32_t state, Cell cell, Layer &layer, Pool &pool, std::uint64_t &memoryLeft);
+    Transition compute(std::uint32_t state, Cell cell, Layer &layer, Pool &pool, std::uint64_t &memoryLeft);
     int advance(const State &state, std::uint16_t future, Cell cell, std::uint16_t revealedCenters, State &out);
 };
 
@@ -213,10 +212,9 @@ struct ThrPJointFilter::DecisionDiagram {
     }
 
   private:
-    // 分开编译时这三项从循环中调用。保留调用边界以维持百万雷图筛选性能。
-    MSS_NOINLINE Edge intern(int variable, Edge safe, Edge mine, Build &build, std::uint64_t &memoryLeft);
-    MSS_NOINLINE Edge merge(Edge a, Edge b, Build &build, std::uint64_t &memoryLeft);
-    MSS_NOINLINE Edge filter(Edge clicks, const vector<Node> &threeBV, Edge bv, int balance, Weights weights, Build &build, std::uint64_t &memoryLeft);
+    Edge intern(int variable, Edge safe, Edge mine, Build &build, std::uint64_t &memoryLeft);
+    Edge merge(Edge a, Edge b, Build &build, std::uint64_t &memoryLeft);
+    Edge filter(Edge clicks, const vector<Node> &threeBV, Edge bv, int balance, Weights weights, Build &build, std::uint64_t &memoryLeft);
 
 };
 

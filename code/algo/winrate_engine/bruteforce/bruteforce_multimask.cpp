@@ -719,6 +719,7 @@ template <typename Mask> void BruteForceMultimask::solveWidthParallel(const Brut
     std::atomic<int> next{0};
     std::atomic<long long> best{0};
     auto work = [&](int workerIndex) {
+        if (workerIndex != 0) FloatingPoint().initializeThread();
         BruteForceMultimask::Worker worker(workspace.workers[workerIndex], &parallel.cache);
         MaskSession<Mask> session(common, layout, Mask(common.candidateCount));
         BruteForceMultimask::Layer &layer = worker.scratch.layer(0);

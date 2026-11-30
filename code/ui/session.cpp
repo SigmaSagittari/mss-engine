@@ -884,6 +884,7 @@ bool Session::startSearch(const std::string &body, std::string &response) {
     }
     Analysis *source = analysis.release();
     searchWorker_ = std::jthread([this, source, config, targets](std::stop_token stop) {
+        FloatingPoint().initializeThread();
         std::unique_ptr<Analysis> analysis(source);
         SearchTask task(analysis, config, targets);
         auto publish = [&]() {
