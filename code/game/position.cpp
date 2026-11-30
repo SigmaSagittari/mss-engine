@@ -1,4 +1,6 @@
 #include "game/position.h"
+
+#include "core/algorithm/neighbors.h"
 #include "core/compiler.h"
 
 namespace mss {
@@ -182,14 +184,65 @@ Position::ProbabilityResult Position::analyzeProbability(State &result, Pool &po
     return {boxes, probability.totalWays};
 }
 
-long double Position::countWays(State &result, Pool &pool) {
-    if (result.probabilityVersion != 0 && result.probabilityVersion == pool.probabilityVersion)
-        return pool.cachedProbability.totalWays;
-    updateStructure(result, pool);
+long double Position::countWaysUncached(const State &result, Pool &pool) {
     Workspace &workspace = getWorkspace();
     vector<ShapeSolver::DistributionId> &distributionIds = workspace.distributionIds;
     analyzeDistributions(result, pool.distributions, distributionIds);
     return Probability().countWays(distributionIds, result.board.totalMines - result.basic.mineSum, pool.probabilities);
+}
+
+long double Position::countWays(State &result, Pool &pool) {
+    if (result.probabilityVersion != 0 && result.probabilityVersion == pool.probabilityVersion)
+        return pool.cachedProbability.totalWays;
+    updateStructure(result, pool);
+    return countWaysUncached(result, pool);
+}
+
+bool Position::validBasicDelta(const ObservedBoard::Result &board, const Basic::Result &basic, const Basic::Delta &delta, const Basic::Pool &pool) {
+    if (basic.mineSum > board.totalMines) return false;
+    const int rows = board.cells.rows(), cols = board.cells.cols();
+    auto validNumber = [&](int row, int col) {
+        const ObservedBoard::CellState state = board.cells[row][col];
+        if (!ObservedBoard().isNumber(state)) return true;
+        int remaining = ObservedBoard().numberValue(state), hidden = 0;
+        forEachAdjacent(row, col, rows, cols, [&](int r, int c) {
+            const Basic::Mark mark = basic.marks[r][c];
+            remaining -= mark == Basic::Mark::F;
+            hidden += mark == Basic::Mark::H || mark == Basic::Mark::T;
+        });
+        return remaining >= 0 && remaining <= hidden;
+    };
+    for (const Basic::Delta::Change &change : pool.changes.span(delta.changes)) {
+        const auto [row, col] = board.pos(change.cell);
+        if (!validNumber(row, col)) return false;
+        if (change.previous == change.next) continue;
+        bool valid = true;
+        forEachAdjacent(row, col, rows, cols, [&](int r, int c) { valid = valid && validNumber(r, c); });
+        if (!valid) return false;
+    }
+    return true;
+}
+
+long double Position::countWays(State &result, const vector<ObservedBoard::Delta::Change> &changes, Pool &pool) {
+    if (changes.size == 0) return countWays(result, pool);
+    updateStructure(result, pool);
+    const int previousSafe = result.remainingSafe_;
+    const ObservedBoard::Delta observed = updateBoard(result, changes, pool.board);
+    const Basic::Delta basic = Basic().update(result.basic, result.board, observed, pool.basic);
+    long double ways = 0.0L;
+    if (validBasicDelta(result.board, result.basic, basic, pool.basic)) {
+        const Structure::Delta structure = Structure().update(result.structure, result.board, result.basic, pool.structure, observed, basic, pool.basic);
+        ways = countWaysUncached(result, pool);
+        Structure().applyDelta(result.structure, structure, pool.structure, true);
+        pool.structure.deltas.added.pop_back(structure.added);
+        pool.structure.deltas.removed.pop_back(structure.removed);
+    }
+    Basic().applyDelta(result.basic, basic, pool.basic, true);
+    ObservedBoard().applyDelta(result.board, observed, pool.board, true);
+    result.remainingSafe_ = previousSafe;
+    pool.basic.changes.pop_back(basic.changes);
+    pool.board.changes.pop_back(observed.changes);
+    return ways;
 }
 
 void Position::observe(const State &position, const ProbabilityResult &probability, const Probability::Pool &probabilities,

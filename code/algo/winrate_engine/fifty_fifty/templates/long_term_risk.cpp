@@ -2,8 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
-#include "core/algorithm/neighbors.h"
 #include "core/compiler.h"
 
 namespace mss {
@@ -49,29 +49,7 @@ struct TemplateLongTermRisk::Query {
     vector<signed char> &fixed;
     const vector<Event> &events;
     vector<int> &signature;
-
-    bool valid(const Basic::Delta &delta) {
-        const ObservedBoard::Result &board = position.board;
-        const int rows = board.cells.rows(), cols = board.cells.cols();
-        for (const Basic::Delta::Change &change : positions.basic.changes.span(delta.changes)) {
-            if (change.previous == change.next) continue;
-            const auto [row, col] = board.pos(change.cell);
-            bool valid = true;
-            forEachAdjacent(row, col, rows, cols, [&](int r, int c) {
-                const ObservedBoard::CellState state = board.cells[r][c];
-                if (!valid || !ObservedBoard().isNumber(state)) return;
-                int remaining = ObservedBoard().numberValue(state), hidden = 0;
-                forEachAdjacent(r, c, rows, cols, [&](int nr, int nc) {
-                    const Basic::Mark mark = position.basic.marks[nr][nc];
-                    remaining -= mark == Basic::Mark::F;
-                    hidden += mark == Basic::Mark::H || mark == Basic::Mark::T;
-                });
-                valid = remaining >= 0 && remaining <= hidden;
-            });
-            if (!valid) return false;
-        }
-        return true;
-    }
+    vector<ObservedBoard::Delta::Change> &changes;
 
     long double count() {
         // 同一个 Box 内只需区分强制雷／安的数量，T 格同样可互换。
@@ -91,29 +69,14 @@ struct TemplateLongTermRisk::Query {
         }
 
         using Cell = ObservedBoard::CellState;
-        ObservedBoard::Result &board = position.board;
-        ObservedBoard::Delta observed{positions.board.changes.push_back()};
+        const ObservedBoard::Result &board = position.board;
+        changes.resize(0);
         for (int i = 0; i < (int)assigned.size; ++i) {
             const Force force = assigned[i];
             const auto [row, col] = board.pos(force.cell);
-            positions.board.changes.push_back(observed.changes, {force.cell, board.cells[row][col], force.value == 1 ? Cell::ForcedMine : Cell::ForcedSafe});
+            changes.push_back({force.cell, board.cells[row][col], force.value == 1 ? Cell::ForcedMine : Cell::ForcedSafe});
         }
-        ObservedBoard().applyDelta(board, observed, positions.board);
-        const Basic::Delta basic = Basic().update(position.basic, board, observed, positions.basic);
-        long double ways = 0.0L;
-        // 数字失去最后一个候选格时，先检查约束，再更新 Structure。
-        if (valid(basic)) {
-            const Structure::Delta structure = Structure().update(position.structure, board, position.basic, positions.structure, observed, basic, positions.basic);
-            ways = Position().countWays(position, positions);
-            // 直接撤回本次改动，原盘的 LogicComponent 结果可以继续使用。
-            Structure().applyDelta(position.structure, structure, positions.structure, true);
-            positions.structure.deltas.added.pop_back(structure.added);
-            positions.structure.deltas.removed.pop_back(structure.removed);
-        }
-        Basic().applyDelta(position.basic, basic, positions.basic, true);
-        ObservedBoard().applyDelta(board, observed, positions.board, true);
-        positions.basic.changes.pop_back(basic.changes);
-        positions.board.changes.pop_back(observed.changes);
+        const long double ways = Position().countWays(position, changes, positions);
         vectorPool<int>::vector key = result.keys.push_back();
         for (int i = 0; i < (int)signature.size; ++i) result.keys.push_back(key, signature[i]);
         result.countIndex[hash] = result.counts.size;
@@ -416,7 +379,7 @@ TemplateLongTermRisk::InfluenceResult<request> TemplateLongTermRisk::influence(
     workspace.fixed.resize(result.mine.size);
     std::fill_n(workspace.fixed.data, workspace.fixed.size, 0);
     Query query{result, position, positions, templates, workspace.forces, workspace.blockers, workspace.values,
-                workspace.assigned, workspace.fixed, events, workspace.signature};
+                workspace.assigned, workspace.fixed, events, workspace.signature, changes};
     for (int i = 0; i < (int)eventMasks.size; ++i) for (int direction = 0; direction < 4; ++direction) {
         if (!(eventMasks[i] & (1 << direction))) continue;
         Workspace::Event event;
@@ -470,6 +433,9 @@ TemplateLongTermRisk::InfluenceResult<request> TemplateLongTermRisk::influence(
             weight *= 0.5L;
         }
         answer.body = 1.0L - noBody;
+        // 分桶分别归一化后求和，空本体可能残留末位负数。
+        const long double rounding = (bins + 1) * std::numeric_limits<long double>::epsilon();
+        if (answer.body < 0.0L && answer.body >= -rounding) answer.body = 0.0L;
     }
     answer.compensation = (rootWays - loss) / probability.totalWays;
     if constexpr (request == DetailRequest::Score)
