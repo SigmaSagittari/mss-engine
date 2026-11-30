@@ -16,6 +16,7 @@
 #endif
 
 #include "algo/thrp_engine/thrp.h"
+#include "algo/thrp_engine/dom/dom.h"
 #include "algo/thrp_engine/effboard_finder/eff_opening.h"
 #include "algo/winrate_engine/fifty_fifty/templates/long_term_risk.h"
 #include "core/algorithm/neighbors.h"
@@ -770,6 +771,30 @@ std::string Session::generateEffBoard(const std::vector<FormField> &fields) {
     return result.str();
 }
 
+Session::Error Session::decodeMinefield(const std::string &mines, int rows, int cols, int totalMines, Grid<char> &grid) const {
+    if ((int)mines.size() != rows * cols || mines.find_first_not_of("01") != std::string::npos)
+        return Error::Minefield;
+    grid.resize(rows, cols, 0);
+    int count = 0;
+    for (int cell = 0; cell < rows * cols; ++cell) {
+        grid[0][cell] = mines[cell] - '0';
+        count += grid[0][cell];
+    }
+    return count == totalMines ? Error::None : Error::MineCount;
+}
+
+std::string Session::zini(const std::vector<FormField> &fields) {
+    int rows, cols, mines;
+    const Error parameters = parseBoardParameters(fields, rows, cols, mines);
+    if (parameters != Error::None) return error(parameters);
+    Grid<char> &grid = getWorkspace().layout;
+    const Error minefield = decodeMinefield(formFieldText(fields, "minefield"), rows, cols, mines, grid);
+    if (minefield != Error::None) return error(minefield);
+    if (rows * cols > ThrPBoard::maxCells) return "{\"ok\":true,\"zini\":null}";
+    const int clicks = ThrPDom().minimum(grid, rows * cols - mines);
+    return "{\"ok\":true,\"zini\":" + std::to_string(clicks) + '}';
+}
+
 std::string Session::playUntilNoSafe(const std::vector<FormField> &fields) {
     std::string response;
     int rows, cols, totalMines;
@@ -781,16 +806,9 @@ std::string Session::playUntilNoSafe(const std::vector<FormField> &fields) {
     if (!parsePositionConfig(fields, config))
         return error(Error::SolverOrder);
     const std::string mines = formFieldText(fields, "minefield");
-    if ((int)mines.size() != rows * cols || mines.find_first_not_of("01") != std::string::npos)
-        return error(Error::Minefield);
-    Grid<char> grid(rows, cols, 0);
-    int count = 0;
-    for (int cell = 0; cell < rows * cols; ++cell) {
-        grid[cell / cols][cell % cols] = mines[cell] - '0';
-        count += grid[cell / cols][cell % cols];
-    }
-    if (count != board.totalMines)
-        return error(Error::MineCount);
+    Grid<char> grid;
+    const Error minefield = decodeMinefield(mines, rows, cols, board.totalMines, grid);
+    if (minefield != Error::None) return error(minefield);
     Game game(grid, ObservedBoard::Result(rows, cols, totalMines), config);
     vector<ObservedBoard::CellId> revealed;
     for (int row = 0; row < rows; ++row)
@@ -805,7 +823,7 @@ std::string Session::playUntilNoSafe(const std::vector<FormField> &fields) {
     game.playUntilNoSafe();
     const ObservedBoard::Result &played = game.position().board;
     std::ostringstream result;
-    result << "{\"ok\":true,\"rows\":" << rows << ",\"cols\":" << cols << ",\"mines\":" << count << ",\"minefield\":" << quoteJsonString(mines) << ",\"cells\":" << quoteJsonString(encodeBoardCells(played)) << ",\"lost\":" << (game.state() == Game::State::Lost ? "true" : "false") << ",\"won\":" << (game.state() == Game::State::Won ? "true" : "false");
+    result << "{\"ok\":true,\"rows\":" << rows << ",\"cols\":" << cols << ",\"mines\":" << totalMines << ",\"minefield\":" << quoteJsonString(mines) << ",\"cells\":" << quoteJsonString(encodeBoardCells(played)) << ",\"lost\":" << (game.state() == Game::State::Lost ? "true" : "false") << ",\"won\":" << (game.state() == Game::State::Won ? "true" : "false");
     const bool includeProbabilities = formFieldText(fields, "includeProbabilities") == "true";
     const std::string highlight = formFieldText(fields, "highlight");
     if ((includeProbabilities || !highlight.empty()) && game.state() == Game::State::Running) {
@@ -984,6 +1002,8 @@ std::string Session::handle(const std::string &path, const std::string &body) {
         return generateBoard(fields);
     if (path == "/api/eff-board")
         return generateEffBoard(fields);
+    if (path == "/api/zini")
+        return zini(fields);
     if (path == "/api/play-until-no-safe")
         return playUntilNoSafe(fields);
     if (path == "/api/anytime-search/control")

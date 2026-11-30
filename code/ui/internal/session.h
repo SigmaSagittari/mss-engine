@@ -136,6 +136,10 @@ struct Session {
     std::string generateEffBoard(const std::vector<FormField> &fields);
     // 用本局实际雷位继续自动开确定安全格，直到没有确定安全格或对局结束。返回更新后的盘面。
     std::string playUntilNoSafe(const std::vector<FormField> &fields);
+    // 校验实际雷位的字符和雷数，按盘面顺序写入 grid。
+    Error decodeMinefield(const std::string &mines, int rows, int cols, int totalMines, Grid<char> &grid) const;
+    // 返回已知整盘雷位时的最少点击数。超过 DOM 支持的格数时返回 null。
+    std::string zini(const std::vector<FormField> &fields);
     // 按 action 暂停或继续当前搜索。暂停时保留搜索进度。
     std::string controlSearch(const std::vector<FormField> &fields);
 
