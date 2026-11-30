@@ -54,6 +54,10 @@
             <section class="details">
                 <h2 data-i18n="boardStatus"></h2>
                 <div id="board-message" class="message" aria-live="polite" hidden></div>
+                <div id="play-stats" hidden>
+                    <div class="candidate-row"><span data-i18n="elapsedTime"></span><strong id="play-time"></strong></div>
+                    <div class="candidate-row"><span data-i18n="clickCount"></span><strong id="play-clicks"></strong></div>
+                </div>
                 <div id="board-count-row" class="candidate-row" hidden><span data-i18n="layoutCount"></span><strong id="board-count"></strong></div>
             </section>
             <section id="analysis-result" class="details">
@@ -312,7 +316,7 @@
                     </label>
                 </section>
                 <section id="settings-information" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-information">
-                    <div class="settings-row"><span data-i18n="buildTime"></span><span id="build-time">Nov 30 2026 12:30:37</span></div>
+                    <div class="settings-row"><span data-i18n="buildTime"></span><span id="build-time">Dec  1 2026 01:37:24</span></div>
                     <section class="settings-group">
                         <h3 data-i18n="acknowledgements"></h3>
                         <ul class="settings-acknowledgements">
@@ -329,6 +333,7 @@
     <script src="i18n.js" defer></script>
     <script src="wasm.js" defer></script>
     <script src="state.js" defer></script>
+    <script src="api.js" defer></script>
     <script src="game.js" defer></script>
     <script src="view.js" defer></script>
     <script src="analysis.js" defer></script>

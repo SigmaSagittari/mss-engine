@@ -66,6 +66,8 @@ const messages = {
     mine: ["雷", "Mine", "Mìn"],
     candidate: ["候选", "Candidate", "Ứng viên"],
     boardStatus: ["棋盘状态", "Board status", "Trạng thái bàn chơi"],
+    elapsedTime: ["用时", "Elapsed time", "Thời gian"],
+    clickCount: ["点击次数", "Clicks", "Số lượt bấm"],
     layoutCount: ["可行摆法数", "Possible layouts", "Số cách bố trí mìn hợp lệ"],
     results: ["求解结果", "Solver results", "Kết quả giải"],
     thrpRate: [percent => `ThrP ≥ ${percent}%（实际 / 可达）`, percent => `ThrP ≥ ${percent}% (achieved / achievable)`, percent => "ThrP ≥ " + percent + "% (thực tế / có thể đạt)"],
@@ -110,7 +112,7 @@ const messages = {
     zntOneIn: ["达到此门槛（1 in N）", "At or above (1 in N)", "Đạt ngưỡng (1 in N)"],
     zntFrequency: ["恰好为此值", "Exact frequency", "Tần suất đúng giá trị"],
     zntBoardCount: ["盘面数", "Boards", "Số bàn"],
-    zntSampleSize: [n => "精确 DOM 样本 " + numberText(n) + " 张", n => numberText(n) + " boards measured with exact DOM", n => numberText(n) + " bàn được đo bằng DOM chính xác"],
+    zntSampleSize: [n => "精确 DOM 样本 " + numberText(n, zntCompactNumberOptions) + " 张", n => numberText(n, zntCompactNumberOptions) + " boards measured with exact DOM", n => numberText(n, zntCompactNumberOptions) + " bàn được đo bằng DOM chính xác"],
     zntHeatmapLabel: ["盘面数热力图", "Board count heatmap", "Bản đồ nhiệt số bàn"],
     zntLogCount: ["盘面数（对数色阶）", "Boards (log scale)", "Số bàn (thang log)"],
     zntXAxis: ["横轴", "X axis", "Trục X"],
@@ -227,10 +229,10 @@ const messages = {
     analysisDraft: ["分析草稿", "Analysis draft", "Bản nháp phân tích"],
     boardDimensions: [(cols, rows, mines) => cols + " 列 × " + rows + " 行，" + mines + " 雷", (cols, rows, mines) => cols + " columns × " + rows + " rows, " + mines + (mines === 1 ? " mine" : " mines"), (cols, rows, mines) => cols + " cột × " + rows + " hàng, " + mines + " mìn"],
     remainingMines: [count => "剩余雷数　" + count, count => "Mines remaining: " + count, count => "Số mìn còn lại: " + count],
-    victoryStats: [
-        (seconds, threeBV, speed, cls, thrp) => "已获胜\n时间 " + seconds + " s\n3BV " + threeBV + "\n3BV/s " + speed + "\nCLS " + cls + "\nThrP " + thrp + "%",
-        (seconds, threeBV, speed, cls, thrp) => "Won\nTime " + seconds + " s\n3BV " + threeBV + "\n3BV/s " + speed + "\nCLS " + cls + "\nThrP " + thrp + "%",
-        (seconds, threeBV, speed, cls, thrp) => "Đã thắng\nThời gian " + seconds + " giây\n3BV " + threeBV + "\n3BV/s " + speed + "\nCLS " + cls + "\nThrP " + thrp + "%"
+    playResultStats: [
+        (outcome, seconds, stats) => `${tr(outcome)}\n时间 ${seconds} s\n${stats}`,
+        (outcome, seconds, stats) => `${tr(outcome)}\nTime ${seconds} s\n${stats}`,
+        (outcome, seconds, stats) => `${tr(outcome)}\nThời gian ${seconds} giây\n${stats}`
     ],
     lostMessage: ["踩到地雷，本局结束。", "You hit a mine. Game over.", "Bạn đã trúng mìn. Ván chơi kết thúc."],
     openingSafe: ["正在揭开确定安全格…", "Opening confirmed safe cells…", "Đang mở các ô chắc chắn an toàn…"],

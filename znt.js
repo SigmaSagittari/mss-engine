@@ -25,6 +25,7 @@ let zntSelectedCell;
 
 let zntGameThreshold;
 let zntTableNeedsRender;
+const zntCompactNumberOptions = { notation: "compact", maximumSignificantDigits: 4 };
 
 function buildZntTableData(samples) {
     const frequencies = new Map();
@@ -63,6 +64,7 @@ function fillZntTable() {
 
     const ratios = new Intl.NumberFormat(locale, { maximumFractionDigits: 4 });
     const odds = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+    const compactOdds = new Intl.NumberFormat(locale, zntCompactNumberOptions);
     const percentages = new Intl.NumberFormat(locale, { style: "percent", maximumSignificantDigits: 4 });
     const counts = new Intl.NumberFormat(locale);
     const body = document.createDocumentFragment();
@@ -72,7 +74,8 @@ function fillZntTable() {
         row.insertCell().textContent = isThreshold
             ? numberText(percent, { maximumFractionDigits: 20 })
             : ratios.format(percent);
-        row.insertCell().textContent = odds.format(atOrAbove ? total / atOrAbove : Infinity);
+        const oneIn = atOrAbove ? total / atOrAbove : Infinity;
+        row.insertCell().textContent = (oneIn >= 1000 ? compactOdds : odds).format(oneIn);
         row.insertCell().textContent = percentages.format(count / total);
         row.insertCell().textContent = counts.format(count);
         if (isThreshold) row.setAttribute("aria-current", "true");
