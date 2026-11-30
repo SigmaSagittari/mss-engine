@@ -1,7 +1,7 @@
 const SearchEngine = { Safe: 1, Anytime: 3, BruteForce: 4 };
 const SearchAction = { Pause: 1, Resume: 2 };
 const ThrPPhase = { Enumeration: 0, Filtering: 1, Search: 2 };
-const ThrPStatus = { Exact: 0, TooManyLayouts: 1, QueryLimit: 2, InvalidBoard: 3, ProofOnly: 4 };
+const ThrPStatus = { Exact: 0, TooManyLayouts: 1, QueryLimit: 2, ProofOnly: 4, UnsupportedBoard: 5 };
 const ThrPReason = { None: 0, Proved: 1, Searched: 2 };
 const ThrPEngine = { None: 0, MoveProof: 1, BruteForce: 2, JavaSafeEff: 3 };
 const ThrPAction = { Open: 1, Unflag: 2, Chord: 3 };
@@ -20,7 +20,6 @@ const ApiError = {
     SolverOrder: 10, // 概率求解器只接受 auto 或 autoSA。
     AnalysisExpired: 11, // 请求的分析编号格式有误，或该编号的结果已不在会话中。
     CellIndex: 12, // 开局首点或查询详情的格子编号须为 0 到格数减 1 的整数。
-    ThrPBeginner: 13, // ThrP 分析要求 9 行 9 列、10 雷。
     ThrPClicks: 14, // ThrP 的累计点击数须为非负整数。
     ThrPMissingClicks: 15, // 盘面已有揭开的格子，累计点击数却为 0。
     PlayerFlags: 16, // 旗位串须与盘面串等长，每格只接受 0 或 1。
@@ -44,7 +43,6 @@ const ApiError = {
     WorkerFailed: 34, // solver_worker.js 启动或执行求解失败时返回，异常细节见控制台。
     ThrPRootMemoryLimit: 35, // 根筛前沿表内存上限须为正整数，单位为 MiB。
     ThrPMinPercent: 36, // ThrP 的最低百分比须为正整数。
-    ThrPFallback: 37, // ThrP 回退策略只接受 none 或 javaSafeEff。
 };
 
 const messages = {
@@ -52,7 +50,8 @@ const messages = {
     play: ["游玩", "Play", "Chơi"],
     analysis: ["分析", "Analysis", "Phân tích"],
     openSafe: ["开到无安全格", "Open all safe cells", "Mở hết ô an toàn"],
-    startSearch: ["开始搜索", "Start search", "Bắt đầu tìm kiếm"],
+    analysisGoal: ["求解目标", "Solver goal", "Mục tiêu giải"],
+    winrate: ["胜率", "Winrate", "Tỷ lệ thắng"],
     analyzeThrP: ["分析 ThrP", "Analyze ThrP", "Phân tích ThrP"],
     stopThrP: ["结束 ThrP", "Stop ThrP", "Dừng phân tích ThrP"],
     thrpStopped: ["已结束 ThrP 分析。", "ThrP analysis stopped.", "Đã dừng phân tích ThrP."],
@@ -160,9 +159,6 @@ const messages = {
     thrpCandidateLimit: ["根筛候选摆法上限", "Root candidate layout limit", "Giới hạn số cách bố trí khi lọc ở gốc"],
     thrpRootMemoryLimit: ["根筛前沿表内存上限（MiB）", "Root frontier memory limit (MiB)", "Giới hạn bộ nhớ bảng biên khi lọc ở gốc (MiB)"],
     thrpDomLimit: ["后续搜索首次查询上限", "Search first-time query limit", "Giới hạn số truy vấn lần đầu khi tìm kiếm tiếp"],
-    thrpFallback: ["回退策略", "Fallback solver", "Thuật toán dự phòng"],
-    thrpFallbackNone: ["不回退", "None", "Không dùng"],
-    thrpFallbackJavaSafeEff: ["Java SafeEFF", "Java SafeEFF", "Java SafeEFF"],
     showProbability: ["棋盘概率", "Board probabilities", "Xác suất trên bàn chơi"],
     groupHighlight: ["分组高亮", "Highlight groups", "Tô nổi nhóm"],
     noHighlight: ["不高亮", "None", "Không tô nổi"],
@@ -264,12 +260,11 @@ const messages = {
     ],
     invalidThrPLimits: ["请在设置中填写有效的 ThrP 上限。", "Enter valid ThrP limits in Settings.", "Nhập các giới hạn ThrP hợp lệ trong Cài đặt."],
     countingLayouts: ["正在计算候选摆法数…", "Counting possible layouts…", "Đang đếm số cách bố trí hợp lệ…"],
-    tooManyLayouts: [count => "有 " + numberText(count) + " 张候选摆法，超过根筛上限。", count => numberText(count) + " possible layouts exceed the root candidate limit.", count => numberText(count) + " cách bố trí hợp lệ vượt giới hạn lọc ở gốc."],
-    thrpFallbackTooManyLayouts: [count => "有 " + numberText(count) + " 张候选摆法，超过根筛上限，已回退到 Java SafeEFF。", count => numberText(count) + " possible layouts exceed the root candidate limit. Fell back to Java SafeEFF.", count => numberText(count) + " cách bố trí hợp lệ vượt giới hạn lọc ở gốc. Đã chuyển sang Java SafeEFF."],
-    thrpProvedTooManyLayouts: [count => "已证明首招最优。" + numberText(count) + " 张候选摆法超过根筛上限，详情未计算。", count => "First move proved optimal. Details skipped because " + numberText(count) + " possible layouts exceed the root candidate limit.", count => "Đã chứng minh nước đầu tối ưu. Bỏ qua chi tiết vì " + numberText(count) + " cách bố trí hợp lệ vượt giới hạn lọc ở gốc."],
+    tooManyLayouts: [count => "有 " + formatCount(count) + " 张候选摆法，超过根筛上限。", count => formatCount(count) + " possible layouts exceed the root candidate limit.", count => formatCount(count) + " cách bố trí hợp lệ vượt giới hạn lọc ở gốc."],
+    thrpSafeEff: ["Java SafeEFF 建议", "Java SafeEFF recommendation", "Đề xuất của Java SafeEFF"],
+    thrpProvedTooManyLayouts: [count => "已证明首招最优。" + formatCount(count) + " 张候选摆法超过根筛上限，详情未计算。", count => "First move proved optimal. Details skipped because " + formatCount(count) + " possible layouts exceed the root candidate limit.", count => "Đã chứng minh nước đầu tối ưu. Bỏ qua chi tiết vì " + formatCount(count) + " cách bố trí hợp lệ vượt giới hạn lọc ở gốc."],
     thrpLimitReached: ["已到搜索上限。", "Search limit reached.", "Đã đạt giới hạn tìm kiếm."],
     thrpLimitNoMove: ["已到搜索上限，尚未完成任何首招。", "Search limit reached before any first move was fully evaluated.", "Đã đạt giới hạn tìm kiếm trước khi đánh giá xong bất kỳ nước đầu nào."],
-    thrpFallbackAtLimit: ["已到搜索上限，尚未完成任何首招，已回退到 Java SafeEFF。", "Search limit reached before any first move was fully evaluated. Fell back to Java SafeEFF.", "Đã đạt giới hạn tìm kiếm trước khi đánh giá xong bất kỳ nước đầu nào. Đã chuyển sang Java SafeEFF."],
     thrpProvedOptimalAtLimit: ["已证明首招最优，后续搜索已到上限。", "First move proved optimal. Search limit reached.", "Đã chứng minh nước đầu tối ưu. Tìm kiếm tiếp đã đạt giới hạn."],
     thrpProvedOptimal: ["已证明首招最优。", "Proved optimal.", "Đã chứng minh tối ưu."],
     calculateThrPDetails: ["计算详细信息", "Calculate details", "Tính chi tiết"],
@@ -312,14 +307,12 @@ const messages = {
     [ApiError.SolverOrder]: ["ShapeSolver 算法无效", "Invalid ShapeSolver algorithm.", "Thuật toán ShapeSolver không hợp lệ."],
     [ApiError.AnalysisExpired]: ["计算上下文已失效", "The analysis context has expired.", "Phiên phân tích đã hết hiệu lực."],
     [ApiError.CellIndex]: ["格子编号无效", "Invalid cell index.", "Chỉ số ô không hợp lệ."],
-    [ApiError.ThrPBeginner]: ["ThrP 分析只支持初级盘面", "ThrP analysis is available for beginner boards only.", "Phân tích ThrP chỉ hỗ trợ bàn độ khó Dễ."],
     [ApiError.ThrPClicks]: ["累计点击数无效", "Invalid total click count.", "Tổng lượt bấm không hợp lệ."],
     [ApiError.ThrPMissingClicks]: ["已揭开的盘面至少有一次点击", "A board with open cells needs at least one click.", "Bàn có ô đã mở phải có ít nhất một lượt bấm."],
     [ApiError.PlayerFlags]: ["玩家旗数据无效", "Invalid player flag data.", "Dữ liệu cờ của người chơi không hợp lệ."],
     [ApiError.ThrPCandidateLimit]: ["根筛候选摆法上限无效", "Invalid root candidate layout limit.", "Giới hạn số cách bố trí khi lọc ở gốc không hợp lệ."],
     [ApiError.ThrPRootMemoryLimit]: ["根筛前沿表内存上限无效", "Invalid root frontier memory limit.", "Giới hạn bộ nhớ bảng biên khi lọc ở gốc không hợp lệ."],
     [ApiError.ThrPMinPercent]: ["最低 ThrP 百分比须为正整数", "Enter a positive whole percentage for minimum ThrP.", "Nhập phần trăm ThrP tối thiểu là số nguyên dương."],
-    [ApiError.ThrPFallback]: ["ThrP 回退策略无效", "Invalid ThrP fallback solver.", "Thuật toán dự phòng ThrP không hợp lệ."],
     [ApiError.ThrPDomLimit]: ["ThrP 后续搜索首次查询上限无效", "Invalid ThrP search first-time query limit.", "Giới hạn số truy vấn lần đầu khi tìm kiếm tiếp không hợp lệ."],
     [ApiError.ThrPFlagOnOpen]: ["已揭格上不能有玩家旗", "An open cell cannot have a player flag.", "Không thể cắm cờ trên ô đã mở."],
     [ApiError.ThrPUnsolvable]: ["ThrP 盘面无解", "This board has no solution for ThrP analysis.", "Bàn chơi này không có lời giải cho phân tích ThrP."],

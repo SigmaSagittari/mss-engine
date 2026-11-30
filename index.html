@@ -17,8 +17,13 @@
         </fieldset>
         <div class="actions">
             <button id="play-until-no-safe" data-i18n="openSafe"></button>
-            <button id="anytime-search" data-i18n="startSearch"></button>
-            <button id="thrp-analysis" hidden data-i18n="analyzeThrP"></button>
+            <div class="solver-controls">
+                <select id="analysis-goal" data-i18n-aria-label="analysisGoal">
+                    <option value="thrp" selected>ThrP</option>
+                    <option value="winrate" data-i18n="winrate"></option>
+                </select>
+                <button id="analysis-button" data-i18n="startAnalysis"></button>
+            </div>
             <button id="new-game" class="primary" aria-haspopup="dialog" data-i18n="newGame"></button>
             <button id="board-data" aria-haspopup="dialog" data-i18n="boardData"></button>
             <button id="open-settings" class="settings-button" aria-haspopup="dialog" data-i18n-aria-label="settings" data-i18n-title="settings">
@@ -39,7 +44,6 @@
             <div class="board-scroll"><div id="board" class="board" role="grid"></div></div>
             <fieldset id="cell-editor" hidden>
                 <legend data-i18n="editCell"></legend>
-                <span id="edit-target" hidden></span>
                 <div class="edit-keys" data-i18n-aria-label="cellContents">
                     <button data-value="0">0</button><button data-value="1">1</button><button data-value="2">2</button><button data-value="3">3</button><button data-value="4">4</button><button data-value="5">5</button><button data-value="6">6</button><button data-value="7">7</button><button data-value="8">8</button>
                     <button data-value="?"><span data-i18n="unknown"></span> <kbd>H</kbd></button><button data-value="S"><span data-i18n="safe"></span> <kbd>S</kbd></button><button data-value="M"><span data-i18n="mine"></span> <kbd>M</kbd></button><button data-value="G"><span data-i18n="candidate"></span> <kbd>G</kbd></button>
@@ -285,7 +289,6 @@
                     <label class="settings-row"><span data-i18n="thrpCandidateLimit"></span><input id="thrp-candidate-limit" type="number" min="1" max="2147483647" step="1" value="10000000"></label>
                     <label class="settings-row"><span data-i18n="thrpRootMemoryLimit"></span><input id="thrp-root-memory-limit" type="number" min="1" max="2147483647" step="1" value="2560"></label>
                     <label class="settings-row"><span data-i18n="thrpDomLimit"></span><input id="thrp-dom-limit" type="number" min="1" max="2147483647" step="1" value="1000000"></label>
-                    <label class="settings-row"><span data-i18n="thrpFallback"></span><select id="thrp-fallback"><option value="none" data-i18n="thrpFallbackNone"></option><option value="javaSafeEff" data-i18n="thrpFallbackJavaSafeEff" selected></option></select></label>
                 </section>
                 <section id="settings-display" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-display">
                     <label class="settings-row"><span data-i18n="showProbability"></span><input id="probability-display" type="checkbox" checked></label>
@@ -309,7 +312,7 @@
                     </label>
                 </section>
                 <section id="settings-information" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-information">
-                    <div class="settings-row"><span data-i18n="buildTime"></span><span id="build-time">Nov 28 2026 20:47:02</span></div>
+                    <div class="settings-row"><span data-i18n="buildTime"></span><span id="build-time">Nov 30 2026 12:30:37</span></div>
                     <section class="settings-group">
                         <h3 data-i18n="acknowledgements"></h3>
                         <ul class="settings-acknowledgements">

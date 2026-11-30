@@ -49,6 +49,55 @@ function scheduleBoardFlag(pointerId, press) {
     }, Math.min(remaining, 0x7fffffff));
 }
 
+function paintBoardPress(press, event) {
+    const { left, top, width, height } = boardElement.firstElementChild.getBoundingClientRect();
+    const targets = new Set();
+    const add = (x, y) => {
+        const cell = cellFromTarget(document.elementFromPoint(x, y));
+        if (cell >= 0) targets.add(cell);
+    };
+    // 按格子边界分段，补齐相邻指针采样点之间经过的格子。
+    for (const point of [...(event.getCoalescedEvents?.() ?? []), event]) {
+        const { x, y } = press;
+        const { clientX, clientY } = point;
+        const cuts = [1];
+        for (const [start, end, origin, size] of [[x, clientX, left, width], [y, clientY, top, height]]) {
+            const first = Math.floor((Math.min(start, end) - origin) / size) + 1;
+            const last = Math.max(start, end);
+            for (let edge = origin + first * size; edge < last; edge += size)
+                cuts.push((edge - start) / (end - start));
+        }
+        cuts.sort((a, b) => a - b);
+        let last = 0;
+        for (const cut of cuts) {
+            if (cut === last) continue;
+            const middle = (last + cut) / 2;
+            add(x + (clientX - x) * middle, y + (clientY - y) * middle);
+            last = cut;
+        }
+        add(clientX, clientY);
+        press.x = clientX;
+        press.y = clientY;
+    }
+
+    const previous = analysisState.cells;
+    const flagCount = analysisState.playerFlags.size;
+    const changed = editAnalysisCells(targets, press.brush);
+    if (!changed.length) return;
+    if (previous.replaceAll("G", "?") !== analysisState.cells.replaceAll("G", "?"))
+        ++probabilityRevision;
+    if (previous === press.before) {
+        ++detailRequest;
+        clearThrPResult();
+        stopAnalysis();
+        render();
+    } else if (flagCount !== analysisState.playerFlags.size)
+        render();
+    else
+        for (const cell of changed)
+            updateCell(boardElement.children[cell], cell, analysisState);
+}
+
 function beginBoardPress(event) {
     if ((event.button !== 0 && event.button !== 2) || !boardElement.contains(event.target))
         return;
@@ -59,6 +108,13 @@ function beginBoardPress(event) {
     document.activeElement.blur();
     if (event.button === 2) {
         activateBoardCell(cell, true);
+        return;
+    }
+    if (mode === "analysis" && analysisBrush !== null) {
+        const press = { brush: analysisBrush, before: analysisState.cells, x: event.clientX, y: event.clientY };
+        boardPresses.set(event.pointerId, press);
+        boardElement.setPointerCapture(event.pointerId);
+        paintBoardPress(press, event);
         return;
     }
     const flagAt = longPressFlag.checked ? event.timeStamp + longPressDuration.valueAsNumber : Infinity;
@@ -75,6 +131,11 @@ function finishBoardPress(event) {
     const press = clearBoardPress(event.pointerId);
     if (!press)
         return;
+    if (press.brush) {
+        paintBoardPress(press, event);
+        finishAnalysisEdit(press.before);
+        return;
+    }
     const cell = cellFromTarget(document.elementFromPoint(event.clientX, event.clientY));
     if (mode === "analysis" && cell !== press.startCell)
         return;
@@ -90,11 +151,15 @@ document.addEventListener("pointermove", (event) => {
     else if (event.button === 0)
         finishBoardPress(event);
 
-    if (!operationBusy && mode === "analysis")
-        selectAnalysisCell(cellFromTarget(event.target));
     const press = boardPresses.get(event.pointerId);
+    if (!operationBusy && mode === "analysis")
+        selectAnalysisCell(cellFromTarget(press?.brush ? document.elementFromPoint(event.clientX, event.clientY) : event.target));
     if (!press)
         return;
+    if (press.brush) {
+        paintBoardPress(press, event);
+        return;
+    }
     const cell = cellFromTarget(document.elementFromPoint(event.clientX, event.clientY));
     if (press.cell !== cell) {
         press.cell = cell;
@@ -102,11 +167,15 @@ document.addEventListener("pointermove", (event) => {
     }
 });
 document.addEventListener("pointercancel", (event) => {
-    clearBoardPress(event.pointerId);
+    const press = clearBoardPress(event.pointerId);
+    if (press?.brush) finishAnalysisEdit(press.before);
 });
 window.addEventListener("blur", () => {
+    const strokes = [...boardPresses.values()];
     boardPresses.clear();
     clearPressedCells();
+    for (const press of strokes)
+        if (press.brush) finishAnalysisEdit(press.before);
 });
 boardElement.addEventListener("click", (event) => {
     // 指针事件已经处理棋盘操作，这里接收键盘和程序触发的点击。
@@ -345,7 +414,7 @@ function importBoardString(text) {
     boardPresses.clear();
     analysisState = { rows: board.rows, cols: board.cols, mines: board.mines, cells: board.cells, clicks: null, playerFlags: new Set() };
     hoveredCell = -1;
-    selectedCell = -1;
+    analysisBrush = null;
     scheduleProbabilityUpdate();
     render();
     setMessage(boardMessage, "importedBoard", "success");
@@ -382,9 +451,9 @@ probabilityDisplay.addEventListener("change", () => {
     render();
 });
 highlightDisplay.addEventListener("change", async () => {
-    showHighlight();
-    if (mode === "analysis" && selectedCell >= 0) requestDetail(selectedCell);
     const highlight = highlightDisplay.value;
+    if (!highlight) showHighlight();
+    if (mode === "analysis" && selectedCell >= 0) requestDetail(selectedCell);
     if (!highlight || (mode === "play" && (playState.lost || playState.won))) return;
     const state = activeState();
     try {
@@ -396,7 +465,7 @@ highlightDisplay.addEventListener("change", async () => {
 shapeAlgo.addEventListener("change", () => {
     clearThrPResult();
     scheduleProbabilityUpdate(true);
-    if (!probabilityDisplay.checked && !highlightDisplay.value && mode === "analysis" && selectedCell >= 0) requestDetail(selectedCell);
+    if (mode === "analysis" && selectedCell >= 0) requestDetail(selectedCell);
     render();
 });
 function updatePolicySettings() {
@@ -430,24 +499,25 @@ document.getElementById("analysis-mode").addEventListener("change", () => {
     boardPresses.clear();
     openAnalysis();
 });
-document.getElementById("cell-editor").addEventListener("click", event => {
+cellEditor.addEventListener("click", event => {
     const key = event.target.closest("button[data-value]");
-    if (!key || selectedCell < 0) return;
-    editAnalysisCell(selectedCell, key.dataset.value);
-    boardElement.children[selectedCell].focus({ preventScroll: true });
+    if (!key) return;
+    analysisBrush = analysisBrush === key.dataset.value ? null : key.dataset.value;
+    render();
 });
 document.getElementById("play-until-no-safe").addEventListener("click", playUntilNoSafe);
-document.getElementById("thrp-analysis").addEventListener("click", () => {
+analysisGoal.addEventListener("change", () => {
+    stopAnalysis();
+    clearThrPResult();
+    render();
+});
+analysisButton.addEventListener("click", () => {
     if (thrpController) {
         thrpController.abort();
         return;
     }
-    const clicks = activeState().clicks;
-    if (clicks !== null) return requestThrPAnalysis(thrpSnapshot(clicks));
-    const input = document.getElementById("thrp-clicks");
-    input.value = "";
-    thrpDialog.showModal();
-    input.focus();
+    if (search.controller || analysisGoal.value === "winrate") return requestSearch();
+    return requestThrPAnalysis(thrpSnapshot(activeState().clicks));
 });
 document.getElementById("thrp-form").addEventListener("submit", event => {
     event.preventDefault();
@@ -455,7 +525,6 @@ document.getElementById("thrp-form").addEventListener("submit", event => {
     requestThrPAnalysis(thrpSnapshot(document.getElementById("thrp-clicks").valueAsNumber));
 });
 thrpDetailsButton.addEventListener("click", () => requestThrPAnalysis(thrpDetailsRequest, true));
-searchButton.addEventListener("click", requestSearch);
 
 document.addEventListener("keydown", (event) => {
     if (operationBusy || document.querySelector("dialog[open]") || event.repeat || event.ctrlKey || event.altKey || event.metaKey)
@@ -482,7 +551,9 @@ document.addEventListener("keydown", (event) => {
         const target = hoveredCell >= 0 ? hoveredCell : cell === selectedCell ? cell : -1;
         if (target < 0) return;
         event.preventDefault();
-        editAnalysisCell(target, key === "H" ? "?" : key);
+        const previous = analysisState.cells;
+        editAnalysisCells([target], key === "H" ? "?" : key);
+        finishAnalysisEdit(previous);
         return;
     }
     if (event.code !== "Space")

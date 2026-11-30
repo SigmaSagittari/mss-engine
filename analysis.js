@@ -53,22 +53,24 @@ async function requestDetail(cell) {
     const state = analysisState;
     const groupDetail = highlightDisplay.value;
     const revealed = state.cells[cell] >= "0" && state.cells[cell] <= "8";
-    detailData = null;
-    setLocalizedText(detailStatus, "reading");
-    renderDetail();
     if (revealed && !groupDetail) {
-        showDetail({ probability: 0, observe: null });
+        showDetail({ cell, probability: 0, observe: null, groupDetail });
         return;
+    }
+    if (!detailData) {
+        setLocalizedText(detailStatus, "reading");
+        renderDetail();
     }
     try {
         const data = await calculate(state, { cell, includeProbabilities: false, risk: !revealed, groupDetail });
         if (request === detailRequest && mode === "analysis" && analysisState === state) {
             candidateCount = data.candidateCount;
-            showDetail(data);
+            showDetail({ ...data, cell, groupDetail });
             renderAnalysisResult();
         }
     } catch (error) {
         if (request === detailRequest) {
+            detailData = null;
             const message = localizedError(error);
             setLocalizedText(detailStatus, message.key, ...message.args);
             renderDetail();
@@ -106,8 +108,8 @@ class AnalysisStream {
         if (clear) {
             this.result = null;
             this.moves.clear();
-        }
-        this.render();
+        } else
+            this.render();
     }
 
     show(result) {
@@ -122,14 +124,11 @@ class AnalysisStream {
     }
 
     async start(fields, update) {
-        clearThrPResult();
         this.result = null;
         this.moves.clear();
         this.samples = [{ time: performance.now(), count: 0 }];
         const controller = new AbortController();
         this.controller = controller;
-        ++probabilityRevision;
-        probabilityPending = false;
         render();
         const timer = setInterval(() => this.render(), 100);
         controller.signal.addEventListener("abort", () => clearInterval(timer), { once: true });
@@ -163,66 +162,78 @@ function openAnalysis() {
     analysisState = { ...boardSnapshot(playState), clicks: playState.clicks, playerFlags: new Set(flags) };
     mode = "analysis";
     hoveredCell = -1;
-    selectedCell = -1;
+    analysisBrush = null;
     scheduleProbabilityUpdate();
     render();
     setMessage(boardMessage, "");
 }
 
-function scheduleProbabilityUpdate(preserveSelection = false) {
+function scheduleProbabilityUpdate(keepPrevious = false) {
+    if (!keepPrevious) clearDetail();
     stopAnalysis();
     const revision = ++probabilityRevision;
-    if (!preserveSelection) clearDetail();
-    probabilities = null;
-    candidateCount = "";
     const includeProbabilities = probabilityDisplay.checked;
-    probabilityPending = includeProbabilities;
-    if (highlightDisplay.value) showHighlight();
-    if ((!includeProbabilities && !highlightDisplay.value) || (mode === "play" && (playState.lost || playState.won))) {
-        probabilityPending = false;
-        return;
-    }
-    const requestedMode = mode;
     const state = activeState();
+    const finished = mode === "play" && (state.lost || state.won);
+    probabilityPending = includeProbabilities && !finished;
+    if (!keepPrevious || !probabilityPending) probabilities = null;
+    if (!probabilityPending) candidateCount = "";
+    if (!keepPrevious || finished) showHighlight();
+    if (finished || (!includeProbabilities && !highlightDisplay.value))
+        return;
     probabilityUpdateQueue = probabilityUpdateQueue.then(async () => {
         const highlight = highlightDisplay.value;
-        if (revision !== probabilityRevision || mode !== requestedMode || (!includeProbabilities && !highlight))
+        if (revision !== probabilityRevision || (!includeProbabilities && !highlight))
             return;
         try {
             const result = await calculate(state, { includeProbabilities, highlight });
-            if (revision !== probabilityRevision || mode !== requestedMode)
+            if (revision !== probabilityRevision)
                 return;
             if (includeProbabilities) {
-                probabilities = result.probabilities;
+                // 编辑器可以清除个别格的显示值，计算缓存仍保留完整结果。
+                probabilities = result.probabilities.slice();
                 candidateCount = result.candidateCount;
             }
             probabilityPending = false;
             render();
-            if (mode === "analysis" && selectedCell >= 0)
-                requestDetail(selectedCell);
         } catch (error) {
-            if (revision !== probabilityRevision || mode !== requestedMode || (!includeProbabilities && highlight !== highlightDisplay.value))
+            if (revision !== probabilityRevision || (!includeProbabilities && highlight !== highlightDisplay.value))
                 return;
+            probabilities = null;
             probabilityPending = false;
+            if (includeProbabilities) candidateCount = "";
+            if (highlight && highlight === highlightDisplay.value) showHighlight();
             render();
             setErrorMessage(boardMessage, error);
         }
     });
 }
 
-function editAnalysisCell(cell, state) {
-    if (cell < 0 || analysisState.cells[cell] === state)
-        return;
+function editAnalysisCells(targets, value) {
+    const previous = analysisState.cells;
+    const changed = [...targets].filter(cell => previous[cell] !== value);
+    if (!changed.length) return changed;
+    const cells = previous.split("");
+    const revealed = /[0-8]/.test(value);
+    const hidden = value === "?" || value === "G";
+    let clicks = analysisState.clicks;
+    for (const cell of changed) {
+        if (revealed || /[0-8]/.test(previous[cell])) clicks = null;
+        if (revealed) analysisState.playerFlags.delete(cell);
+        if (hidden && probabilities && previous[cell] !== "?" && previous[cell] !== "G")
+            probabilities[cell] = undefined;
+        cells[cell] = value;
+    }
+    analysisState = { ...analysisState, cells: cells.join(""), clicks };
+    return changed;
+}
+
+function finishAnalysisEdit(previous) {
+    if (previous === analysisState.cells) return;
     clearThrPResult();
-    const previous = analysisState.cells[cell];
-    const cells = analysisState.cells.split("");
-    cells[cell] = state;
-    const changedReveal = /[0-8]/.test(previous + state);
-    analysisState = { ...analysisState, cells: cells.join(""), clicks: changedReveal ? null : analysisState.clicks };
-    if (/[0-8]/.test(state)) analysisState.playerFlags.delete(cell);
-    if ((previous === "?" || previous === "G") && (state === "?" || state === "G")) {
+    if (previous.replaceAll("G", "?") === analysisState.cells.replaceAll("G", "?"))
         stopAnalysis();
-    } else
+    else
         scheduleProbabilityUpdate(true);
     if (selectedCell >= 0) requestDetail(selectedCell);
     render();
@@ -235,26 +246,17 @@ function showThrPProgress(progress) {
     setMessage(analysisMessage, key, "", progress);
 }
 
-function lockAnalysis(message, keepThrPResult) {
-    operationBusy = true;
-    stopAnalysis();
-    if (!keepThrPResult) clearThrPResult();
-    ++probabilityRevision;
-    probabilityPending = false;
-    setMessage(analysisMessage, message);
-    render();
-}
-
 function thrpSnapshot(clicks) {
     const state = activeState();
     const playerFlags = mode === "play" ? flags : state.playerFlags;
     const mask = Array.from(state.cells, (_, cell) => playerFlags.has(cell) ? "1" : "0").join("");
-    return { ...boardSnapshot(state, /[G*]/g), playerFlags: mask, clicks };
+    const snapshot = { ...boardSnapshot(state, /[G*]/g), playerFlags: mask };
+    if (clicks !== null) snapshot.clicks = clicks;
+    return snapshot;
 }
 
 async function requestThrPAnalysis(fields, details = false) {
-    const state = activeState();
-    if (operationBusy || !isBeginner(state) || (mode === "play" && (state.lost || state.won)))
+    if (operationBusy || (mode === "play" && (playState.lost || playState.won)))
         return;
     if (!fields) return;
     const candidateLimitInput = document.getElementById("thrp-candidate-limit");
@@ -262,7 +264,6 @@ async function requestThrPAnalysis(fields, details = false) {
     const domLimitInput = document.getElementById("thrp-dom-limit");
     const minThrPInput = document.getElementById("thrp-min-percent");
     const useCeff = document.getElementById("thrp-score-table").value === "ceff";
-    const fallback = document.getElementById("thrp-fallback").value;
     const minThrPPercent = minThrPInput.valueAsNumber;
     if (!Number.isInteger(minThrPPercent) || !minThrPInput.validity.valid) {
         setMessage(analysisMessage, ApiError.ThrPMinPercent, "error");
@@ -276,23 +277,42 @@ async function requestThrPAnalysis(fields, details = false) {
         return;
     }
     const controller = new AbortController();
-    thrpController = controller;
-    lockAnalysis("countingLayouts", details);
+    operationBusy = true;
+    stopAnalysis();
+    setMessage(analysisMessage, "countingLayouts");
+    render();
+    const stopButtonTimer = setTimeout(() => {
+        thrpController = controller;
+        render();
+    }, 160);
+    let useWinrate = false;
     try {
         await search.stopQueue;
         controller.signal.throwIfAborted();
         const result = await analyzeThrPWithProgress(
-            { ...fields, candidateLimit, rootMemoryMiB, domLimit, minThrPPercent, useCeff, fallback, stopAfterProof: !details },
+            { ...fields, algo: shapeAlgo.value, candidateLimit, rootMemoryMiB, domLimit, minThrPPercent, useCeff, stopAfterProof: !details },
             showThrPProgress, controller.signal);
         controller.signal.throwIfAborted();
-        if (![ThrPStatus.Exact, ThrPStatus.QueryLimit, ThrPStatus.ProofOnly, ThrPStatus.TooManyLayouts].includes(result.status))
+        if (!Object.values(ThrPStatus).includes(result.status))
             throw new UiError("outdatedWasm");
         if (!Object.values(ThrPEngine).includes(result.engine))
             throw new UiError("outdatedWasm");
         if (result.move && !Object.values(ThrPAction).includes(result.move.kind))
             throw new UiError("outdatedWasm");
+        if (result.engine === ThrPEngine.JavaSafeEff) {
+            clearThrPResult();
+            thrpMove = result.move;
+            candidateCount = result.candidateCount;
+            setMessage(analysisMessage, "thrpSafeEff");
+            return;
+        }
+        if (result.status === ThrPStatus.UnsupportedBoard ||
+            (!details && !result.move && (result.status === ThrPStatus.TooManyLayouts || result.status === ThrPStatus.QueryLimit))) {
+            useWinrate = true;
+            return;
+        }
         if (result.status === ThrPStatus.ProofOnly || result.status === ThrPStatus.TooManyLayouts) {
-            if (result.move && result.engine !== ThrPEngine.JavaSafeEff) {
+            if (result.move) {
                 thrpMove = result.move;
                 thrpDetailsRequest = fields;
                 showThrPResult(result);
@@ -300,18 +320,15 @@ async function requestThrPAnalysis(fields, details = false) {
                 clearThrPResult();
                 thrpMove = result.move;
             }
-            if (result.status === ThrPStatus.TooManyLayouts) {
-                const key = result.engine === ThrPEngine.JavaSafeEff ? "thrpFallbackTooManyLayouts"
-                    : result.move ? "thrpProvedTooManyLayouts" : "tooManyLayouts";
-                setMessage(analysisMessage, key, "", result.candidateCount);
-            } else setMessage(analysisMessage, "thrpProvedOptimal");
+            if (result.status === ThrPStatus.TooManyLayouts)
+                setMessage(analysisMessage, result.move ? "thrpProvedTooManyLayouts" : "tooManyLayouts", "", result.candidateCount);
+            else setMessage(analysisMessage, "thrpProvedOptimal");
             return;
         }
         thrpMove = result.move;
         let status = "";
         if (result.status === ThrPStatus.QueryLimit) {
             if (result.reason === ThrPReason.Proved) status = "thrpProvedOptimalAtLimit";
-            else if (result.engine === ThrPEngine.JavaSafeEff) status = "thrpFallbackAtLimit";
             else status = result.move ? "thrpLimitReached" : "thrpLimitNoMove";
         } else if (!result.move)
             status = result.wins > 0 ? "thrpBoardComplete" : "thrpNoOpening";
@@ -324,10 +341,19 @@ async function requestThrPAnalysis(fields, details = false) {
         setMessage(analysisMessage, "thrpWork", "", status, result.rootNodes, result.rootDomCalls, result.searchDomCalls, result.minThrPPercent);
     } catch (error) {
         if (controller.signal.aborted) setMessage(analysisMessage, "thrpStopped");
+        else if (fields.clicks === undefined && error.key === ApiError.ThrPClicks) {
+            setMessage(analysisMessage, "");
+            const input = document.getElementById("thrp-clicks");
+            input.value = "";
+            thrpDialog.showModal();
+            input.focus();
+        }
         else setErrorMessage(analysisMessage, error);
     } finally {
+        clearTimeout(stopButtonTimer);
         thrpController = null;
         operationBusy = false;
-        render();
+        if (useWinrate) await requestSearch();
+        else render();
     }
 }
