@@ -6,6 +6,7 @@
 
 #include "core/algorithm/neighbors.h"
 #include "core/assert.h"
+#include "core/compiler.h"
 
 namespace mss {
 
@@ -14,7 +15,7 @@ struct Basic::Workspace {
     vector<std::uint8_t> queued;
 };
 
-__declspec(noinline) Basic::Workspace &Basic::getWorkspace() {
+MSS_NOINLINE Basic::Workspace &Basic::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }

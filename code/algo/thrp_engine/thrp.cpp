@@ -2,6 +2,7 @@
 
 #include "algo/thrp_engine/basic/java_safeeff.h"
 #include "algo/thrp_engine/move_proof/move_proof.h"
+#include "core/compiler.h"
 
 namespace mss {
 
@@ -12,7 +13,7 @@ template <int Words> struct ThrP::Workspace {
     typename ThrPLayoutFilter<Words>::Result filtered;
 };
 
-template <int Words> __declspec(noinline) ThrP::Workspace<Words> &ThrP::getWorkspace() {
+template <int Words> MSS_NOINLINE ThrP::Workspace<Words> &ThrP::getWorkspace() {
     static thread_local Workspace<Words> workspace;
     return workspace;
 }

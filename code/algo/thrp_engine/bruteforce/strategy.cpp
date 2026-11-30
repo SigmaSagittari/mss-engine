@@ -11,6 +11,7 @@
 #include "algo/thrp_engine/move_proof/move_proof.h"
 #include "algo/thrp_engine/bruteforce/moves.h"
 #include "core/assert.h"
+#include "core/compiler.h"
 
 namespace mss {
 
@@ -182,7 +183,7 @@ template <int Words> struct ThrPStrategy<Words>::Workspace {
     Frame frames[2 * Words * 64 + 1];
 };
 
-template <int Words> __declspec(noinline) ThrPStrategy<Words>::Workspace &ThrPStrategy<Words>::getWorkspace() {
+template <int Words> MSS_NOINLINE ThrPStrategy<Words>::Workspace &ThrPStrategy<Words>::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }

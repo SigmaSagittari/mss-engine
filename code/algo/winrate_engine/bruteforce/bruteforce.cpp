@@ -8,6 +8,7 @@
 #include "algo/winrate_engine/bruteforce/bruteforce_normal.h"
 #include "core/algorithm/neighbors.h"
 #include "core/algorithm/rng.h"
+#include "core/compiler.h"
 #include "core/datastructure/bit_mask.h"
 
 namespace mss {
@@ -34,7 +35,7 @@ struct BruteForce::Workspace {
     vector<std::uint64_t> configHashes;
 };
 
-__declspec(noinline) BruteForce::Workspace &BruteForce::getWorkspace() {
+MSS_NOINLINE BruteForce::Workspace &BruteForce::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }

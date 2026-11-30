@@ -4,6 +4,7 @@
 #include <limits>
 
 #include "core/algorithm/combination.h"
+#include "core/compiler.h"
 
 namespace mss {
 
@@ -46,7 +47,7 @@ struct ShapeSolverDfs::Workspace {
     vectorPool<long double> observedValues;
 };
 
-__declspec(noinline) ShapeSolverDfs::Workspace &ShapeSolverDfs::getWorkspace() {
+MSS_NOINLINE ShapeSolverDfs::Workspace &ShapeSolverDfs::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }

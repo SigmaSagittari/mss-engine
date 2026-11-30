@@ -1,4 +1,5 @@
 #include "game/position.h"
+#include "core/compiler.h"
 
 namespace mss {
 
@@ -10,7 +11,7 @@ struct Position::Workspace {
     vector<ShapeSolver::DistributionId> distributionIds;
 };
 
-__declspec(noinline) Position::Workspace &Position::getWorkspace() {
+MSS_NOINLINE Position::Workspace &Position::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }

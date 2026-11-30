@@ -6,6 +6,7 @@
 #include "core/algorithm/combination.h"
 #include "core/algorithm/neighbors.h"
 #include "core/algorithm/poly.h"
+#include "core/compiler.h"
 #include "core/datastructure/grid.h"
 #include "core/datastructure/vector.h"
 
@@ -32,7 +33,7 @@ struct Observe::Workspace {
     } rest;
 };
 
-__declspec(noinline) Observe::Workspace &Observe::getWorkspace() {
+MSS_NOINLINE Observe::Workspace &Observe::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }

@@ -1,4 +1,5 @@
 #include "algo/thrp_engine/bruteforce/moves.h"
+#include "core/compiler.h"
 
 #include <algorithm>
 #include <cstring>
@@ -13,7 +14,7 @@ template <int Words> struct ThrPMoves<Words>::Workspace {
     vector<std::uint8_t> removed;
 };
 
-template <int Words> __declspec(noinline) ThrPMoves<Words>::Workspace &ThrPMoves<Words>::getWorkspace() {
+template <int Words> MSS_NOINLINE ThrPMoves<Words>::Workspace &ThrPMoves<Words>::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }

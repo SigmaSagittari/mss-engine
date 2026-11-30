@@ -160,6 +160,7 @@
     <ClInclude Include="..\code\core\algorithm\poly.h" />
     <ClInclude Include="..\code\core\algorithm\rng.h" />
     <ClInclude Include="..\code\core\assert.h" />
+    <ClInclude Include="..\code\core\compiler.h" />
     <ClInclude Include="..\code\core\config.h" />
     <ClInclude Include="..\code\core\datastructure\bit_mask.h" />
     <ClInclude Include="..\code\core\datastructure\dynamic_bitset.h" />

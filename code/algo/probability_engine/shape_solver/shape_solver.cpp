@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "core/assert.h"
+#include "core/compiler.h"
 
 namespace mss {
 
@@ -19,7 +20,7 @@ struct ShapeSolver::Workspace {
     vector<DistributionId> factors;
 };
 
-__declspec(noinline) ShapeSolver::Workspace &ShapeSolver::getWorkspace() {
+MSS_NOINLINE ShapeSolver::Workspace &ShapeSolver::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }

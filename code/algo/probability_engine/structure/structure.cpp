@@ -5,6 +5,7 @@
 #include <cstddef>
 
 #include "core/algorithm/neighbors.h"
+#include "core/compiler.h"
 
 namespace mss {
 
@@ -19,7 +20,7 @@ struct Structure::Workspace {
     } update;
 };
 
-__declspec(noinline) Structure::Workspace &Structure::getWorkspace() {
+MSS_NOINLINE Structure::Workspace &Structure::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }

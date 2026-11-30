@@ -6,6 +6,7 @@
 
 #include "algo/thrp_engine/dom/dom.h"
 #include "core/algorithm/neighbors.h"
+#include "core/compiler.h"
 #include "core/datastructure/vector_pool.h"
 
 namespace mss {
@@ -25,7 +26,7 @@ struct EffOpening::Workspace {
     vector<vectorPool<int>::vector> regions;
 };
 
-__declspec(noinline) EffOpening::Workspace &EffOpening::getWorkspace() {
+MSS_NOINLINE EffOpening::Workspace &EffOpening::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }

@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "core/algorithm/neighbors.h"
+#include "core/compiler.h"
 
 namespace mss {
 
@@ -14,7 +15,7 @@ struct Selection::Workspace {
     vector<ObservedBoard::Delta::Change> changes;
 };
 
-__declspec(noinline) Selection::Workspace &Selection::getWorkspace() {
+MSS_NOINLINE Selection::Workspace &Selection::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }

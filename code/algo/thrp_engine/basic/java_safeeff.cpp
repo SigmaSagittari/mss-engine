@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "core/algorithm/neighbors.h"
+#include "core/compiler.h"
 
 namespace mss {
 
@@ -38,7 +39,7 @@ struct JavaSafeEff::Workspace {
     Workspace() : marked(0, 0, 0), counted(0, 0, 0), adjusted(combinations) {}
 };
 
-__declspec(noinline) JavaSafeEff::Workspace &JavaSafeEff::getWorkspace() {
+MSS_NOINLINE JavaSafeEff::Workspace &JavaSafeEff::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }

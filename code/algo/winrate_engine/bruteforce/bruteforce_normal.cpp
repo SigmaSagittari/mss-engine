@@ -1,4 +1,5 @@
 #include "algo/winrate_engine/bruteforce/bruteforce_normal.h"
+#include "core/compiler.h"
 
 #include <algorithm>
 
@@ -42,7 +43,7 @@ struct BruteForceNormal::Workspace {
     std::deque<Layer> layers;
 };
 
-__declspec(noinline) BruteForceNormal::Workspace &BruteForceNormal::getWorkspace() {
+MSS_NOINLINE BruteForceNormal::Workspace &BruteForceNormal::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }

@@ -6,6 +6,7 @@
 #include <numeric>
 #include <vector>
 
+#include "core/compiler.h"
 #include "core/datastructure/flat_hashtable.h"
 #include "core/datastructure/vector_pool.h"
 
@@ -139,7 +140,7 @@ struct ThrPJointFilter::FrontierStep {
 
   private:
     // 缓存命中只查表。合并编译后，保留未命中时的函数调用更快。
-    __declspec(noinline) Transition compute(std::uint32_t state, Cell cell, Layer &layer, Pool &pool, std::uint64_t &memoryLeft);
+    MSS_NOINLINE Transition compute(std::uint32_t state, Cell cell, Layer &layer, Pool &pool, std::uint64_t &memoryLeft);
     int advance(const State &state, std::uint16_t future, Cell cell, std::uint16_t revealedCenters, State &out);
 };
 
@@ -213,9 +214,9 @@ struct ThrPJointFilter::DecisionDiagram {
 
   private:
     // 分开编译时这三项从循环中调用。保留调用边界以维持百万雷图筛选性能。
-    __declspec(noinline) Edge intern(int variable, Edge safe, Edge mine, Build &build, std::uint64_t &memoryLeft);
-    __declspec(noinline) Edge merge(Edge a, Edge b, Build &build, std::uint64_t &memoryLeft);
-    __declspec(noinline) Edge filter(Edge clicks, const vector<Node> &threeBV, Edge bv, int balance, Weights weights, Build &build, std::uint64_t &memoryLeft);
+    MSS_NOINLINE Edge intern(int variable, Edge safe, Edge mine, Build &build, std::uint64_t &memoryLeft);
+    MSS_NOINLINE Edge merge(Edge a, Edge b, Build &build, std::uint64_t &memoryLeft);
+    MSS_NOINLINE Edge filter(Edge clicks, const vector<Node> &threeBV, Edge bv, int balance, Weights weights, Build &build, std::uint64_t &memoryLeft);
 
 };
 
@@ -409,17 +410,17 @@ struct ThrPJointFilter::Workspace {
     }
 };
 
-__declspec(noinline) ThrPJointFilter::MineGraph::Workspace &ThrPJointFilter::MineGraph::getWorkspace() {
+MSS_NOINLINE ThrPJointFilter::MineGraph::Workspace &ThrPJointFilter::MineGraph::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }
 
-__declspec(noinline) ThrPJointFilter::ThreeBV::Workspace &ThrPJointFilter::ThreeBV::getWorkspace() {
+MSS_NOINLINE ThrPJointFilter::ThreeBV::Workspace &ThrPJointFilter::ThreeBV::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }
 
-__declspec(noinline) ThrPJointFilter::Clicks::Workspace &ThrPJointFilter::Clicks::getWorkspace() {
+MSS_NOINLINE ThrPJointFilter::Clicks::Workspace &ThrPJointFilter::Clicks::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }
@@ -431,7 +432,7 @@ void ThrPJointFilter::MineGraph::Result::release() {
     groups.data.release();
 }
 
-__declspec(noinline) ThrPJointFilter::Workspace &ThrPJointFilter::getWorkspace() {
+MSS_NOINLINE ThrPJointFilter::Workspace &ThrPJointFilter::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }

@@ -20,6 +20,7 @@
 #include "algo/winrate_engine/fifty_fifty/templates/long_term_risk.h"
 #include "core/algorithm/neighbors.h"
 #include "core/algorithm/rng.h"
+#include "core/compiler.h"
 #include "core/config.h"
 #include "core/assert.h"
 
@@ -36,7 +37,7 @@ struct Session::Workspace {
     vector<int> effOpening;
 };
 
-__declspec(noinline) Session::Workspace &Session::getWorkspace() {
+MSS_NOINLINE Session::Workspace &Session::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }

@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "core/assert.h"
+#include "core/compiler.h"
 
 namespace mss {
 
@@ -35,7 +36,7 @@ struct ShapeSolverGraphStep::Workspace {
     } order;
 };
 
-__declspec(noinline) ShapeSolverGraphStep::Workspace &ShapeSolverGraphStep::getWorkspace() {
+MSS_NOINLINE ShapeSolverGraphStep::Workspace &ShapeSolverGraphStep::getWorkspace() {
     static thread_local Workspace workspace;
     return workspace;
 }
