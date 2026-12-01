@@ -273,7 +273,6 @@ async function playUntilNoSafe() {
     search.clear();
     operationBusy = true;
     ++probabilityRevision;
-    const highlight = highlightDisplay.value;
     const startedAt = playState.startedAt ?? performance.now();
     render();
     setMessage(boardMessage, "openingSafe");
@@ -282,7 +281,7 @@ async function playUntilNoSafe() {
         const state = needsBoard ? { ...playState, ...generated } : playState;
         const result = await requestApi("/api/play-until-no-safe", {
             rows: state.rows, cols: state.cols, mines: state.mines, cells: state.cells,
-            minefield: state.minefield, algo: shapeAlgo.value, includeProbabilities: probabilityDisplay.checked, highlight
+            minefield: state.minefield, algo: shapeAlgo.value, includeProbabilities: probabilityDisplay.checked
         });
         const finishedAt = performance.now();
         const opened = [...state.cells].filter((value, cell) => value === "?" && result.cells[cell] !== "?").length;
@@ -298,7 +297,6 @@ async function playUntilNoSafe() {
                 playState.playerFlags.delete(cell);
                 ++playState.clicks;
             }
-        if (highlight) showHighlight(result[highlight]);
         // 接口一次返回盘面和雷率，同一轮渲染写入，等待期间沿用原盘面的显示。
         probabilityPending = false;
         probabilities = result.probabilities ?? null;
