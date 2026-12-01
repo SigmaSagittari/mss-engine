@@ -43,6 +43,7 @@ const ApiError = {
     WorkerFailed: 34, // solver_worker.js 启动或执行求解失败时返回，异常细节见控制台。
     ThrPRootMemoryLimit: 35, // 根筛前沿表内存上限须为正整数，单位为 MiB。
     ThrPMinPercent: 36, // ThrP 的最低百分比须为正整数。
+    ThrPScoreTable: 37, // ThrP 的评分表选项无效。
 };
 
 const messages = {
@@ -70,9 +71,11 @@ const messages = {
     clickCount: ["点击次数", "Clicks", "Số lượt bấm"],
     layoutCount: ["可行摆法数", "Possible layouts", "Số cách bố trí mìn hợp lệ"],
     results: ["求解结果", "Solver results", "Kết quả giải"],
-    thrpRate: [percent => `ThrP ≥ ${percent}%（实际 / 可达）`, percent => `ThrP ≥ ${percent}% (achieved / achievable)`, percent => "ThrP ≥ " + percent + "% (thực tế / có thể đạt)"],
+    thrpRate: ["实际 / 可达", "Achieved / achievable", "Thực tế / có thể đạt"],
     thrpCompletedLayouts: ["完整求解的摆法", "Layouts in completed search", "Số cách bố trí đã tìm kiếm xong"],
-    weightedScore: ["加权评分", "Weighted score", "Điểm có trọng số"],
+    candidateMoves: ["候选招法", "Candidate moves", "Các nước đi ứng viên"],
+    move: ["招法", "Move", "Nước đi"],
+    thrpUnsupportedCandidates: ["ThrP 指定候选搜索最多支持 512 格。", "ThrP search for selected candidates supports up to 512 cells.", "Tìm kiếm ThrP cho ứng viên đã chọn hỗ trợ tối đa 512 ô."],
     thrpDistribution: [percent => `最高 ThrP 分布（≥ ${percent}%）`, percent => `Best possible ThrP distribution (≥ ${percent}%)`, percent => "Phân bố ThrP tối đa (≥ " + percent + "%)"],
     thrpMaximum: ["最高 ThrP", "Best possible ThrP", "ThrP tối đa"],
     thrpFeasible: ["可行", "Achieved", "Đạt mục tiêu"],
@@ -81,7 +84,7 @@ const messages = {
     thrpExtraClicks: [count => `多 ${count} 次点击`, count => count === 1 ? "1 extra click" : `${count} extra clicks`, count => "Thêm " + count + " lượt bấm"],
     thrpDiscarded: ["未达标或踩雷", "Missed target or hit a mine", "Không đạt mục tiêu hoặc trúng mìn"],
     thrpUnsearched: ["未纳入已完成搜索", "Outside completed search", "Chưa tìm kiếm xong"],
-    layoutLog: ["摆法数（对数）", "Layouts (log scale)", "Số cách bố trí (thang log)"],
+    thrpLayoutCount: ["摆法数", "Layouts", "Số cách bố trí"],
     cellDetails: ["格子详情", "Cell details", "Chi tiết ô"],
     mineProbability: ["雷率", "Mine probability", "Xác suất có mìn"],
     observe: ["Observe", "Observe", "Quan sát"],
@@ -91,8 +94,7 @@ const messages = {
     scoreHistory: ["各层评分", "Scores by depth", "Điểm theo độ sâu"],
     depth: ["层", "Depth", "Độ sâu"],
     score: ["评分", "Score", "Điểm"],
-    groupMines: ["组内雷数", "Mines in group", "Số mìn trong nhóm"],
-    groupWays: ["组内摆法数", "Group layouts", "Số cách bố trí trong nhóm"],
+    thrpMoveIncomplete: ["未搜完", "Incomplete", "Chưa tìm xong"],
     longTermRisk: ["长期风险", "Long-term risk", "Rủi ro dài hạn"],
     riskGivenMine: ["LTR 长期风险（已知此格是雷）", "Long-term risk (given this cell is a mine)", "Rủi ro dài hạn (biết ô này có mìn)"],
     riskBody: ["命中本体死猜", "Forced guess in the core pattern", "Buộc đoán trong mẫu chính"],
@@ -154,16 +156,19 @@ const messages = {
     allCandidates: ["全部候选", "All candidates", "Tất cả ứng viên"],
     multithreading: ["多线程", "Multithreading", "Đa luồng"],
     threadLimit: ["线程上限", "Thread limit", "Giới hạn số luồng"],
+    thrpScoring: ["评分", "Scoring", "Chấm điểm"],
+    thrpSearchLimits: ["搜索限制", "Search limits", "Giới hạn tìm kiếm"],
     thrpScoreTable: ["评分表", "Scoring table", "Bảng chấm điểm"],
     thrpScoreExponential: ["指数表", "Exponential", "Bảng hàm mũ"],
-    thrpScoreCeff: ["CEFF 表", "CEFF", "Bảng CEFF"],
+    thrpScoreCeff: ["CEFF(TOPAZ)", "CEFF(TOPAZ)", "CEFF(TOPAZ)"],
+    thrpScoreGoalEff: ["Goal Eff", "Goal Eff", "Goal Eff"],
+    thrpGoalEffTip: ["达到最低 ThrP 得 1 分，低于它得 0 分。", "Score 1 at or above the minimum ThrP, and 0 below it.", "Đạt ThrP tối thiểu được 1 điểm, thấp hơn được 0 điểm."],
     thrpMinPercent: ["最低 ThrP（%）", "Minimum ThrP (%)", "ThrP tối thiểu (%)"],
     thrpCandidateLimit: ["根筛候选摆法上限", "Root candidate layout limit", "Giới hạn số cách bố trí khi lọc ở gốc"],
     thrpRootMemoryLimit: ["根筛前沿表内存上限（MiB）", "Root frontier memory limit (MiB)", "Giới hạn bộ nhớ bảng biên khi lọc ở gốc (MiB)"],
     thrpDomLimit: ["后续搜索首次查询上限", "Search first-time query limit", "Giới hạn số truy vấn lần đầu khi tìm kiếm tiếp"],
     showProbability: ["棋盘概率", "Board probabilities", "Xác suất trên bàn chơi"],
-    groupHighlight: ["分组高亮", "Highlight groups", "Tô nổi nhóm"],
-    noHighlight: ["不高亮", "None", "Không tô nổi"],
+    showCoordinates: ["棋盘坐标", "Board coordinates", "Tọa độ bàn chơi"],
     cellSize: ["格子大小", "Cell size", "Kích thước ô"],
     automatic: ["自适应", "Automatic", "Tự động"],
     anytimeWidth: ["Anytime 候选格上限", "Anytime candidate limits", "Giới hạn số ô ứng viên của Anytime"],
@@ -197,10 +202,8 @@ const messages = {
     pauseSearch: ["暂停搜索", "Pause search", "Tạm dừng tìm kiếm"],
     nodeCount: [count => count + " 节点", count => count + " nodes", count => count + " nút"],
     nodeSpeed: [count => count + " 节点/秒", count => count + " nodes/s", count => count + " nút/giây"],
-    completedDepth: [depth => "完成第 " + depth + " 层", depth => "Completed depth " + depth, depth => "Đã hoàn thành độ sâu " + depth],
-    safeCells: [count => "全部安全格（" + count + " 个）", count => "All safe cells (" + count + ")", count => "Tất cả ô an toàn (" + count + " ô)"],
-    recommendedCells: [cells => "推荐：" + cells.join("；"), cells => "Recommended: " + cells.join("; "), cells => "Đề xuất: " + cells.join("; ")],
-    cellPosition: [(row, col) => "第 " + row + " 行，第 " + col + " 列", (row, col) => "Row " + row + ", column " + col, (row, col) => "Hàng " + row + ", cột " + col],
+    completedDepth: [depth => "完成第 " + depth + " 层", depth => "Depth " + depth + " done", depth => "Đã hoàn thành độ sâu " + depth],
+    cellPosition: [cell => cell + " 格", cell => "Cell " + cell, cell => "Ô " + cell],
     mineHit: ["爆炸", "Mine", "Trúng mìn"],
     numberOutcome: [digit => "数字 " + digit, digit => "Number " + digit, digit => "Số " + digit],
     restrictionsHit: [(count, probability) => "命中 " + count + " 个限制：" + probability, (count, probability) => "Matches " + count + " restrictions: " + probability, (count, probability) => "Khớp " + count + " ràng buộc: " + probability],
@@ -315,6 +318,7 @@ const messages = {
     [ApiError.ThrPCandidateLimit]: ["根筛候选摆法上限无效", "Invalid root candidate layout limit.", "Giới hạn số cách bố trí khi lọc ở gốc không hợp lệ."],
     [ApiError.ThrPRootMemoryLimit]: ["根筛前沿表内存上限无效", "Invalid root frontier memory limit.", "Giới hạn bộ nhớ bảng biên khi lọc ở gốc không hợp lệ."],
     [ApiError.ThrPMinPercent]: ["最低 ThrP 百分比须为正整数", "Enter a positive whole percentage for minimum ThrP.", "Nhập phần trăm ThrP tối thiểu là số nguyên dương."],
+    [ApiError.ThrPScoreTable]: ["ThrP 评分表选项无效", "Invalid ThrP scoring table.", "Bảng chấm điểm ThrP không hợp lệ."],
     [ApiError.ThrPDomLimit]: ["ThrP 后续搜索首次查询上限无效", "Invalid ThrP search first-time query limit.", "Giới hạn số truy vấn lần đầu khi tìm kiếm tiếp không hợp lệ."],
     [ApiError.ThrPFlagOnOpen]: ["已揭格上不能有玩家旗", "An open cell cannot have a player flag.", "Không thể cắm cờ trên ô đã mở."],
     [ApiError.ThrPUnsolvable]: ["ThrP 盘面无解", "This board has no solution for ThrP analysis.", "Bàn chơi này không có lời giải cho phân tích ThrP."],
@@ -346,12 +350,6 @@ function tr(key, ...args) {
 
 function numberText(value, options) {
     return value.toLocaleString(locale, options);
-}
-
-function setLocalizedText(element, key = "", ...args) {
-    if (key) translatedText.set(element, [key, args]);
-    else translatedText.delete(element);
-    element.textContent = key ? tr(key, ...args) : "";
 }
 
 function applyLanguage(language) {

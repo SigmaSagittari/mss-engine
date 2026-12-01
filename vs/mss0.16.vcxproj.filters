@@ -163,6 +163,9 @@
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\click_query.h">
       <Filter>algo\thrp_engine\bruteforce</Filter>
     </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\ceff.h">
+      <Filter>algo\thrp_engine\bruteforce</Filter>
+    </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\strategy.h">
       <Filter>algo\thrp_engine\bruteforce</Filter>
     </ClInclude>

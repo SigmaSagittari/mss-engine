@@ -54,7 +54,8 @@ struct Session {
         HttpMethod = 32, // 原生 HTTP 接口收到 POST 以外的请求方法。
         RequestOrigin = 33, // 请求来源与原生服务地址不符，或会话令牌有误。
         ThrPRootMemoryLimit = 35, // 若传入根筛前沿表内存上限（MiB），须为正整数。
-        ThrPMinPercent = 36 // 若传入最低 ThrP 百分比，须为正整数。
+        ThrPMinPercent = 36, // 若传入最低 ThrP 百分比，须为正整数。
+        ThrPScoreTable = 37 // ThrP 评分表选项无效。
     };
 
     Session();
@@ -106,8 +107,6 @@ struct Session {
     void writeMinefieldJson(std::ostream &responseJson, const Grid<char> &layout) const;
     // 向响应 JSON 对象追加 probabilities 字段，数组按行排列，每格一个雷率。
     void writeProbabilitiesJson(std::ostream &responseJson, const Position::State &position, const Probability::BoxResult &boxes, const Probability::Pool &probabilities) const;
-    // 按 highlight 请求追加 structureInstances 或 logicComponents 字段，数组中的每组包含要高亮的格号。
-    void writeHighlightJson(std::ostream &responseJson, Position::State &position, Position::Pool &positions, const std::string &highlight) const;
     // 生成搜索进度 JSON，写到 moves 数组结束。发布时再补 paused 字段和最后的右花括号。
     std::string searchUpdateJsonPrefix(const SearchTask &task) const;
     // 向该招法的 JSON 对象追加各数字结局的估值（branches）和各搜索深度的估值（history）。
@@ -123,6 +122,7 @@ struct Session {
     Error parseBoardParameters(const std::vector<FormField> &fields, int &rows, int &cols, int &mines) const;
     // 输出校验后的尺寸、总雷数和格子字符。失败时把错误 JSON 写入 response。
     bool parseBoard(const std::vector<FormField> &fields, int &rows, int &cols, int &mines, std::string &cells, std::string &response);
+    bool parseCandidates(const std::vector<FormField> &fields, const std::string &cells, vector<int> &candidates) const;
     // 用已校验的盘面字符构造已知盘面。? 和 G 都表示未揭开的格子，搜索目标由搜索入口另行读取。
     ObservedBoard::Result decodeBoardCells(int rows, int cols, int mines, const std::string &encodedCells) const;
     // 为表单中的固定盘面创建带编号的分析，并检查是否存在可行摆法。失败时把错误 JSON 写入 response。

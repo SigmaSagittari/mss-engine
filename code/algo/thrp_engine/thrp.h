@@ -16,14 +16,13 @@ struct ThrP {
     struct FilterConfig {
         std::size_t maxLayouts;
         std::uint64_t jointMemory;
-        int minThrPPercent;
     };
 
     struct Config {
         FilterConfig filter;
         std::size_t maxQueries;
         bool moveOnlyIfProved;
-        bool useCeff;
+        ThrPScoring::Config scoring;
         Fallback fallback;
     };
 
@@ -43,19 +42,19 @@ struct ThrP {
         Status status;
         Reason reason;
         Engine engine;
-        ThrPMove move;
         long double legal;
         std::size_t eligible;
         std::size_t rootDomCalls;
         std::uint64_t rootNodes;
         ThrPStrategyResult strategy;
 
-        long double expectedScore() const { return strategy.scoreSum / legal; }
+        ThrPMove move() const { return strategy.evaluations.size ? strategy.evaluations[0].move : ThrPMove{}; }
     };
 
     // state 须有解并借用 positions，最多 512 格。flags 和盘面使用相同格号，点击数包含插旗和拔旗。
+    // requested 同样使用盘面格号，空时搜索全盘。
     Result analyze(Position::State &state, Position::Pool &positions, const DynamicBitset &flags, int spent,
-                   const Config &config, ThrPObserver<Progress> progress = {});
+                   const Config &config, ThrPObserver<Progress> progress = {}, span<const int> requested = {});
 
     // 超过 512 格的局面可直接尝试 SafeEFF，无需提供累计点击数。
     Result analyzeUnsupported(Position::State &state, Position::Pool &positions, const DynamicBitset &flags, Fallback fallback);
@@ -64,7 +63,7 @@ struct ThrP {
     template <int Words> struct Workspace;
     template <int Words> Workspace<Words> &getWorkspace();
     template <int Words> Result analyzeSized(Position::State &state, Position::Pool &positions, const DynamicBitset &flags, int spent,
-                                             const Config &config, ThrPObserver<Progress> progress);
+                                             const Config &config, ThrPObserver<Progress> progress, span<const int> requested);
     ThrPMove safeEff(const Position::State &state, const Position::Pool &positions, const Position::ProbabilityResult &probability,
                      const DynamicBitset &flags);
 };

@@ -28,6 +28,7 @@ class AnytimeSearch {
         this.stop();
         this.result = null;
         this.moves.clear();
+        if (selectedCell < 0) resetCellDetail();
     }
 
     update(result) {
@@ -40,10 +41,12 @@ class AnytimeSearch {
         this.result = result;
         if (result.candidateCount !== undefined) candidateCount = result.candidateCount;
         this.moves = new Map(result.moves.map((move) => [move.cell, move]));
+        renderCandidateList();
         for (const cell of this.moves.keys()) changed.add(cell);
         const state = activeState();
         for (const cell of changed) updateCell(boardElement.children[cell], cell, state);
         if (result.finished || result.limitReached) this.stop();
+        updateDetailSelection();
         this.render();
     }
 
@@ -62,6 +65,8 @@ class AnytimeSearch {
     async start(fields) {
         this.result = null;
         this.moves.clear();
+        if (selectedCell < 0) resetCellDetail();
+        resetCandidateSelection();
         this.samples = [{ time: performance.now(), count: 0 }];
         const controller = new AbortController();
         this.controller = controller;
@@ -125,7 +130,7 @@ async function requestSearch() {
         }
         clearThrPResult();
         const config = searchConfig();
-        await search.start(() => ({ ...boardSnapshot(activeState()), ...config }));
+        await search.start(() => ({ ...analysisSnapshot(activeState()), ...config }));
     } catch (error) {
         setErrorMessage(analysisMessage, error);
         render();

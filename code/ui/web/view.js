@@ -1,3 +1,39 @@
+function updateText(element, text) {
+    const node = element.firstChild;
+    if (!(node instanceof Text) || node !== element.lastChild) {
+        element.textContent = text;
+        return;
+    }
+    const previous = node.data;
+    if (previous === text) return;
+    const { anchorNode, anchorOffset, focusNode, focusOffset } = getSelection();
+    if (!previous || (anchorNode !== node && focusNode !== node)) {
+        node.data = text;
+        return;
+    }
+    // 按选区端点分段，先插入新字再删旧字，让浏览器移动端点并继续拖选。
+    const anchor = anchorNode === node ? anchorOffset : 0;
+    const focus = focusNode === node ? focusOffset : 0;
+    let end = previous.length;
+    let nextEnd = text.length;
+    for (const start of [Math.max(anchor, focus), Math.min(anchor, focus), 0]) {
+        const nextStart = start === previous.length ? text.length : Math.min(start, text.length);
+        const replacement = text.slice(nextStart, nextEnd);
+        if (previous.slice(start, end) !== replacement) {
+            node.insertData(start, replacement);
+            node.deleteData(start + replacement.length, end - start);
+        }
+        end = start;
+        nextEnd = nextStart;
+    }
+}
+
+function setLocalizedText(element, key = "", ...args) {
+    if (key) translatedText.set(element, [key, args]);
+    else translatedText.delete(element);
+    updateText(element, key ? tr(key, ...args) : "");
+}
+
 function setMessage(element, key = "", kind = "", ...args) {
     element.hidden = !key;
     setLocalizedText(element, key, ...args);
@@ -10,7 +46,10 @@ function setErrorMessage(element, error) {
 }
 
 function currentBoardString() {
-    return JSON.stringify(boardSnapshot(activeState()));
+    const state = activeState();
+    const board = boardSnapshot(state);
+    if (state.candidates) board.candidates = [...state.candidates];
+    return JSON.stringify(board);
 }
 
 function formatCount(value) {
@@ -29,6 +68,12 @@ function formatPercent(value) {
     return `${percent > 0 && percent < 0.0001 ? percent.toExponential(3) : percent.toFixed(4)}%`;
 }
 
+function formatWeightedScore(score, compact = false) {
+    if (!Number.isFinite(score) || score <= 0) return "—";
+    const value = Math.log2(score);
+    return compact ? value.toFixed(1) : numberText(value, { maximumSignificantDigits: 8, signDisplay: "exceptZero" });
+}
+
 function renderAnalysisResult() {
     const result = search.result;
     const running = search.controller && result && !result.paused && !result.finished && !result.limitReached;
@@ -39,25 +84,25 @@ function renderAnalysisResult() {
     else if (search.controller) status = result ? "searching" : "startingSearch";
     const sample = search.samples[0];
     const speed = running ? (result.nodes - sample.count) * 1000 / Math.max(1, performance.now() - sample.time) : 0;
-    const safe = result?.safe === true;
-    const recommended = safe ? result.moves.map((move) => move.cell) : result?.recommended >= 0 ? [result.recommended] : [];
     analysisSummary.hidden = !status;
-    searchStatus.textContent = status ? tr(status) : "";
-    searchCount.textContent = result?.nodes > 0 ? tr("nodeCount", formatCount(result.nodes)) : "";
-    searchSpeed.textContent = speed > 0 ? tr("nodeSpeed", formatCount(Math.round(speed))) : "";
-    searchDepth.textContent = result?.completedDepth > 0 ? tr("completedDepth", result.completedDepth) : "";
+    updateText(searchStatus, status ? tr(status) : "");
+    updateText(searchCount, result?.nodes > 0 ? tr("nodeCount", formatCount(result.nodes)) : "");
+    updateText(searchSpeed, speed > 0 ? tr("nodeSpeed", formatCount(Math.round(speed))) : "");
+    updateText(searchDepth, result?.completedDepth > 0 ? tr("completedDepth", result.completedDepth) : "");
     const hasThrPDetails = !thrpResultPanel.hidden && !thrpResultDetails.hidden;
     const count = hasThrPDetails ? thrpResult.candidateCount : candidateCount;
     boardCountRow.hidden = !count && !probabilityPending;
-    boardCount.textContent = count ? (hasThrPDetails ? Number(count).toLocaleString(locale) : formatCount(count)) : "";
-    analysisRecommendation.hidden = recommended.length === 0;
-    const state = activeState();
-    analysisRecommendation.textContent = safe ? tr("safeCells", recommended.length) :
-        recommended.length ? tr("recommendedCells", recommended.map(cell => cellPosition(cell, state))) : "";
+    updateText(boardCount, count ? (hasThrPDetails ? Number(count).toLocaleString(locale) : formatCount(count)) : "");
+}
+
+function cellCoordinate(cell, state) {
+    const row = letterLabel(Math.floor(cell / state.cols));
+    const col = cell % state.cols + 1;
+    return row + col;
 }
 
 function cellPosition(cell, state) {
-    return tr("cellPosition", Math.floor(cell / state.cols) + 1, cell % state.cols + 1);
+    return tr("cellPosition", cellCoordinate(cell, state));
 }
 
 function renderTableRows(table, rows, columns, renderRow) {
@@ -70,20 +115,19 @@ function renderTableRows(table, rows, columns, renderRow) {
     while (body.rows.length > rows.length) body.deleteRow(rows.length);
 }
 
-function renderObserve(branches) {
-    const observation = detailData?.observe;
+function renderObserve(observeResult, heading, observation, branches) {
     observeResult.hidden = !observation;
     if (!observation) return;
     const hasScores = branches.length > 0;
-    document.getElementById("observe-score-heading").hidden = !hasScores;
+    heading.hidden = !hasScores;
     const digits = [...observation.keys()].filter(digit => Number(observation[digit]) !== 0);
     renderTableRows(observeResult, digits, 3, (row, digit) => {
-        row.cells[0].textContent = digit === 9 ? tr("mineHit") : tr("numberOutcome", digit);
-        row.cells[1].textContent = formatPercent(observation[digit]);
+        updateText(row.cells[0], digit === 9 ? tr("mineHit") : tr("numberOutcome", digit));
+        updateText(row.cells[1], formatPercent(observation[digit]));
         row.cells[2].hidden = !hasScores;
         if (hasScores) {
             const branch = branches.find((item) => item.digit === digit);
-            row.cells[2].textContent = digit === 9 ? "0%" : formatPercent(branch.value);
+            updateText(row.cells[2], digit === 9 ? "0%" : branch ? formatPercent(branch.value) : "—");
         }
     });
 }
@@ -95,60 +139,54 @@ const detailLabels = {
 };
 
 function renderDetail() {
-    detailPanel.hidden = mode !== "analysis" || selectedCell < 0;
-    if (detailPanel.hidden) return;
+    const cell = cellDetail.cell;
+    cellDetail.panel.hidden = cell < 0;
+    if (cellDetail.panel.hidden) return;
     const state = activeState();
-    const cell = detailData?.cell ?? selectedCell;
-    detailPosition.textContent = cellPosition(cell, state);
+    const candidate = !thrpResult && search.result ? selectedCandidate() : null;
+    const move = candidate?.cell === cell ? candidate : null;
+    const { data: detailData, parts } = cellDetail;
+    const { position: detailPosition, status: detailStatus, content: detailContent, risk: detailRisk,
+        engine: detailEngine, "score-row": detailScoreRow, "score-label": detailScoreLabel, score: detailScore,
+        columns: detailColumns, side: detailSide, "observe-result": observeResult,
+        "observe-score-heading": observeHeading, "anytime-search-history": searchHistory } = parts;
+    updateText(detailPosition, cellPosition(cell, state));
     detailStatus.hidden = !detailStatus.textContent;
     detailContent.hidden = !detailData;
-    if (detailData) detailRisk.textContent = formatPercent(detailData.probability);
-    const groupTable = document.getElementById("detail-group-mines");
-    const counts = detailData?.groupMineCounts;
-    const groupDetail = detailData?.groupDetail;
-    groupTable.hidden = !groupDetail || !counts?.length;
-    if (!groupTable.hidden) {
-        groupTable.caption.textContent = [...highlightDisplay.options].find(option => option.value === groupDetail).textContent;
-        renderTableRows(groupTable, counts, 3, (row, { mines, ways, probability }) => {
-            row.cells[0].textContent = mines;
-            row.cells[1].textContent = Number(ways) < 1e15 ? Number(ways).toLocaleString(locale) : ways;
-            row.cells[2].textContent = formatPercent(probability);
-        });
-    }
+    if (detailData) updateText(detailRisk, formatPercent(detailData.probability));
     const risk = detailData?.longTermRisk;
-    document.getElementById("detail-long-term-risk").hidden = !risk;
+    parts["long-term-risk"].hidden = !risk;
     if (risk) {
-        const bodyProbability = document.getElementById("detail-risk-body-union");
-        bodyProbability.textContent = formatPercent(risk.bodyUnion);
+        const bodyProbability = parts["risk-body-union"];
+        updateText(bodyProbability, formatPercent(risk.bodyUnion));
         bodyProbability.parentElement.hidden = Number(risk.bodyUnion) === 0;
-        const distribution = document.getElementById("detail-risk-restriction-distribution");
-        distribution.textContent = "";
+        const distribution = parts["risk-restriction-distribution"];
         const counts = risk.restrictionCounts;
+        let index = 0;
         for (let k = 0; k < counts.length; ++k) {
             if (Number(counts[k]) === 0) continue;
-            const row = document.createElement("div");
-            row.textContent = tr("restrictionsHit", k, formatPercent(counts[k]));
-            distribution.appendChild(row);
+            const row = distribution.children[index++] ?? distribution.appendChild(document.createElement("div"));
+            updateText(row, tr("restrictionsHit", k, formatPercent(counts[k])));
         }
+        while (distribution.childElementCount > index) distribution.lastElementChild.remove();
         distribution.previousElementSibling.hidden = distribution.childElementCount === 0;
     }
     const engine = search.result?.engine;
-    const move = search.moves.get(cell);
     detailScoreRow.hidden = !move;
-    detailEngine.textContent = move ? tr(detailLabels[engine][0]) : "";
+    updateText(detailEngine, move ? tr(detailLabels[engine][0]) : "");
     if (move) {
-        detailScoreLabel.textContent = tr(detailLabels[engine][1]);
+        updateText(detailScoreLabel, tr(detailLabels[engine][1]));
         const score = move.value;
-        detailScore.textContent = score === null ? "—" : formatPercent(score);
+        updateText(detailScore, score === null ? "—" : formatPercent(score));
     }
     const anytimeMove = engine === SearchEngine.Anytime ? move : undefined;
-    renderObserve(anytimeMove?.branches ?? []);
+    renderObserve(observeResult, observeHeading, detailData?.observe, anytimeMove?.branches ?? []);
     const history = anytimeMove?.history ?? [];
     searchHistory.hidden = detailSide.hidden = history.length === 0;
     detailColumns.classList.toggle("split", !detailSide.hidden);
     renderTableRows(searchHistory, history, 2, (row, { depth, value }, index) => {
-        row.cells[0].textContent = depth;
-        row.cells[1].textContent = formatPercent(value);
+        updateText(row.cells[0], String(depth));
+        updateText(row.cells[1], formatPercent(value));
         row.classList.toggle("latest", index === history.length - 1);
     });
 }
@@ -184,14 +222,20 @@ window.addEventListener("resize", fitThrPLabels);
 
 function renderThrPResult() {
     const result = thrpResult;
+    if (!result || result.engine === ThrPEngine.JavaSafeEff) {
+        thrpResultPanel.hidden = true;
+        return;
+    }
     if (result.status === ThrPStatus.ProofOnly || result.status === ThrPStatus.TooManyLayouts) {
         thrpResultDetails.hidden = true;
         thrpDetailsButton.hidden = false;
         thrpResultPanel.hidden = false;
         return;
     }
-    const buckets = result.winningThrP;
-    if (!Number.isInteger(result.completedLayouts) || buckets.some(bucket => bucket.length !== 5 || !Array.isArray(bucket[2]))) {
+    const entry = selectedCandidate();
+    const { completedLayouts, wins } = entry ?? result;
+    const buckets = (entry?.distribution ?? result.winningThrP).slice();
+    if (!Number.isInteger(completedLayouts) || buckets.some(bucket => bucket.length !== 5 || !Array.isArray(bucket[2]))) {
         clearThrPResult();
         throw new UiError("outdatedWasm");
     }
@@ -199,14 +243,12 @@ function renderThrPResult() {
         const percent = (count / result.candidateCount).toLocaleString(locale, { style: "percent", maximumFractionDigits: 2 });
         return `${count.toLocaleString(locale)}(${percent})`;
     };
-    setLocalizedText(document.getElementById("thrp-rate"), "thrpRate", result.minThrPPercent);
-    document.getElementById("thrp-wins").textContent = `${formatRate(result.wins)}\u00a0/\u00a0${formatRate(result.rootEligible)}`;
-    document.getElementById("thrp-completed-layouts").textContent = `${numberText(result.completedLayouts)}\u00a0/\u00a0${numberText(result.rootEligible)}`;
-    document.getElementById("thrp-unsearched-legend").hidden = result.completedLayouts === result.rootEligible;
-    const score = result.expectedScore === null ? Infinity : result.expectedScore;
-    const notation = score >= 1e8 ? "scientific" : "standard";
-    document.getElementById("thrp-score").textContent = result.rootEligible && !result.completedLayouts
-        ? "—" : score.toLocaleString(locale, { notation, maximumSignificantDigits: 8 });
+    updateText(document.getElementById("thrp-wins"), `${formatRate(wins)}\u00a0/\u00a0${formatRate(result.rootEligible)}`);
+    const completed = document.getElementById("thrp-completed-layouts");
+    const allLayoutsSearched = completedLayouts === result.rootEligible;
+    updateText(completed, `${numberText(completedLayouts)}\u00a0/\u00a0${numberText(result.rootEligible)}`);
+    completed.parentElement.hidden = allLayoutsSearched;
+    document.getElementById("thrp-unsearched-legend").hidden = allLayoutsSearched;
     const figure = document.getElementById("thrp-distribution");
     setLocalizedText(figure.querySelector("figcaption"), "thrpDistribution", result.minThrPPercent);
     const maxExtra = Math.max(0, ...buckets.map(([, , wins]) => wins.length - 1));
@@ -287,20 +329,131 @@ function renderThrPResult() {
 
 const pressedCells = new Set();
 
+const candidateList = document.getElementById("candidate-list");
+const candidateRows = document.getElementById("candidate-rows");
+const thrpOpenMoves = new Map();
+let allCandidates = [];
+let visibleCandidates = [];
+let candidateFilterCell = -1;
+let hardCandidateKey = null;
+let hoverCandidateKey = null;
+let boardPreview = null;
+
+function candidateKey(entry) {
+    if (!entry.move) return `w/${entry.cell}`;
+    const { kind, cell, addFlags, removeFlags } = entry.move;
+    return `${kind}/${cell}/${addFlags.join(",")}/${removeFlags.join(",")}`;
+}
+
+function selectedCandidate() {
+    return (hardCandidateKey && visibleCandidates.find(entry => candidateKey(entry) === hardCandidateKey)) ?? visibleCandidates[0];
+}
+
+function resetCandidateSelection() {
+    hardCandidateKey = null;
+    hoverCandidateKey = null;
+    candidateFilterCell = -1;
+}
+
+function clearCandidateFilter() {
+    clearBoardSelection();
+    resetCandidateSelection();
+}
+
+function filterCandidatesAt(cell) {
+    if (!activeState().candidates?.has(cell) || !allCandidates.some(entry => (entry.move ?? entry).cell === cell))
+        return;
+    resetCandidateSelection();
+    candidateFilterCell = cell;
+}
+
+function refreshCandidatePreview() {
+    const previous = boardPreview;
+    const entry = visibleCandidates.find(item => candidateKey(item) === hoverCandidateKey) ?? selectedCandidate();
+    boardPreview = entry?.move ?? entry;
+    if (previous === boardPreview) return;
+    const state = activeState();
+    const affected = new Set();
+    for (const move of [previous, boardPreview])
+        if (move) for (const cell of [move.cell, ...(move.addFlags ?? []), ...(move.removeFlags ?? [])]) affected.add(cell);
+    for (const cell of affected)
+        if (boardElement.children[cell] && cell < state.cells.length) updateCell(boardElement.children[cell], cell, state);
+}
+
+function candidateMoveLabel(entry, state) {
+    const move = entry.move ?? entry;
+    const cell = cellCoordinate(move.cell, state);
+    if (move.kind === ThrPAction.Chord) {
+        const flags = [...move.addFlags, ...move.removeFlags].map(cell => cellCoordinate(cell, state));
+        return flags.length ? `R-${flags.join("-")}/C-${cell}` : `C-${cell}`;
+    }
+    return `${move.kind === ThrPAction.Unflag ? "R" : "L"}-${cell}`;
+}
+
+function renderCandidateList() {
+    const state = activeState();
+    const engine = search.result?.engine;
+    const safe = !thrpResult && engine === SearchEngine.Safe;
+    const recommended = search.result?.recommended;
+    allCandidates = thrpResult?.moves ?? [...search.moves.values()].sort((a, b) =>
+        a.value === b.value ? (b.cell === recommended) - (a.cell === recommended) : (b.value ?? -Infinity) - (a.value ?? -Infinity));
+    const matching = candidateFilterCell < 0 ? allCandidates : allCandidates.filter(entry => (entry.move ?? entry).cell === candidateFilterCell);
+    if (!matching.length && candidateFilterCell >= 0) clearCandidateFilter();
+    visibleCandidates = candidateFilterCell < 0 ? allCandidates : matching;
+    candidateList.hidden = !visibleCandidates.length;
+    candidateRows.classList.toggle("winrate", !thrpResult && !safe);
+    const selected = selectedCandidate();
+    const incomplete = entry => thrpResult.status === ThrPStatus.QueryLimit && entry.completedLayouts < thrpResult.rootEligible;
+    thrpOpenMoves.clear();
+    for (const entry of allCandidates)
+        if (entry.move?.kind === ThrPAction.Open && entry.score !== null && !incomplete(entry)) thrpOpenMoves.set(entry.move.cell, entry);
+    // 表头占共用网格的第一个子元素，候选行从第二个开始。
+    visibleCandidates.forEach((entry, index) => {
+        const row = candidateRows.children[index + 1] ?? candidateRows.appendChild(document.createElement("button"));
+        row.type = "button";
+        row.dataset.moveKey = candidateKey(entry);
+        row.setAttribute("aria-pressed", String(entry === selected));
+        const label = candidateMoveLabel(entry, state);
+        let score, depth;
+        if (entry.move) {
+            score = incomplete(entry) ? tr("thrpMoveIncomplete") : formatWeightedScore(entry.score);
+        } else {
+            if (!safe) depth = engine === SearchEngine.Anytime ? tr("moveDepth", entry.depth) : tr(detailLabels[engine][0]);
+            score = entry.value === null ? "—" : formatPercent(entry.value);
+        }
+        const fields = depth ? [score, label, depth] : [score, label];
+        fields.forEach((text, column) => {
+            const part = row.children[column] ?? row.appendChild(document.createElement("span"));
+            updateText(part, text);
+        });
+        while (row.childElementCount > fields.length) row.lastElementChild.remove();
+    });
+    while (candidateRows.children.length > visibleCandidates.length + 1) candidateRows.lastElementChild.remove();
+    refreshCandidatePreview();
+}
+
+candidateRows.addEventListener("pointerover", event => {
+    hoverCandidateKey = event.target.closest("button[data-move-key]")?.dataset.moveKey ?? null;
+    refreshCandidatePreview();
+});
+candidateRows.addEventListener("pointerleave", () => {
+    hoverCandidateKey = null;
+    refreshCandidatePreview();
+});
+candidateRows.addEventListener("click", event => {
+    const row = event.target.closest("button[data-move-key]");
+    const selection = getSelection();
+    if (!row || (event.detail && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(row))) return;
+    clearBoardSelection();
+    hardCandidateKey = row.dataset.moveKey;
+    render();
+    updateDetailSelection();
+});
+
 function clearPressedCells() {
     for (const cell of pressedCells)
         boardElement.children[cell].classList.remove("open");
     pressedCells.clear();
-}
-
-function showHighlight(groups = []) {
-    for (const button of boardElement.querySelectorAll('[style*="--group-background"]'))
-        button.style.removeProperty("--group-background");
-    groups.forEach((cells, group) => {
-        const background = `hsl(${30 + group * 103.132 % 270} 75% 88%)`;
-        for (const cell of cells)
-            boardElement.children[cell].style.setProperty("--group-background", background);
-    });
 }
 
 function updatePressedCells() {
@@ -320,12 +473,14 @@ function updatePressedCells() {
 }
 
 function updateCell(button, cell, state) {
-    const thrpMove = thrpResult?.move;
+    const thrpMove = thrpResult ? boardPreview : null;
     const value = state.cells[cell];
-    const isHidden = value === "?" || value === "G";
+    const isHidden = value === "?";
     const searchMove = search.moves.get(cell);
+    const thrpOpen = thrpOpenMoves.get(cell);
     const showSearch = (isHidden || value === "S") && searchMove;
-    const thrpTarget = thrpMove?.cell === cell;
+    const highlighted = boardPreview?.cell === cell;
+    const thrpTarget = highlighted && thrpMove;
     const playerFlag = (mode !== "play" || isHidden) && state.playerFlags.has(cell);
     const thrpFlag = !playerFlag && thrpMove?.kind === ThrPAction.Chord && thrpMove.addFlags.includes(cell);
     const thrpUnflag = thrpMove?.kind === ThrPAction.Chord && thrpMove.removeFlags.includes(cell);
@@ -333,10 +488,11 @@ function updateCell(button, cell, state) {
     let className = "cell";
     let label = cellPosition(cell, state);
     let text = "";
-    let best = false;
-    if (value === "G")
+    let detail = "";
+    if (state.candidates?.has(cell)) {
         className += " analysis-goal";
-    if (!showSearch) button.removeAttribute("data-analysis-detail");
+        label = tr("cellDescription", label, tr("candidate"));
+    }
     button.removeAttribute("title");
     if ((value >= "0" && value <= "8") || pressedCells.has(cell))
         className += " open";
@@ -348,6 +504,8 @@ function updateCell(button, cell, state) {
         className += " forced-mine";
     if (thrpFlag)
         className += " thrp-flag";
+    if (thrpUnflag)
+        className += " thrp-unflag";
     if (playerFlag) {
         className += " flagged";
         text = "⚑";
@@ -359,12 +517,14 @@ function updateCell(button, cell, state) {
     } else if (showSearch) {
         className += " analysis-candidate";
         const score = searchMove.value;
-        const detail = search.result.engine === SearchEngine.BruteForce ? tr("exact") : tr("moveDepth", searchMove.depth);
-        best = search.result.safe || cell === search.result.recommended;
+        detail = search.result.engine === SearchEngine.BruteForce ? tr("exact") : tr("moveDepth", searchMove.depth);
         button.title = tr("moveScore", (Number(score) * 100).toFixed(4), detail);
         text = score === null ? "—" : `${(Number(score) * 100).toFixed(1)}%`;
-        button.dataset.analysisDetail = detail;
         label = tr("cellDescription", label, button.title);
+    } else if ((isHidden || value === "S") && thrpOpen) {
+        className += " analysis-candidate";
+        text = formatWeightedScore(thrpOpen.score, true);
+        if (thrpOpen.completedLayouts === thrpResult.rootEligible) detail = tr("exact");
     } else if (isHidden && probabilityDisplay.checked && probabilities?.[cell] !== undefined) {
         className += " probability-cell";
         const probability = probabilities[cell];
@@ -380,7 +540,7 @@ function updateCell(button, cell, state) {
         className += " selected";
     if (mode === "analysis" && hoveredCell === cell)
         className += " hovered";
-    if (best || thrpTarget)
+    if (highlighted)
         className += " analysis-best";
     if (mode === "play" && state.firstMove && isHidden && state.effOpening?.has(cell)) {
         className += " eff-opening";
@@ -391,6 +551,8 @@ function updateCell(button, cell, state) {
         label = tr("cellDescription", label, tr(action));
     } else if (thrpFlag || thrpUnflag)
         label = tr("cellDescription", label, tr(thrpFlag ? "thrpFlag" : "thrpUnflag"));
+    if (detail && button.dataset.analysisDetail !== detail) button.dataset.analysisDetail = detail;
+    else if (!detail) button.removeAttribute("data-analysis-detail");
     if (button.getAttribute("aria-label") !== label)
         button.setAttribute("aria-label", label);
     if (button.className !== className)
@@ -412,26 +574,51 @@ function makeCell(cell, state) {
 const playStats = document.getElementById("play-stats");
 const playTime = document.getElementById("play-time");
 const playClicks = document.getElementById("play-clicks");
-let playTimeFrame;
+let playTimeTimer;
 
 function renderPlayTime() {
-    cancelAnimationFrame(playTimeFrame);
+    clearTimeout(playTimeTimer);
     if (playStats.hidden) return;
     const { startedAt, finishedAt } = playState;
     const elapsed = startedAt === null ? 0 : (finishedAt ?? performance.now()) - startedAt;
-    playTime.textContent = numberText(elapsed / 1000, { style: "unit", unit: "second", minimumFractionDigits: 3, maximumFractionDigits: 3 });
+    updateText(playTime, numberText(elapsed / 1000, { style: "unit", unit: "second", minimumFractionDigits: 3, maximumFractionDigits: 3 }));
     if (startedAt !== null && finishedAt === undefined)
-        playTimeFrame = requestAnimationFrame(renderPlayTime);
+        playTimeTimer = setTimeout(renderPlayTime, 100);
+}
+
+const boardRowLabels = document.getElementById("board-row-labels");
+const boardColumnLabels = document.getElementById("board-column-labels");
+const rowLetters = "ABEFGHJKMNPTVWXY";
+
+function letterLabel(index) {
+    let label = "";
+    for (let number = index + 1; number > 0; number = Math.floor((number - 1) / rowLetters.length))
+        label = rowLetters[(number - 1) % rowLetters.length] + label;
+    return label;
+}
+
+function renderBoardLabels(axis, count, label) {
+    axis.hidden = !coordinateDisplay.checked;
+    if (axis.hidden || axis.childElementCount === count) return;
+    axis.replaceChildren(...Array.from({ length: count }, (_, index) => {
+        const item = document.createElement("span");
+        item.textContent = label(index);
+        return item;
+    }));
 }
 
 function render() {
     const state = activeState();
     if (!state)
         return;
+    renderCandidateList();
     clearPressedCells();
+    renderBoardLabels(boardRowLabels, state.rows, letterLabel);
+    renderBoardLabels(boardColumnLabels, state.cols, index => index + 1);
     boardElement.style.gridTemplateColumns = `repeat(${state.cols}, var(--cell-size, 34px))`;
-    const cellSize = cellSizeSetting.value === "auto" ? Math.max(25, Math.min(38, Math.floor((boardElement.closest(".game-area").clientWidth - 60) / state.cols))) : Number(cellSizeSetting.value);
-    boardElement.style.setProperty("--cell-size", `${cellSize}px`);
+    const boardWidth = boardElement.closest(".game-area").clientWidth - 60 - boardRowLabels.offsetWidth;
+    const cellSize = cellSizeSetting.value === "auto" ? Math.max(25, Math.min(38, Math.floor(boardWidth / state.cols))) : Number(cellSizeSetting.value);
+    boardElement.parentElement.style.setProperty("--cell-size", `${cellSize}px`);
     if (boardElement.children.length !== state.cells.length) {
         boardElement.replaceChildren();
         for (let cell = 0; cell < state.cells.length; ++cell)
@@ -441,7 +628,7 @@ function render() {
             updateCell(boardElement.children[cell], cell, state);
     const playing = mode === "play";
     playStats.hidden = !playing || state.won;
-    if (!playStats.hidden) playClicks.textContent = numberText(state.clicks);
+    if (!playStats.hidden) updateText(playClicks, numberText(state.clicks));
     renderPlayTime();
     const finished = playing && (state.lost || state.won);
     if (operationBusy || finished)
@@ -470,5 +657,6 @@ function render() {
         for (const key of cellEditor.querySelectorAll("[data-value]"))
             key.setAttribute("aria-pressed", String(key.dataset.value === analysisBrush));
     }
+    renderThrPResult();
     search.render();
 }

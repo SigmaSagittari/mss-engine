@@ -29,10 +29,19 @@ function activateBoardCell(cell, flag = false) {
     } else if (mode === "play") {
         activatePlayCell(cell);
     } else {
-        selectedCell = cell;
-        boardElement.children[cell].focus({ preventScroll: true });
-        requestDetail(cell);
+        if (candidateFilterCell === cell) {
+            clearCandidateFilter();
+        } else if (selectedCell === cell) {
+            clearBoardSelection();
+        } else {
+            filterCandidatesAt(cell);
+            selectedCell = cell;
+        }
+        // 鼠标按下时已清除焦点，撤选时只保留键盘留在棋盘中的焦点。
+        if (selectedCell === cell || boardElement.contains(document.activeElement))
+            boardElement.children[cell].focus({ preventScroll: true });
         render();
+        updateDetailSelection();
     }
 }
 
@@ -92,10 +101,15 @@ function paintBoardPress(press, event) {
         press.y = clientY;
     }
 
-    const firstEdit = analysisState.cells === press.before;
+    const firstEdit = !press.changed;
     const flagCount = analysisState.playerFlags.size;
+    if (press.touched)
+        for (const cell of press.touched) targets.delete(cell);
     const changed = editAnalysisCells(targets, press.brush, firstEdit);
     if (!changed.length) return;
+    press.changed = true;
+    if (press.touched)
+        for (const cell of changed) press.touched.add(cell);
     if (firstEdit || flagCount !== analysisState.playerFlags.size)
         render();
     else
@@ -116,7 +130,8 @@ function beginBoardPress(event) {
         return;
     }
     if (mode === "analysis" && analysisBrush !== null) {
-        const press = { brush: analysisBrush, before: analysisState.cells, x: event.clientX, y: event.clientY };
+        const press = { brush: analysisBrush, before: analysisState.cells, changed: false, x: event.clientX, y: event.clientY };
+        if (press.brush === "G") press.touched = new Set();
         boardPresses.set(event.pointerId, press);
         boardElement.setPointerCapture(event.pointerId);
         paintBoardPress(press, event);
@@ -138,7 +153,7 @@ function finishBoardPress(event) {
         return;
     if (press.brush) {
         paintBoardPress(press, event);
-        finishAnalysisEdit(press.before);
+        finishAnalysisEdit(press.before, press.touched?.size > 0);
         return;
     }
     const cell = cellFromTarget(document.elementFromPoint(event.clientX, event.clientY));
@@ -183,14 +198,14 @@ document.addEventListener("pointermove", (event) => {
 });
 document.addEventListener("pointercancel", (event) => {
     const press = clearBoardPress(event.pointerId);
-    if (press?.brush) finishAnalysisEdit(press.before);
+    if (press?.brush) finishAnalysisEdit(press.before, press.touched?.size > 0);
 });
 window.addEventListener("blur", () => {
     const strokes = [...boardPresses.values()];
     boardPresses.clear();
     clearPressedCells();
     for (const press of strokes)
-        if (press.brush) finishAnalysisEdit(press.before);
+        if (press.brush) finishAnalysisEdit(press.before, press.touched?.size > 0);
 });
 boardElement.addEventListener("click", (event) => {
     // 指针事件已经处理棋盘操作，这里接收键盘和程序触发的点击。
@@ -350,43 +365,44 @@ const language = document.getElementById("language");
 language.addEventListener("change", () => {
     applyLanguage(language.value);
     updateEffForm();
-    if (!thrpResultPanel.hidden) renderThrPResult();
     render();
 });
 applyLanguage(language.value);
-settingsDialog.addEventListener("click", event => {
-    if (event.target !== settingsDialog) return;
+let settingsBackdropPointer = null;
+for (const type of ["pointerdown", "pointerup"]) settingsDialog.addEventListener(type, event => {
     const bounds = settingsDialog.getBoundingClientRect();
-    if (event.clientX < bounds.left || event.clientX >= bounds.right || event.clientY < bounds.top || event.clientY >= bounds.bottom)
-        settingsDialog.close();
+    const outside = event.target === settingsDialog && event.button === 0 &&
+        (event.clientX < bounds.left || event.clientX >= bounds.right || event.clientY < bounds.top || event.clientY >= bounds.bottom);
+    settingsBackdropPointer = outside && (type === "pointerdown" || settingsBackdropPointer === event.pointerId) ? event.pointerId : null;
+});
+settingsDialog.addEventListener("click", event => {
+    if (event.target === settingsDialog && event.detail > 0 && settingsBackdropPointer !== null) settingsDialog.close();
+    settingsBackdropPointer = null;
 });
 for (const button of document.querySelectorAll("[data-close]"))
     button.addEventListener("click", () => button.closest("dialog").close());
-document.getElementById("board-data").addEventListener("click", () => {
-    boardStringInput.value = currentBoardString();
-    boardStringInput.readOnly = mode === "play";
-    const dataLabel = document.getElementById("data-label");
-    dataLabel.dataset.i18n = mode === "play" ? "currentVisibleBoard" : "pasteableDraft";
-    dataLabel.textContent = tr(dataLabel.dataset.i18n);
-    importBoardStringButton.hidden = mode !== "analysis";
-    setLocalizedText(boardExportStatus);
-    dataDialog.showModal();
-});
-document.getElementById("export-json").addEventListener("click", () => {
-    boardStringInput.value = currentBoardString();
-    boardStringInput.select();
-    setLocalizedText(boardExportStatus, "selectedJson");
-});
-document.getElementById("export-davidnhill").addEventListener("click", () => {
-    const board = boardSnapshot(activeState());
-    const lines = [`${board.cols}x${board.rows}x${board.mines}`];
-    for (let row = 0; row < board.rows; ++row)
-        lines.push(board.cells.slice(row * board.cols, (row + 1) * board.cols).replace(/[?MSG]/g, "H"));
-    boardStringInput.value = lines.join("\n");
-    boardStringInput.select();
-    setLocalizedText(boardExportStatus, "selectedDavid");
-});
-function importBoardString(text) {
+
+function formatDavidBoardString({ rows, cols, mines, cells }) {
+    const lines = [`${cols}x${rows}x${mines}`];
+    for (let row = 0; row < rows; ++row)
+        lines.push(cells.slice(row * cols, (row + 1) * cols).replace(/[?MS]/g, "H"));
+    return lines.join("\n");
+}
+
+function parseDavidBoardString(text) {
+    const [header, ...lines] = text.split(/\r?\n/);
+    const dimensions = header.match(/^(\d+)x(\d+)x(\d+)$/i);
+    if (!dimensions)
+        throw new UiError("unknownBoardFormat");
+    const cols = Number(dimensions[1]);
+    const rows = Number(dimensions[2]);
+    const mines = Number(dimensions[3]);
+    if (lines.length !== rows || lines.some(line => line.length !== cols))
+        throw new UiError("invalidDavidSize");
+    return { rows, cols, mines, cells: lines.join("").replace(/H/g, "?") };
+}
+
+function parseBoardString(text) {
     const source = text.trim();
     let board;
     if (source.startsWith("{")) {
@@ -397,34 +413,63 @@ function importBoardString(text) {
             throw new UiError("unknownBoardFormat");
         }
     } else {
-        const lines = source.split(/\r?\n/);
-        const header = lines[0].match(/^(\d+)x(\d+)x(\d+)$/i);
-        if (!header)
-            throw new UiError("unknownBoardFormat");
-        if (lines.length !== Number(header[2]) + 1 || lines.slice(1).some((line) => line.length !== Number(header[1])))
-            throw new UiError("invalidDavidSize");
-        board = { rows: Number(header[2]), cols: Number(header[1]), mines: Number(header[3]), cells: lines.slice(1).join("").replace(/H/g, "?") };
+        board = parseDavidBoardString(source);
     }
-    if (!board || typeof board !== "object")
+    const { rows, cols, mines, cells: encodedCells } = board;
+    if (!Number.isInteger(rows) || !Number.isInteger(cols) || !Number.isInteger(mines))
         throw new UiError(ApiError.BoardParameters);
-    if (!Number.isInteger(board.rows) || !Number.isInteger(board.cols) || !Number.isInteger(board.mines))
-        throw new UiError(ApiError.BoardParameters);
-    if (board.rows < 1 || board.cols < 1 || board.rows > 100 || board.cols > 100 || board.rows * board.cols > 10000 || board.mines < 0 || board.mines >= board.rows * board.cols)
+    if (rows < 1 || cols < 1 || rows > 100 || cols > 100 || rows * cols > 10000 || mines < 0 || mines >= rows * cols)
         throw new UiError(ApiError.BoardRange);
-    if (typeof board.cells !== "string" || board.cells.length !== board.rows * board.cols)
+    if (typeof encodedCells !== "string" || encodedCells.length !== rows * cols)
         throw new UiError("invalidBoardLength");
-    for (let cell = 0; cell < board.cells.length; ++cell) {
-        const value = board.cells[cell];
-        if (value !== "?" && value !== "M" && value !== "S" && value !== "G" && !(value >= "0" && value <= "8"))
-            throw new UiError("invalidCellState");
+    const cells = encodedCells.split("");
+    const playerFlags = new Set();
+    const candidates = new Set();
+    if (board.candidates !== undefined) {
+        if (!Array.isArray(board.candidates) || board.candidates.some(cell => !Number.isInteger(cell) || cell < 0 || cell >= cells.length))
+            throw new UiError(ApiError.CellIndex);
+        for (const cell of board.candidates) candidates.add(cell);
     }
-    openAnalysis({ rows: board.rows, cols: board.cols, mines: board.mines, cells: board.cells, clicks: null, playerFlags: new Set() }, "importedBoard");
+    for (let cell = 0; cell < cells.length; ++cell) {
+        const value = cells[cell];
+        if (value === "F") {
+            playerFlags.add(cell);
+            cells[cell] = "?";
+        } else if (value === "G") {
+            candidates.add(cell);
+            cells[cell] = "?";
+        } else if (!/[0-8?MS]/.test(value)) {
+            throw new UiError("invalidCellState");
+        }
+    }
+    return { rows, cols, mines, cells: cells.join(""), clicks: null, playerFlags, candidates };
 }
+
+function selectBoardExport(text, message) {
+    boardStringInput.value = text;
+    boardStringInput.select();
+    setLocalizedText(boardExportStatus, message);
+}
+
+document.getElementById("board-data").addEventListener("click", () => {
+    boardStringInput.value = currentBoardString();
+    boardStringInput.readOnly = mode === "play";
+    const dataLabel = document.getElementById("data-label");
+    dataLabel.dataset.i18n = mode === "play" ? "currentVisibleBoard" : "pasteableDraft";
+    dataLabel.textContent = tr(dataLabel.dataset.i18n);
+    importBoardStringButton.hidden = mode !== "analysis";
+    setLocalizedText(boardExportStatus);
+    dataDialog.showModal();
+});
+document.getElementById("export-json").addEventListener("click", () =>
+    selectBoardExport(currentBoardString(), "selectedJson"));
+document.getElementById("export-davidnhill").addEventListener("click", () =>
+    selectBoardExport(formatDavidBoardString(boardSnapshot(activeState())), "selectedDavid"));
 
 importBoardStringButton.addEventListener("click", () => {
     if (mode !== "analysis" || operationBusy) return;
     try {
-        importBoardString(boardStringInput.value);
+        openAnalysis(parseBoardString(boardStringInput.value), "importedBoard");
         dataDialog.close();
     } catch (error) {
         setLocalizedText(boardExportStatus, "importFailed", localizedError(error));
@@ -440,7 +485,7 @@ document.addEventListener("paste", (event) => {
     if (!text) return;
     event.preventDefault();
     try {
-        importBoardString(text);
+        openAnalysis(parseBoardString(text), "importedBoard");
     } catch (error) {
         setMessage(boardMessage, "importFailed", "error", localizedError(error));
     }
@@ -452,25 +497,13 @@ for (const input of [probabilityDisplay, shapeAlgo]) input.addEventListener("cha
     if (input === shapeAlgo && mode === "analysis" && selectedCell >= 0) requestDetail(selectedCell);
     render();
 });
-highlightDisplay.addEventListener("change", async () => {
-    const highlight = highlightDisplay.value;
-    if (!highlight) showHighlight();
-    if (mode === "analysis" && selectedCell >= 0) requestDetail(selectedCell);
-    if (!highlight || (mode === "play" && (playState.lost || playState.won))) return;
-    const state = activeState();
-    try {
-        await calculate(state, { includeProbabilities: false, highlight });
-    } catch (error) {
-        if (highlight === highlightDisplay.value && state === activeState()) setErrorMessage(boardMessage, error);
-    }
-});
 function updatePolicySettings() {
     document.getElementById("brute-settings").hidden = !bruteEnabled.checked;
     document.getElementById("endgame-max-threads-row").hidden = !endgameMultithread.checked;
     for (const input of [endgameCandidateLimit, endgameCheckAllMoves, endgameMultithread]) input.disabled = !bruteEnabled.checked;
     endgameMaxThreads.disabled = !bruteEnabled.checked || !endgameMultithread.checked;
 }
-cellSizeSetting.addEventListener("change", render);
+for (const input of [coordinateDisplay, cellSizeSetting]) input.addEventListener("change", render);
 for (const input of [templatePrefix, ltrEventLimit, policyNodeBudget, bruteEnabled, endgameCandidateLimit, endgameCheckAllMoves, endgameMultithread, endgameMaxThreads, ...searchWidths]) input.addEventListener("change", () => {
     search.clear();
     clearThrPResult();
@@ -524,7 +557,7 @@ document.addEventListener("keydown", (event) => {
             else if (event.key === "ArrowUp" && cell >= cols) target -= cols;
             else if (event.key === "ArrowDown" && cell < (rows - 1) * cols) target += cols;
             event.preventDefault();
-            boardElement.children[target].click();
+            if (target !== cell) boardElement.children[target].click();
             boardElement.children[target].scrollIntoView({ block: "nearest", inline: "nearest" });
             return;
         }
@@ -537,7 +570,7 @@ document.addEventListener("keydown", (event) => {
         event.preventDefault();
         const previous = analysisState.cells;
         editAnalysisCells([target], key === "H" ? "?" : key);
-        finishAnalysisEdit(previous);
+        finishAnalysisEdit(previous, key === "G");
         return;
     }
     if (event.code !== "Space")

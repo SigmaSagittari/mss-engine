@@ -1,9 +1,38 @@
 #pragma once
 
-#include "algo/thrp_engine/bruteforce/click_query.h"
+#include <compare>
+
+#include "algo/thrp_engine/thrp_type.h"
 #include "core/datastructure/vector.h"
+#include "core/datastructure/vector_pool.h"
 
 namespace mss {
+
+struct ThrPScoring {
+    struct Zne {
+        int threeBV;
+        int clicks;
+    };
+
+    struct Config {
+        enum class Mode { Exponential, Ceff, GoalEff };
+        Mode mode;
+        int minThrPPercent;
+    };
+
+    struct Score {
+        int goals;
+        long double points;
+
+        Score operator+(const Score &rhs) const { return {goals + rhs.goals, points + rhs.points}; }
+        Score operator-(const Score &rhs) const { return {goals - rhs.goals, points - rhs.points}; }
+        Score &operator+=(const Score &rhs) { return *this = *this + rhs; }
+        Score &operator-=(const Score &rhs) { return *this = *this - rhs; }
+        std::partial_ordering operator<=>(const Score &) const = default;
+    };
+
+    Score score(Zne zne, const ThrPBoard &board, const Config &config);
+};
 
 struct ThrPStrategyResult {
     struct Ratio {
@@ -14,52 +43,37 @@ struct ThrPStrategyResult {
         int unsearched;
     };
 
-    long double scoreSum;
-    std::size_t completed;
-    std::size_t won;
+    struct Evaluation {
+        ThrPMove move;
+        long double scoreSum; // 累计加权分。
+        std::size_t completed;
+        std::size_t won;
+        bool reachedUpperBound;
+        vectorPool<Ratio>::vector distribution; // 在所属 Result 的 distributions 中读取。
+
+        Evaluation(const ThrPMove &move)
+            : move(move), scoreSum(0), completed(0), won(0), reachedUpperBound(false), distribution{} {}
+    };
+
+    // 普通搜索无招法时仍可返回一条空动作记录，用来呈现已经完成的盘面或部分搜索结果。
+    vector<Evaluation> evaluations;
+    vectorPool<Ratio> distributions;
+    vectorPool<int> winsByExtraClicks;
     std::size_t queries;
     bool exhausted;
-    bool reachedUpperBound;
-    vector<Ratio> distribution;
-    vectorPool<int> winsByExtraClicks;
 
-    ThrPStrategyResult() : scoreSum(0), completed(0), won(0), queries(0), exhausted(false), reachedUpperBound(false) {}
+    ThrPStrategyResult() : queries(0), exhausted(false) {}
 };
 
 template <int Words> struct ThrPStrategy {
     using Result = ThrPStrategyResult;
 
-    ThrPMove solve(const ThrPGeometry<Words> &geometry, const vector<ThrPLayout<Words>> &layouts, const ThrPView<Words> &root, int spent, const ThrPMove &fixed, int minThrPPercent, bool useCeff,
-                  std::size_t queryLimit, Result &result, ThrPObserver<std::size_t> progress = {});
+    void solve(const ThrPGeometry<Words> &geometry, const vector<ThrPLayout<Words>> &layouts,
+               const ThrPView<Words> &root, int spent, const ThrPMove &fixed, const ThrPScoring::Config &scoring,
+               std::size_t queryLimit, Result &result, ThrPObserver<std::size_t> progress = {}, span<const int> requested = {});
 
   private:
-    struct Candidate;
-    struct Win;
-    struct Answer;
-    struct Cached;
-    struct Key;
-    struct Hash;
-    struct Rewards;
-    struct Prepared;
-    struct Root;
-    struct Expansion;
-    struct Node;
-    struct Workspace;
-    Workspace &getWorkspace();
-    struct CeffPoint;
-    span<const CeffPoint> ceffTable(const ThrPBoard &board);
-    long double ceffScore(span<const CeffPoint> table, int threeBV, int total);
-    long double score(const ThrPLayout<Words> &layout, int total, const Rewards &rewards);
-    long double compatibleUpper(span<const Candidate> possible, const vector<ThrPLayout<Words>> &layouts, const Rewards &rewards,
-                                const vector<std::uint32_t> &conflicts);
-    vectorPool<Win>::vector store(vectorPool<Win> &traces, const vector<Win> &wins);
-    void findRegions(const ThrPGeometry<Words> &geometry, const vector<ThrPStrategyBoard<Words>> &boards, const ThrPView<Words> &root, vector<ThrPCells<Words>> &regions);
-    bool provePair(const ThrPGeometry<Words> &geometry, const vector<ThrPStrategyBoard<Words>> &boards, typename ThrPClickQuery<Words>::Cache &distances,
-                   const ThrPView<Words> &start, int startSpent, Candidate a, Candidate b);
-    Answer search(const ThrPGeometry<Words> &geometry, const vector<ThrPLayout<Words>> &layouts, const Prepared &prepared,
-                  typename ThrPClickQuery<Words>::Cache &distances, FlatHashTable<Key, Cached, Hash> &exact,
-                  vectorPool<Win> &traces, const Root &root, Expansion &expansion, const Node &node);
-    void summarize(const vector<ThrPLayout<Words>> &layouts, span<const Candidate> initial, span<const Win> wins, Result &result);
+    template <typename Score> struct Solver;
 };
 
 } // 命名空间 mss

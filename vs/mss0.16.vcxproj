@@ -134,6 +134,7 @@
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\layout_filter\layout_filter.h" />
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\click_plans.h" />
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\click_query.h" />
+    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\ceff.h" />
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\strategy.h" />
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\moves.h" />
     <ClInclude Include="..\code\algo\probability_engine\basic\basic.h" />
