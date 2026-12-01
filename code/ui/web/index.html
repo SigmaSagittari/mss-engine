@@ -41,7 +41,11 @@
                 <span id="mine-counter"></span>
                 <div id="board-meta" class="muted"></div>
             </div>
-            <div class="board-scroll"><div id="board" class="board" role="grid"></div></div>
+            <div class="board-scroll">
+                <div id="board-row-labels" class="board-coordinates" aria-hidden="true"></div>
+                <div id="board" class="board" role="grid"></div>
+                <div id="board-column-labels" class="board-coordinates" aria-hidden="true"></div>
+            </div>
             <fieldset id="cell-editor" hidden>
                 <legend data-i18n="editCell"></legend>
                 <div class="edit-keys" data-i18n-aria-label="cellContents">
@@ -67,13 +71,16 @@
                     <strong id="search-status"></strong>
                     <div class="search-metrics"><span id="search-count"></span><span id="search-speed"></span><span id="search-depth"></span></div>
                 </div>
-                <div id="analysis-recommendation" class="recommendation" hidden></div>
+                <div id="candidate-list" role="group" data-i18n-aria-label="candidateMoves" hidden>
+                    <div id="candidate-rows" class="candidate-rows">
+                        <div class="candidate-head"><span data-i18n="score"></span><span data-i18n="move"></span></div>
+                    </div>
+                </div>
                 <div id="thrp-result" hidden>
                     <button id="thrp-calculate-details" type="button" data-i18n="calculateThrPDetails" hidden></button>
                     <div id="thrp-result-details" hidden>
-                        <div class="candidate-row"><span id="thrp-rate"></span><strong id="thrp-wins"></strong></div>
+                        <div class="candidate-row"><span data-i18n="thrpRate"></span><strong id="thrp-wins"></strong></div>
                         <div class="candidate-row"><span data-i18n="thrpCompletedLayouts"></span><strong id="thrp-completed-layouts"></strong></div>
-                        <div class="candidate-row"><span data-i18n="weightedScore"></span><strong id="thrp-score"></strong></div>
                         <figure id="thrp-distribution" class="thrp-distribution" hidden>
                             <figcaption></figcaption>
                             <div class="thrp-legend">
@@ -88,7 +95,7 @@
                                     <span data-i18n="thrpExtraSuffix"></span>
                                 </div>
                             </div>
-                            <div class="thrp-y-label" data-i18n="layoutLog"></div>
+                            <div class="thrp-y-label" data-i18n="thrpLayoutCount"></div>
                             <div class="thrp-chart">
                                 <div class="thrp-y-axis" aria-hidden="true"></div>
                                 <div class="thrp-plot"><ul></ul></div>
@@ -99,36 +106,31 @@
                 </div>
             </section>
             <section id="cell-detail" class="details" data-i18n-aria-label="cellDetails" hidden>
-                <div class="detail-heading"><h2 id="detail-position"></h2><span id="detail-engine"></span></div>
-                <div id="detail-status" class="muted" hidden></div>
+                <div class="detail-heading"><h2 data-detail="position"></h2><span data-detail="engine"></span></div>
+                <div data-detail="status" class="muted" hidden></div>
                 <div class="detail-metrics">
-                    <div id="detail-content" hidden><span data-i18n="mineProbability"></span><strong id="detail-risk"></strong></div>
-                    <div id="detail-score-row" hidden><span id="detail-score-label"></span><strong id="detail-score"></strong></div>
+                    <div data-detail="content" hidden><span data-i18n="mineProbability"></span><strong data-detail="risk"></strong></div>
+                    <div data-detail="score-row" hidden><span data-detail="score-label"></span><strong data-detail="score"></strong></div>
                 </div>
-                <div id="detail-columns" class="detail-columns">
-                    <table id="observe-result" class="detail-table" hidden>
+                <div data-detail="columns" class="detail-columns">
+                    <table data-detail="observe-result" class="detail-table" hidden>
                         <caption data-i18n="observe"></caption>
-                        <thead><tr><th data-i18n="outcome"></th><th data-i18n="probability"></th><th id="observe-score-heading" hidden data-i18n="childScore"></th></tr></thead>
+                        <thead><tr><th data-i18n="outcome"></th><th data-i18n="probability"></th><th data-detail="observe-score-heading" hidden data-i18n="childScore"></th></tr></thead>
                         <tbody></tbody>
                     </table>
-                    <div id="detail-side" class="detail-side" hidden>
-                        <table id="anytime-search-history" class="detail-table" hidden>
+                    <div data-detail="side" class="detail-side" hidden>
+                        <table data-detail="anytime-search-history" class="detail-table" hidden>
                             <caption data-i18n="scoreHistory"></caption>
                             <thead><tr><th data-i18n="depth"></th><th data-i18n="score"></th></tr></thead>
                             <tbody></tbody>
                         </table>
                     </div>
                 </div>
-                <table id="detail-group-mines" class="detail-table" hidden>
-                    <caption></caption>
-                    <thead><tr><th scope="col" data-i18n="groupMines"></th><th scope="col" data-i18n="groupWays"></th><th scope="col" data-i18n="probability"></th></tr></thead>
-                    <tbody></tbody>
-                </table>
-                <section id="detail-long-term-risk" data-i18n-aria-label="longTermRisk" hidden>
+                <section data-detail="long-term-risk" data-i18n-aria-label="longTermRisk" hidden>
                     <h3 data-i18n="riskGivenMine"></h3>
-                    <div><span id="detail-risk-body-union"></span> <span data-i18n="riskBody"></span></div>
+                    <div><span data-detail="risk-body-union"></span> <span data-i18n="riskBody"></span></div>
                     <div data-i18n="riskRemainder"></div>
-                    <div id="detail-risk-restriction-distribution"></div>
+                    <div data-detail="risk-restriction-distribution"></div>
                 </section>
             </section>
         </aside>
@@ -143,6 +145,12 @@
                     <option value="advanced" selected data-i18n="advanced"></option>
                     <option value="custom" data-i18n="custom"></option>
                 </select></label>
+                <fieldset id="custom-settings" class="search-widths" hidden disabled>
+                    <legend class="sr-only" data-i18n="customBoard"></legend>
+                    <label><span data-i18n="rows"></span><input id="rows" type="number" min="1" max="100" required value="16"></label>
+                    <label><span data-i18n="cols"></span><input id="cols" type="number" min="1" max="100" required value="30"></label>
+                    <label><span data-i18n="mines"></span><input id="mines" type="number" min="0" required value="99"></label>
+                </fieldset>
                 <div class="settings-group">
                     <div class="settings-row eff-settings">
                         <label for="eff-znt" data-i18n="minimumZnt"></label>
@@ -154,12 +162,6 @@
                         <button id="open-znt" type="button" aria-haspopup="dialog" data-i18n="zntDistribution"></button>
                     </p>
                 </div>
-                <fieldset id="custom-settings" class="search-widths" hidden disabled>
-                    <legend class="sr-only" data-i18n="customBoard"></legend>
-                    <label><span data-i18n="rows"></span><input id="rows" type="number" min="1" max="100" required value="16"></label>
-                    <label><span data-i18n="cols"></span><input id="cols" type="number" min="1" max="100" required value="30"></label>
-                    <label><span data-i18n="mines"></span><input id="mines" type="number" min="0" required value="99"></label>
-                </fieldset>
                 <label class="settings-group" for="rng-seed"><span data-i18n="seedLabel"></span>
                     <input id="rng-seed" type="text" maxlength="32" pattern="[0-9a-fA-F]{32}" data-i18n-title="seedTip" spellcheck="false" data-i18n-placeholder="seedPlaceholder">
                 </label>
@@ -288,15 +290,26 @@
                     </section>
                 </section>
                 <section id="settings-thrp" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-thrp">
-                    <label class="settings-row"><span data-i18n="thrpScoreTable"></span><select id="thrp-score-table"><option value="exponential" data-i18n="thrpScoreExponential" selected></option><option value="ceff" data-i18n="thrpScoreCeff"></option></select></label>
-                    <label class="settings-row"><span data-i18n="thrpMinPercent"></span><input id="thrp-min-percent" type="number" min="1" max="2147483647" step="1" value="200"></label>
-                    <label class="settings-row"><span data-i18n="thrpCandidateLimit"></span><input id="thrp-candidate-limit" type="number" min="1" max="2147483647" step="1" value="10000000"></label>
-                    <label class="settings-row"><span data-i18n="thrpRootMemoryLimit"></span><input id="thrp-root-memory-limit" type="number" min="1" max="2147483647" step="1" value="2560"></label>
-                    <label class="settings-row"><span data-i18n="thrpDomLimit"></span><input id="thrp-dom-limit" type="number" min="1" max="2147483647" step="1" value="1000000"></label>
+                    <section class="settings-group">
+                        <h3 data-i18n="thrpScoring"></h3>
+                        <label class="settings-row"><span data-i18n="thrpScoreTable"></span><select id="thrp-score-table">
+                            <option value="exponential" data-i18n="thrpScoreExponential" selected></option>
+                            <option value="ceff" data-i18n="thrpScoreCeff"></option>
+                            <option value="goal-eff" data-i18n="thrpScoreGoalEff"></option>
+                        </select></label>
+                        <label class="settings-row"><span data-i18n="thrpMinPercent"></span><input id="thrp-min-percent" type="number" min="1" max="2147483647" step="1" value="200"></label>
+                        <p class="settings-caption" id="thrp-goal-eff-hint" data-i18n="thrpGoalEffTip"></p>
+                    </section>
+                    <section class="settings-group">
+                        <h3 data-i18n="thrpSearchLimits"></h3>
+                        <label class="settings-row"><span data-i18n="thrpCandidateLimit"></span><input id="thrp-candidate-limit" type="number" min="1" max="2147483647" step="1" value="10000000"></label>
+                        <label class="settings-row"><span data-i18n="thrpRootMemoryLimit"></span><input id="thrp-root-memory-limit" type="number" min="1" max="2147483647" step="1" value="2560"></label>
+                        <label class="settings-row"><span data-i18n="thrpDomLimit"></span><input id="thrp-dom-limit" type="number" min="1" max="2147483647" step="1" value="1000000"></label>
+                    </section>
                 </section>
                 <section id="settings-display" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-display">
                     <label class="settings-row"><span data-i18n="showProbability"></span><input id="probability-display" type="checkbox" checked></label>
-                    <label class="settings-row"><span data-i18n="groupHighlight"></span><select id="highlight-display"><option value="" data-i18n="noHighlight"></option><option value="structureInstances">Structure Instance</option><option value="logicComponents">LogicComponent</option></select></label>
+                    <label class="settings-row"><span data-i18n="showCoordinates"></span><input id="coordinate-display" type="checkbox" checked></label>
                     <label class="settings-row"><span data-i18n="cellSize"></span><select id="cell-size"><option value="auto" selected data-i18n="automatic"></option><option value="25">25 px</option><option value="28">28 px</option><option value="32">32 px</option><option value="34">34 px</option><option value="38">38 px</option><option value="42">42 px</option><option value="48">48 px</option></select></label>
                 </section>
                 <section id="settings-interaction" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-interaction">

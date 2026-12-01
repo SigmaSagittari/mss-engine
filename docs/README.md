@@ -12,7 +12,7 @@
 | 实现中的可靠性与性能、领域与接口职责、UI / JS | `implementation.md`（`prompts/implementation.md`） |
 | 测试 | `test.md`（`prompts/test.md`） |
 | 运行、超时、benchmark、下载 | `operations.md`（`prompts/operations.md`） |
-| 待办 | `TODO.md`（`../TODO.md`） |
+| 待办 | [`TODO.md`](TODO.md) |
 
 ## 写作约定
 

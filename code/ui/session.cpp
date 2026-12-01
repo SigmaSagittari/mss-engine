@@ -336,6 +336,27 @@ ObservedBoard::Result Session::decodeBoardCells(int rows, int cols, int mines, c
     return board;
 }
 
+bool Session::parseCandidates(const std::vector<FormField> &fields, const std::string &cells, vector<int> &candidates) const {
+    const std::string text = formFieldText(fields, "candidates");
+    const char *end = text.data() + text.size();
+    for (const char *at = text.data(); at != end;) {
+        int cell;
+        const std::from_chars_result parsed = std::from_chars(at, end, cell);
+        if (parsed.ec != std::errc{} || cell < 0 || cell >= (int)cells.size()) return false;
+        candidates.push_back(cell);
+        if (parsed.ptr == end) break;
+        if (*parsed.ptr != ',' || parsed.ptr + 1 == end) return false;
+        at = parsed.ptr + 1;
+    }
+    for (int cell = 0; cell < (int)cells.size(); ++cell)
+        if (cells[cell] == 'G') candidates.push_back(cell);
+    if (candidates.size > 1) {
+        std::sort(candidates.data, candidates.data + candidates.size);
+        candidates.size = std::unique(candidates.data, candidates.data + candidates.size) - candidates.data;
+    }
+    return true;
+}
+
 bool Session::createAnalysis(const std::vector<FormField> &fields, std::unique_ptr<Analysis> &analysis, std::string &response, bool reuseThrP) {
     Position::Config config = config_.position;
     if (!parsePositionConfig(fields, config)) {
@@ -377,48 +398,6 @@ void Session::writeProbabilitiesJson(std::ostream &responseJson, const Position:
                 responseJson << ',';
             responseJson << Probability().mineProbability(boxes, probabilities, board.id(row, col), board, position.basic, position.structure);
         }
-    responseJson << ']';
-}
-
-void Session::writeHighlightJson(std::ostream &responseJson, Position::State &position, Position::Pool &positions, const std::string &highlight) const {
-    if (highlight != "structureInstances" && highlight != "logicComponents") return;
-    const Structure::Pool::Instances &instances = positions.structure.instances;
-    auto writeCell = [&](ObservedBoard::CellId cell, bool &first) {
-        if (!first) responseJson << ',';
-        first = false;
-        responseJson << cell;
-    };
-    auto writeInstance = [&](Structure::InstanceId id, bool &first) {
-        const Structure::Instance &instance = instances.list[id];
-        for (const vectorPool<ObservedBoard::CellId>::vector &box : instances.boxes.span(instance.boxes))
-            for (ObservedBoard::CellId cell : instances.cells.span(box))
-                writeCell(cell, first);
-        for (ObservedBoard::CellId cell : instances.constraintCells.span(instance.constraintCells))
-            writeCell(cell, first);
-    };
-    responseJson << ",\"" << highlight << "\":[";
-    if (highlight == "structureInstances") {
-        for (int i = 0; i < (int)position.structure.instanceIds.size; ++i) {
-            if (i != 0) responseJson << ',';
-            responseJson << '[';
-            bool first = true;
-            writeInstance(position.structure.instanceIds[i], first);
-            responseJson << ']';
-        }
-    } else {
-        const Position::LogicComponentResult &components = Position().analyzeLogicComponents(position, positions);
-        for (int i = 0; i < (int)components.result.components.size; ++i) {
-            const LogicComponent::Result::Component &component = components.result.components[i];
-            if (i != 0) responseJson << ',';
-            responseJson << '[';
-            bool first = true;
-            for (Structure::InstanceId id : components.pool.instanceIds.span(component.instanceIds))
-                writeInstance(id, first);
-            for (ObservedBoard::CellId cell : components.pool.tCells.span(component.tCells))
-                writeCell(cell, first);
-            responseJson << ']';
-        }
-    }
     responseJson << ']';
 }
 
@@ -465,7 +444,6 @@ std::string Session::analyze(const std::vector<FormField> &fields) {
     result << ",\"candidateCount\":" << candidateCountJson(probability.totalWays);
     if (formFieldText(fields, "includeProbabilities") == "true")
         writeProbabilitiesJson(result, position, probability.boxes, positions.probabilities);
-    writeHighlightJson(result, position, positions, formFieldText(fields, "highlight"));
     const std::string cellText = formFieldText(fields, "cell");
     if (!cellText.empty()) {
         int cell;
@@ -506,19 +484,6 @@ std::string Session::analyze(const std::vector<FormField> &fields) {
                 result << "]}";
             }
         }
-        const std::string group = formFieldText(fields, "groupDetail");
-        if (group == "structureInstances" || group == "logicComponents") {
-            vector<Position::MineCount> counts;
-            const Position::Group type = group == "structureInstances" ? Position::Group::StructureInstance : Position::Group::LogicComponent;
-            Position().groupMineCounts(position, positions, cell, type, counts);
-            result << ",\"groupMineCounts\":[";
-            for (int i = 0; i < (int)counts.size; ++i) {
-                if (i != 0) result << ',';
-                const Position::MineCount &count = counts[i];
-                result << "{\"mines\":" << count.mines << ",\"ways\":\"" << count.ways << "\",\"probability\":\"" << count.probability << "\"}";
-            }
-            result << ']';
-        }
     }
     result << '}';
     return result.str();
@@ -531,6 +496,9 @@ std::string Session::analyzeThrP(const std::string &body, const std::function<vo
     std::string cells;
     if (!parseBoard(fields, rows, cols, mines, cells, response))
         return response;
+    vector<int> candidates;
+    if (!parseCandidates(fields, cells, candidates))
+        return error(Error::CellIndex);
     const bool canBrute = rows * cols <= ThrPBoard::maxCells;
     Position::Config positionConfig = config_.position;
     if (!parsePositionConfig(fields, positionConfig))
@@ -581,8 +549,13 @@ std::string Session::analyzeThrP(const std::string &body, const std::function<vo
     };
     const std::uint64_t frontierBytes = rootMemoryMiB * std::uint64_t{1024} * 1024;
     const bool stopAfterProof = formFieldText(fields, "stopAfterProof") == "true";
-    const bool useCeff = formFieldText(fields, "useCeff") == "true";
-    const ThrP::Config config{{(size_t)candidateLimit, frontierBytes, minThrPPercent}, (size_t)domLimit, stopAfterProof, useCeff, ThrP::Fallback::JavaSafeEff};
+    const std::string scoreTable = formFieldText(fields, "scoreTable");
+    using ScoreMode = ThrPScoring::Config::Mode;
+    ScoreMode scoring = ScoreMode::Exponential;
+    if (scoreTable == "goal-eff") scoring = ScoreMode::GoalEff;
+    else if (scoreTable == "ceff" || (scoreTable.empty() && formFieldText(fields, "useCeff") == "true")) scoring = ScoreMode::Ceff;
+    else if (!scoreTable.empty() && scoreTable != "exponential") return error(Error::ThrPScoreTable);
+    const ThrP::Config config{{(size_t)candidateLimit, frontierBytes}, (size_t)domLimit, stopAfterProof, {scoring, minThrPPercent}, ThrP::Fallback::JavaSafeEff};
     const ObservedBoard::Result board = decodeBoardCells(rows, cols, mines, cells);
     Analysis *root = analysis_.get();
     if (!root || !root->matches(board, positionConfig)) {
@@ -598,40 +571,40 @@ std::string Session::analyzeThrP(const std::string &body, const std::function<vo
         if (mask[cell] == '1') playerFlags.set(cell);
     const ThrP::Result analysis = canBrute
         ? ThrP().analyze(root->checked.state, root->positions, playerFlags, clicks, config,
-                         publish ? ThrPObserver<ThrP::Progress>(report) : ThrPObserver<ThrP::Progress>{})
-        : ThrP().analyzeUnsupported(root->checked.state, root->positions, playerFlags, config.fallback);
+                         publish ? ThrPObserver<ThrP::Progress>(report) : ThrPObserver<ThrP::Progress>{},
+                         {candidates.data, (int)candidates.size})
+        : ThrP().analyzeUnsupported(root->checked.state, root->positions, playerFlags, candidates.size ? ThrP::Fallback::None : config.fallback);
     std::ostringstream result;
     result << std::setprecision(18) << "{\"ok\":true,\"status\":" << (int)analysis.status
            << ",\"reason\":" << (int)analysis.reason << ",\"engine\":" << (int)analysis.engine
            << ",\"minThrPPercent\":" << minThrPPercent;
     if (analysis.status == ThrP::Status::UnsupportedBoard) result << ",\"candidateCount\":" << candidateCountJson(analysis.legal);
     else if (analysis.status != ThrP::Status::ProofOnly) result << ",\"candidateCount\":" << analysis.legal;
-    if (analysis.status == ThrP::Status::Exact || analysis.status == ThrP::Status::QueryLimit) {
-        result << ",\"rootEligible\":" << analysis.eligible << ",\"wins\":" << analysis.strategy.won
-               << ",\"completedLayouts\":" << analysis.strategy.completed
-               << ",\"rootDomCalls\":" << analysis.rootDomCalls << ",\"rootNodes\":" << analysis.rootNodes
-               << ",\"searchDomCalls\":" << analysis.strategy.queries
-               << ",\"expectedScore\":";
-        if (std::isfinite(analysis.expectedScore())) result << analysis.expectedScore();
+    const bool scored = analysis.status == ThrP::Status::Exact || analysis.status == ThrP::Status::QueryLimit;
+    const ThrPStrategyResult &strategy = analysis.strategy;
+    auto writeScore = [&](long double score) {
+        if (std::isfinite(score)) result << score;
         else result << "null";
-        result << ",\"winningThrP\":[";
-        for (size_t i = 0; i < analysis.strategy.distribution.size; ++i) {
-            if (i != 0) result << ',';
-            const ThrPStrategyResult::Ratio &entry = analysis.strategy.distribution[i];
+    };
+    auto writeDistribution = [&](vectorPool<ThrPStrategyResult::Ratio>::vector distribution) {
+        result << '[';
+        for (int i = 0; i < (int)distribution.count; ++i) {
+            if (i) result << ',';
+            const ThrPStrategyResult::Ratio &entry = strategy.distributions.data[distribution.offset + i];
             result << '[' << entry.numerator << ',' << entry.denominator << ",[";
-            for (std::size_t j = 0; j < entry.won.count; ++j) {
-                if (j != 0) result << ',';
-                result << analysis.strategy.winsByExtraClicks.data[entry.won.offset + j];
+            for (int j = 0; j < (int)entry.won.count; ++j) {
+                if (j) result << ',';
+                result << strategy.winsByExtraClicks.data[entry.won.offset + j];
             }
             result << "]," << entry.discarded << ',' << entry.unsearched << ']';
         }
         result << ']';
-    }
-    result << ",\"move\":";
-    const ThrPMove &move = analysis.move;
-    if (move.kind == ThrPMove::Kind::None) {
-        result << "null";
-    } else {
+    };
+    auto writeMove = [&](const ThrPMove &move) {
+        if (move.kind == ThrPMove::Kind::None) {
+            result << "null";
+            return;
+        }
         auto writeFlags = [&](std::uint8_t changes) {
             if (!changes) return;
             bool first = true;
@@ -648,7 +621,37 @@ std::string Session::analyzeThrP(const std::string &body, const std::function<vo
         result << "],\"removeFlags\":[";
         writeFlags(move.removeFlags);
         result << "]}";
+    };
+    if (scored) {
+        const ThrPStrategyResult::Evaluation noMove{ThrPMove{}};
+        const ThrPStrategyResult::Evaluation &best = strategy.evaluations.size ? strategy.evaluations[0] : noMove;
+        result << ",\"rootEligible\":" << analysis.eligible << ",\"wins\":" << best.won
+               << ",\"completedLayouts\":" << best.completed
+               << ",\"rootDomCalls\":" << analysis.rootDomCalls << ",\"rootNodes\":" << analysis.rootNodes
+               << ",\"searchDomCalls\":" << strategy.queries << ",\"expectedScore\":";
+        writeScore(best.scoreSum / analysis.legal);
+        result << ",\"winningThrP\":";
+        writeDistribution(best.distribution);
     }
+    result << ",\"move\":";
+    writeMove(analysis.move());
+    result << ",\"moves\":[";
+    bool firstMove = true;
+    for (int i = 0; i < (int)strategy.evaluations.size; ++i) {
+        const ThrPStrategyResult::Evaluation &entry = strategy.evaluations[i];
+        if (entry.move.kind == ThrPMove::Kind::None) continue;
+        if (!firstMove) result << ',';
+        firstMove = false;
+        result << "{\"move\":";
+        writeMove(entry.move);
+        result << ",\"wins\":" << entry.won << ",\"completedLayouts\":" << entry.completed << ",\"score\":";
+        if (scored && analysis.engine != ThrP::Engine::JavaSafeEff) writeScore(entry.scoreSum / analysis.legal);
+        else result << "null";
+        result << ",\"distribution\":";
+        writeDistribution(entry.distribution);
+        result << '}';
+    }
+    result << ']';
     result << '}';
     return result.str();
 }
@@ -825,16 +828,12 @@ std::string Session::playUntilNoSafe(const std::vector<FormField> &fields) {
     std::ostringstream result;
     result << "{\"ok\":true,\"rows\":" << rows << ",\"cols\":" << cols << ",\"mines\":" << totalMines << ",\"minefield\":" << quoteJsonString(mines) << ",\"cells\":" << quoteJsonString(encodeBoardCells(played)) << ",\"lost\":" << (game.state() == Game::State::Lost ? "true" : "false") << ",\"won\":" << (game.state() == Game::State::Won ? "true" : "false");
     const bool includeProbabilities = formFieldText(fields, "includeProbabilities") == "true";
-    const std::string highlight = formFieldText(fields, "highlight");
-    if ((includeProbabilities || !highlight.empty()) && game.state() == Game::State::Running) {
+    if (includeProbabilities && game.state() == Game::State::Running) {
         Position::Pool positions;
         Position::State position = Position().analyze(played, positions, config);
-        if (includeProbabilities) {
-            const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
-            result << ",\"candidateCount\":" << candidateCountJson(probability.totalWays);
-            writeProbabilitiesJson(result, position, probability.boxes, positions.probabilities);
-        }
-        writeHighlightJson(result, position, positions, highlight);
+        const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
+        result << ",\"candidateCount\":" << candidateCountJson(probability.totalWays);
+        writeProbabilitiesJson(result, position, probability.boxes, positions.probabilities);
     }
     result << '}';
     return result.str();
@@ -850,8 +849,16 @@ bool Session::startSearch(const std::string &body, std::string &response) {
     if (!createAnalysis(fields, analysis, response)) return false;
     vector<ObservedBoard::CellId> targets;
     const std::string cells = formFieldText(fields, "cells");
-    for (int cell = 0; cell < (int)cells.size(); ++cell)
-        if (cells[cell] == 'G') targets.push_back(cell);
+    if (!parseCandidates(fields, cells, targets)) {
+        response = error(Error::CellIndex);
+        return false;
+    }
+    int kept = 0;
+    for (int i = 0; i < (int)targets.size; ++i) {
+        const int cell = targets[i];
+        if (cells[cell] < '0' || cells[cell] > '8') targets[kept++] = cell;
+    }
+    targets.size = kept;
     Config config = config_;
     if (!parseConfig(fields, config, response)) return false;
     if (targets.size != 0) config.anytime.width[0] = 0;
