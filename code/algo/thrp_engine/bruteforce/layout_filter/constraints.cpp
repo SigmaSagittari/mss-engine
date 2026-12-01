@@ -5,7 +5,7 @@
 
 namespace mss {
 
-template <int Words> struct ThrPConstraints<Words>::Workspace {
+template <int Words> struct ThrPConstraints::Workspace {
     struct Ranked {
         ThrPCells<Words> order;
         ThrPLayout<Words> layout;
@@ -24,14 +24,14 @@ template <int Words> struct ThrPConstraints<Words>::Workspace {
     vector<Ranked> sorted;
 };
 
-template <int Words> MSS_NOINLINE ThrPConstraints<Words>::Workspace &ThrPConstraints<Words>::getWorkspace() {
-    static thread_local Workspace workspace;
+template <int Words> MSS_NOINLINE ThrPConstraints::Workspace<Words> &ThrPConstraints::getWorkspace() {
+    static thread_local Workspace<Words> workspace;
     return workspace;
 }
 
-template <int Words> ThrPConstraints<Words>::Result ThrPConstraints<Words>::build(const ThrPGeometry<Words> &geometry, const ObservedBoard::Result &board, const Basic::Result &basic) {
+template <int Words> ThrPConstraints::Result<Words> ThrPConstraints::build(const ThrPGeometry<Words> &geometry, const ObservedBoard::Result &board, const Basic::Result &basic) {
     const int n = geometry.board.cells, cols = geometry.board.cols;
-    Result result;
+    Result<Words> result;
     result.digits.resize(n);
     int degree[Words * 64]{};
     for (int cell = 0; cell < n; ++cell) {
@@ -58,8 +58,8 @@ template <int Words> ThrPConstraints<Words>::Result ThrPConstraints<Words>::buil
     return result;
 }
 
-template <int Words> ThrPConstraints<Words>::Result ThrPConstraints<Words>::reduce(const Result &constraints, const ThrPCells<Words> &fixed, const ThrPCells<Words> &newMines) {
-    Result reduced;
+template <int Words> ThrPConstraints::Result<Words> ThrPConstraints::reduce(const Result<Words> &constraints, const ThrPCells<Words> &fixed, const ThrPCells<Words> &newMines) {
+    Result<Words> reduced;
     reduced.fixedMines = constraints.fixedMines | newMines;
     reduced.unknown = constraints.unknown & ~fixed;
     reduced.remainingMines = constraints.remainingMines - newMines.popcount();
@@ -67,7 +67,7 @@ template <int Words> ThrPConstraints<Words>::Result ThrPConstraints<Words>::redu
     for (std::size_t i = 0; i < constraints.cells.size; ++i)
         if (!fixed.test(constraints.cells[i])) reduced.cells.push_back(constraints.cells[i]);
     for (std::size_t i = 0; i < constraints.equations.size; ++i) {
-        const Equation &equation = constraints.equations[i];
+        const Equation<Words> &equation = constraints.equations[i];
         const ThrPCells<Words> remaining = equation.unknown & ~fixed;
         if (remaining.any())
             reduced.equations.push_back({remaining, (std::uint8_t)(equation.demand - (equation.unknown & newMines).popcount())});
@@ -75,9 +75,9 @@ template <int Words> ThrPConstraints<Words>::Result ThrPConstraints<Words>::redu
     return reduced;
 }
 
-template <int Words> void ThrPConstraints<Words>::forEach(const Result &constraints, ThrPObserver<ThrPCells<Words>> visit) {
-    Workspace &workspace = getWorkspace();
-    using Variable = typename Workspace::Enumeration::Variable;
+template <int Words> void ThrPConstraints::forEach(const Result<Words> &constraints, ThrPObserver<ThrPCells<Words>> visit) {
+    Workspace<Words> &workspace = getWorkspace<Words>();
+    using Variable = typename Workspace<Words>::Enumeration::Variable;
     Variable (&vars)[Words * 64] = workspace.enumeration.vars;
     int (&demand)[Words * 64] = workspace.enumeration.demand;
     int (&left)[Words * 64] = workspace.enumeration.left;
@@ -122,20 +122,20 @@ template <int Words> void ThrPConstraints<Words>::forEach(const Result &constrai
     enumerate(enumerate, 0, constraints.remainingMines);
 }
 
-template <int Words> void ThrPConstraints<Words>::sort(const Result &constraints, vector<ThrPLayout<Words>> &layouts) {
+template <int Words> void ThrPConstraints::sort(const Result<Words> &constraints, vector<ThrPLayout<Words>> &layouts) {
     if (layouts.size < 2) return;
-    Workspace &workspace = getWorkspace();
+    Workspace<Words> &workspace = getWorkspace<Words>();
     int (&bit)[Words * 64] = workspace.bit;
     const int cellCount = constraints.cells.size;
     for (int i = 0; i < cellCount; ++i) bit[constraints.cells[i]] = cellCount - 1 - i;
-    vector<typename Workspace::Ranked> &sorted = workspace.sorted;
+    vector<typename Workspace<Words>::Ranked> &sorted = workspace.sorted;
     sorted.resize(layouts.size);
     for (std::size_t i = 0; i < layouts.size; ++i) {
         ThrPCells<Words> order;
         (layouts[i].mines & constraints.unknown).forEachSetBit([&](int cell) { order.set(bit[cell]); });
         sorted[i] = {order, layouts[i]};
     }
-    std::sort(sorted.data, sorted.data + sorted.size, [](const Workspace::Ranked &a, const Workspace::Ranked &b) {
+    std::sort(sorted.data, sorted.data + sorted.size, [](const typename Workspace<Words>::Ranked &a, const typename Workspace<Words>::Ranked &b) {
         for (int word = Words - 1; word >= 0; --word)
             if (a.order.word(word) != b.order.word(word)) return a.order.word(word) < b.order.word(word);
         return false;
@@ -143,8 +143,19 @@ template <int Words> void ThrPConstraints<Words>::sort(const Result &constraints
     for (std::size_t i = 0; i < sorted.size; ++i) layouts[i] = sorted[i].layout;
 }
 
-template struct ThrPConstraints<2>;
-template struct ThrPConstraints<4>;
-template struct ThrPConstraints<8>;
+template ThrPConstraints::Result<2> ThrPConstraints::build<2>(const ThrPGeometry<2> &, const ObservedBoard::Result &, const Basic::Result &);
+template ThrPConstraints::Result<2> ThrPConstraints::reduce<2>(const Result<2> &, const ThrPCells<2> &, const ThrPCells<2> &);
+template void ThrPConstraints::forEach<2>(const Result<2> &, ThrPObserver<ThrPCells<2>>);
+template void ThrPConstraints::sort<2>(const Result<2> &, vector<ThrPLayout<2>> &);
+
+template ThrPConstraints::Result<4> ThrPConstraints::build<4>(const ThrPGeometry<4> &, const ObservedBoard::Result &, const Basic::Result &);
+template ThrPConstraints::Result<4> ThrPConstraints::reduce<4>(const Result<4> &, const ThrPCells<4> &, const ThrPCells<4> &);
+template void ThrPConstraints::forEach<4>(const Result<4> &, ThrPObserver<ThrPCells<4>>);
+template void ThrPConstraints::sort<4>(const Result<4> &, vector<ThrPLayout<4>> &);
+
+template ThrPConstraints::Result<8> ThrPConstraints::build<8>(const ThrPGeometry<8> &, const ObservedBoard::Result &, const Basic::Result &);
+template ThrPConstraints::Result<8> ThrPConstraints::reduce<8>(const Result<8> &, const ThrPCells<8> &, const ThrPCells<8> &);
+template void ThrPConstraints::forEach<8>(const Result<8> &, ThrPObserver<ThrPCells<8>>);
+template void ThrPConstraints::sort<8>(const Result<8> &, vector<ThrPLayout<8>> &);
 
 } // 命名空间 mss

@@ -555,7 +555,7 @@ std::string Session::analyzeThrP(const std::string &body, const std::function<vo
     if (scoreTable == "goal-eff") scoring = ScoreMode::GoalEff;
     else if (scoreTable == "ceff" || (scoreTable.empty() && formFieldText(fields, "useCeff") == "true")) scoring = ScoreMode::Ceff;
     else if (!scoreTable.empty() && scoreTable != "exponential") return error(Error::ThrPScoreTable);
-    const ThrP::Config config{{(size_t)candidateLimit, frontierBytes}, (size_t)domLimit, stopAfterProof, {scoring, minThrPPercent}, ThrP::Fallback::JavaSafeEff};
+    const ThrP::Config config{{(size_t)candidateLimit, frontierBytes}, stopAfterProof, {{scoring, minThrPPercent}, (size_t)domLimit}, ThrP::Fallback::JavaSafeEff};
     const ObservedBoard::Result board = decodeBoardCells(rows, cols, mines, cells);
     Analysis *root = analysis_.get();
     if (!root || !root->matches(board, positionConfig)) {
@@ -581,16 +581,16 @@ std::string Session::analyzeThrP(const std::string &body, const std::function<vo
     if (analysis.status == ThrP::Status::UnsupportedBoard) result << ",\"candidateCount\":" << candidateCountJson(analysis.legal);
     else if (analysis.status != ThrP::Status::ProofOnly) result << ",\"candidateCount\":" << analysis.legal;
     const bool scored = analysis.status == ThrP::Status::Exact || analysis.status == ThrP::Status::QueryLimit;
-    const ThrPStrategyResult &strategy = analysis.strategy;
+    const ThrPStrategy::Result &strategy = analysis.strategy;
     auto writeScore = [&](long double score) {
         if (std::isfinite(score)) result << score;
         else result << "null";
     };
-    auto writeDistribution = [&](vectorPool<ThrPStrategyResult::Ratio>::vector distribution) {
+    auto writeDistribution = [&](vectorPool<ThrPStrategy::Result::Ratio>::vector distribution) {
         result << '[';
         for (int i = 0; i < (int)distribution.count; ++i) {
             if (i) result << ',';
-            const ThrPStrategyResult::Ratio &entry = strategy.distributions.data[distribution.offset + i];
+            const ThrPStrategy::Result::Ratio &entry = strategy.distributions.data[distribution.offset + i];
             result << '[' << entry.numerator << ',' << entry.denominator << ",[";
             for (int j = 0; j < (int)entry.won.count; ++j) {
                 if (j) result << ',';
@@ -623,8 +623,8 @@ std::string Session::analyzeThrP(const std::string &body, const std::function<vo
         result << "]}";
     };
     if (scored) {
-        const ThrPStrategyResult::Evaluation noMove{ThrPMove{}};
-        const ThrPStrategyResult::Evaluation &best = strategy.evaluations.size ? strategy.evaluations[0] : noMove;
+        const ThrPStrategy::Result::Evaluation noMove{ThrPMove{}};
+        const ThrPStrategy::Result::Evaluation &best = strategy.evaluations.size ? strategy.evaluations[0] : noMove;
         result << ",\"rootEligible\":" << analysis.eligible << ",\"wins\":" << best.won
                << ",\"completedLayouts\":" << best.completed
                << ",\"rootDomCalls\":" << analysis.rootDomCalls << ",\"rootNodes\":" << analysis.rootNodes
@@ -638,7 +638,7 @@ std::string Session::analyzeThrP(const std::string &body, const std::function<vo
     result << ",\"moves\":[";
     bool firstMove = true;
     for (int i = 0; i < (int)strategy.evaluations.size; ++i) {
-        const ThrPStrategyResult::Evaluation &entry = strategy.evaluations[i];
+        const ThrPStrategy::Result::Evaluation &entry = strategy.evaluations[i];
         if (entry.move.kind == ThrPMove::Kind::None) continue;
         if (!firstMove) result << ',';
         firstMove = false;

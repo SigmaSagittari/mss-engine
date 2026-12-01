@@ -115,6 +115,9 @@
     <ClCompile Include="..\code\algo\thrp_engine\bruteforce\click_query.cpp">
       <Filter>algo\thrp_engine\bruteforce</Filter>
     </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\scoring.cpp">
+      <Filter>algo\thrp_engine\bruteforce</Filter>
+    </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\bruteforce\strategy.cpp">
       <Filter>algo\thrp_engine\bruteforce</Filter>
     </ClCompile>
@@ -164,6 +167,9 @@
       <Filter>algo\thrp_engine\bruteforce</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\ceff.h">
+      <Filter>algo\thrp_engine\bruteforce</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\scoring.h">
       <Filter>algo\thrp_engine\bruteforce</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\strategy.h">

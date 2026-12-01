@@ -8,12 +8,14 @@
 
 namespace mss {
 
+// 提供按盘面难度选用的 Ceff 只读评分表。
 struct Ceff {
     struct Point {
         int percent;
         long double score;
     };
 
+    // 输入为有效盘面尺寸和雷数。返回进程内有效的只读视图，按效率百分数升序排列。
     span<const Point> table(int rows, int cols, int mines) {
         // Minesweeper Online 各难度的效率系数，百分比分数按小数存储。
         static constexpr Point beginner[] = {

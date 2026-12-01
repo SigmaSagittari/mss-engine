@@ -9,6 +9,7 @@
 
 namespace mss {
 
+// 各 ThrP 后端共用行优先格号、盘面几何、观测状态及招法。
 struct ThrPBoard {
     static constexpr int maxCells = 512;
 
@@ -16,6 +17,7 @@ struct ThrPBoard {
         int cells[8];
         int count;
 
+        // 借用当前邻域表，重建或销毁该表后失效。
         span<const int> items() const { return {cells, count}; }
     };
 
@@ -35,6 +37,7 @@ template <int Words> struct ThrPGeometry {
     // storage 与 board.neighbors 同序，借用到求解完成。
     ThrPGeometry(const ThrPBoard &board, ThrPCells<Words> *storage);
 
+    // cell 和 flags 使用当前盘面的格号，返回按原邻域顺序编码的旗位掩码。
     std::uint8_t neighborFlags(int cell, const ThrPCells<Words> &flags) const {
         const ThrPBoard::Neighbors &nearby = board.neighbors[cell];
         unsigned mask = 0;

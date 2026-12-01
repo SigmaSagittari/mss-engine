@@ -4,6 +4,7 @@
 
 namespace mss {
 
+// 暴力搜索共享的单张雷图。digits 只填充盘面的有效格，雷格记作 9。
 template <int Words> struct ThrPStrategyBoard {
     ThrPCells<Words> mines;
     ThrPCells<Words> zeros;

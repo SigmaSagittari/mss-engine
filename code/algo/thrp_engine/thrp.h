@@ -7,6 +7,7 @@
 
 namespace mss {
 
+// 协调证优、雷图筛选和策略搜索，按配置给出首招与 ThrP 分布。
 struct ThrP {
     static constexpr int defaultMinThrPPercent = 200;
     static constexpr std::uint64_t defaultJointMemory = 2560ULL * 1024 * 1024;
@@ -20,9 +21,8 @@ struct ThrP {
 
     struct Config {
         FilterConfig filter;
-        std::size_t maxQueries;
         bool moveOnlyIfProved;
-        ThrPScoring::Config scoring;
+        ThrPStrategy::Config strategy;
         Fallback fallback;
     };
 
@@ -34,7 +34,7 @@ struct ThrP {
         enum class Phase { Enumeration, Filtering, Search };
         Phase phase;
         long double legal;
-        ThrPFilterProgress filtered;
+        ThrPLayoutFilter::Progress filtered;
         std::size_t searchQueries;
     };
 
@@ -46,17 +46,19 @@ struct ThrP {
         std::size_t eligible;
         std::size_t rootDomCalls;
         std::uint64_t rootNodes;
-        ThrPStrategyResult strategy;
+        ThrPStrategy::Result strategy;
 
+        // 返回当前结果的第一招；没有可用招法时返回空招。
         ThrPMove move() const { return strategy.evaluations.size ? strategy.evaluations[0].move : ThrPMove{}; }
     };
 
-    // state 须有解并借用 positions，最多 512 格。flags 和盘面使用相同格号，点击数包含插旗和拔旗。
-    // requested 同样使用盘面格号，空时搜索全盘。
+    // state 须有解并属于 positions，最多 512 格。flags 和 requested 使用盘面格号，spent 包括插旗和拔旗。
+    // requested 为空时搜索全盘。回调仅在调用期间使用，返回结果持有评估与分布；状态标明是否完成搜索。
     Result analyze(Position::State &state, Position::Pool &positions, const DynamicBitset &flags, int spent,
                    const Config &config, ThrPObserver<Progress> progress = {}, span<const int> requested = {});
 
-    // 超过 512 格的局面可直接尝试 SafeEFF，无需提供累计点击数。
+    // 用于超出搜索尺寸的有解盘面，state、positions 与 flags 须对应同一局面。
+    // 返回合法摆法数及 UnsupportedBoard 状态，配置允许且可用时附带一条 SafeEFF 招法。
     Result analyzeUnsupported(Position::State &state, Position::Pool &positions, const DynamicBitset &flags, Fallback fallback);
 
   private:

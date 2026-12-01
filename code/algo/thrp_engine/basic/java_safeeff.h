@@ -5,6 +5,7 @@
 
 namespace mss {
 
+// 复现 David Hill 的 SafeEFF 在有必安格时选择单开或双击的规则。
 struct JavaSafeEff {
     using CellId = ObservedBoard::CellId;
 
@@ -17,9 +18,8 @@ struct JavaSafeEff {
         Move(Kind kind, CellId cell, unsigned char flags = 0) : kind(kind), cell(cell), flags(flags) {}
     };
 
-    // 复现 David Hill 的 EFFICIENCY 在有必安单开时选择单开或双击的规则。
     // position、positions 与 probability 来自同一有解盘面；flags 是当前玩家实旗集合。
-    // 不修改输入盘面与局面池。盘面没有可开的确定安全格时返回空招。
+    // 输入借用至返回。盘面没有可开的确定安全格时返回空招。
     Move analyze(const Position::State &position, const Position::Pool &positions,
                      const Position::ProbabilityResult &probability, const DynamicBitset &flags);
 
@@ -31,10 +31,10 @@ struct JavaSafeEff {
     void orderClears(const ObservedBoard::Result &marked, const Position::State &position, const Position::Pool &positions,
                      const Position::ProbabilityResult &probability, const DynamicBitset &flags,
                      const vector<CellId> &clears, vector<char> &nonzero, vector<CellId> &candidates);
-    Move score(const ObservedBoard::Result &board, const DynamicBitset &flags, const Position::State &counted,
-                   const Position::Pool &positions, const Position::ProbabilityResult &probability, CellId firstClear,
-                   const vector<Chord> &chords, const vector<char> &nonzero, const vector<CellId> &candidates);
     int secondGain(const ObservedBoard::Result &board, const DynamicBitset &flags, CellId first, CellId second, bool secondChordClick);
+    Move score(const ObservedBoard::Result &board, const DynamicBitset &flags, const Position::State &counted,
+               const Position::Pool &positions, const Position::ProbabilityResult &probability, CellId firstClear,
+               const vector<Chord> &chords, const vector<char> &nonzero, const vector<CellId> &candidates);
     Move chord(const ObservedBoard::Result &board, const DynamicBitset &flags, CellId cell);
 };
 

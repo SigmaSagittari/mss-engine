@@ -6,15 +6,16 @@
 
 namespace mss {
 
-struct ThrPFilterProgress {
-    std::size_t analyzed;
-    std::size_t eligible;
-    std::size_t domCalls;
-    std::uint64_t nodes;
-};
+// 枚举合法雷图并按最少余击筛出可达到目标 ThrP 的雷图。
+struct ThrPLayoutFilter {
+    struct Progress {
+        std::size_t analyzed;
+        std::size_t eligible;
+        std::size_t domCalls;
+        std::uint64_t nodes;
+    };
 
-template <int Words> struct ThrPLayoutFilter {
-    struct Result {
+    template <int Words> struct Result {
         vector<ThrPLayout<Words>> layouts;
         std::size_t domCalls;
         std::uint64_t nodes;
@@ -22,12 +23,14 @@ template <int Words> struct ThrPLayoutFilter {
         Result() : domCalls(0), nodes(0) {}
     };
 
-    // basic 由 board 推得，且盘面已有至少一种合法摆法。
-    void select(const ThrPGeometry<Words> &geometry, const ObservedBoard::Result &board, const Basic::Result &basic, const ThrPView<Words> &view, int spent, int minThrPPercent,
-                std::uint64_t memoryBytes, Result &result, ThrPObserver<ThrPFilterProgress> progress = {});
+    // board、basic、view 与 geometry 必须来自同一有解盘面，minThrPPercent 为正整数百分数。
+    // 覆写 result 中的可达标雷图、精确 DOM 调用数及联合筛选节点数。输入和进度回调借用至返回。
+    template <int Words> void select(const ThrPGeometry<Words> &geometry, const ObservedBoard::Result &board, const Basic::Result &basic,
+                                     const ThrPView<Words> &view, int spent, int minThrPPercent, std::uint64_t memoryBytes,
+                                     Result<Words> &result, ThrPObserver<Progress> progress = {});
 
   private:
-    int threeBV(const ThrPGeometry<Words> &geometry, const ThrPCells<Words> &mines);
+    template <int Words> int threeBV(const ThrPGeometry<Words> &geometry, const ThrPCells<Words> &mines);
 };
 
 } // 命名空间 mss

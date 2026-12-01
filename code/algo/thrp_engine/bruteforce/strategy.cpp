@@ -8,48 +8,30 @@
 #include <numeric>
 #include <type_traits>
 
-#include "algo/thrp_engine/bruteforce/ceff.h"
 #include "algo/thrp_engine/bruteforce/click_query.h"
-#include "algo/thrp_engine/move_proof/move_proof.h"
 #include "algo/thrp_engine/bruteforce/moves.h"
+#include "algo/thrp_engine/move_proof/move_proof.h"
 #include "core/assert.h"
 #include "core/compiler.h"
 
 namespace mss {
 
 template <int Words>
-void ThrPStrategy<Words>::solve(const ThrPGeometry<Words> &geometry, const vector<ThrPLayout<Words>> &layouts,
-                                const ThrPView<Words> &root, int spent, const ThrPMove &fixed, const ThrPScoring::Config &scoring,
-                                std::size_t queryLimit, Result &result, ThrPObserver<std::size_t> progress, span<const int> requested) {
-    if (scoring.mode == ThrPScoring::Config::Mode::GoalEff)
-        return Solver<ThrPScoring::Score>().solve(geometry, layouts, root, spent, fixed, scoring, queryLimit, result, progress, requested);
-    Solver<long double>().solve(geometry, layouts, root, spent, fixed, scoring, queryLimit, result, progress, requested);
+void ThrPStrategy::solve(const ThrPGeometry<Words> &geometry, const vector<ThrPLayout<Words>> &layouts,
+                         const ThrPView<Words> &root, int spent, const ThrPMove &fixed, const Config &config,
+                         Result &result, ThrPObserver<std::size_t> progress, span<const int> requested) {
+    if (config.scoring.mode == ThrPScoring::Config::Mode::GoalEff)
+        return Solver<Words, ThrPScoring::Score>().solve(geometry, layouts, root, spent, fixed, config, result, progress, requested);
+    Solver<Words, long double>().solve(geometry, layouts, root, spent, fixed, config, result, progress, requested);
 }
 
-ThrPScoring::Score ThrPScoring::score(Zne zne, const ThrPBoard &board, const Config &config) {
-    const int total = zne.clicks, scaled = 100 * zne.threeBV;
-    if (total == 0 || scaled < (long long)config.minThrPPercent * total) return {};
-    if (config.mode != Config::Mode::Ceff)
-        return {config.mode == Config::Mode::GoalEff, std::exp2(20.0L * (zne.threeBV - total) / total)};
-
-    const span<const Ceff::Point> table = Ceff().table(board.rows, board.cols, board.mines);
-    if (scaled < table[0].percent * total) return {};
-    // 超过最高档时继续使用最后一段的增长倍率。
-    const int last = table.size - 1;
-    int upper = 1;
-    while (upper < last && scaled > table[upper].percent * total) ++upper;
-    const Ceff::Point &a = table[upper - 1], &b = table[upper];
-    if (scaled == b.percent * total) return {0, b.score};
-    const long double fraction = (long double)(scaled - a.percent * total) / ((b.percent - a.percent) * total);
-    return {0, a.score * std::pow(b.score / a.score, fraction)};
-}
-
-template <int Words>
-template <typename Score>
-struct ThrPStrategy<Words>::Solver {
+template <int Words, typename Score>
+struct ThrPStrategy::Solver {
     void solve(const ThrPGeometry<Words> &geometry, const vector<ThrPLayout<Words>> &layouts,
-               const ThrPView<Words> &root, int spent, const ThrPMove &fixed, const ThrPScoring::Config &scoring,
-               std::size_t queryLimit, Result &result, ThrPObserver<std::size_t> progress, span<const int> requested) {
+               const ThrPView<Words> &root, int spent, const ThrPMove &fixed, const Config &config,
+               Result &result, ThrPObserver<std::size_t> progress, span<const int> requested) {
+        const ThrPScoring::Config &scoring = config.scoring;
+        const std::size_t queryLimit = config.queryLimit;
         const int cells = geometry.board.cells, safe = cells - geometry.board.mines;
         result.evaluations.size = result.distributions.data.size = result.winsByExtraClicks.data.size = 0;
         result.queries = 0;
@@ -66,7 +48,7 @@ struct ThrPStrategy<Words>::Solver {
         vectorPool<Win> &traces = workspace.traces;
         FlatHashTable<Key, Cached, Hash> &exact = workspace.exact;
         vector<Win> &completedWins = workspace.completedWins;
-        typename ThrPClickQuery<Words>::Cache &distances = workspace.distances;
+        ThrPClickQuery::Cache<Words> &distances = workspace.distances;
         Rewards &rewards = workspace.prepared.rewards;
         boards.resize(layouts.size);
         initial.resize(layouts.size);
@@ -207,7 +189,7 @@ struct ThrPStrategy<Words>::Solver {
         ids.resize(layouts.size);
         std::iota(ids.data, ids.data + ids.size, 0);
         vector<ThrPMove> &moves = workspace.rootMoves;
-        ThrPMoves<Words>().moves(geometry, root, boards, {ids.data, (int)ids.size}, true, moves);
+        ThrPMoves().moves(geometry, root, boards, {ids.data, (int)ids.size}, true, moves);
         vectorPool<Result::Ratio>::vector unsearched{};
         for (int i = 0; i < (int)moves.size; ++i) {
             const ThrPMove &move = moves[i];
@@ -382,12 +364,12 @@ struct ThrPStrategy<Words>::Solver {
         };
 
         struct Frame {
-            typename ThrPMoves<Words>::Result trial;
+            ThrPMoves::Result<Words> trial;
             vector<int> ids, heap, branchOrder;
             vector<ThrPMove> moves;
             vector<Action> actions;
             vectorPool<Pending> pending;
-            vector<typename ThrPClickQuery<Words>::Estimate> estimates;
+            vector<ThrPClickQuery::Estimate<Words>> estimates;
             vectorPool<Branch> branches;
             vectorPool<Candidate> candidates;
             vector<Win> trialWins, bestWins;
@@ -401,7 +383,7 @@ struct ThrPStrategy<Words>::Solver {
         vectorPool<Win> traces;
         FlatHashTable<Key, Cached, Hash> exact;
         vector<Win> completedWins;
-        typename ThrPClickQuery<Words>::Cache distances;
+        ThrPClickQuery::Cache<Words> distances;
         // 每步揭开新格或拔去开局已有的旗。成功双击新插的旗在各剩余雷图中都是雷，搜索不会再拔。
         Frame frames[2 * Words * 64 + 1];
     };
@@ -492,11 +474,11 @@ struct ThrPStrategy<Words>::Solver {
     }
 
     bool provePair(const ThrPGeometry<Words> &geometry, const vector<ThrPStrategyBoard<Words>> &boards,
-                   typename ThrPClickQuery<Words>::Cache &distances, const ThrPView<Words> &start, int startSpent,
+                   ThrPClickQuery::Cache<Words> &distances, const ThrPView<Words> &start, int startSpent,
                    Candidate a, Candidate b) {
         const int cells = geometry.board.cells, safe = cells - geometry.board.mines;
         const ThrPCells<Words> *adjacent = geometry.adjacent;
-        ThrPClickQuery<Words> query;
+        ThrPClickQuery query;
         if (!distances.canEstimate(a.id) || !distances.canEstimate(b.id)) return false;
         const ThrPStrategyBoard<Words> &boardA = boards[a.id], &boardB = boards[b.id];
         const ThrPCells<Words> commonSafe = ThrPCells<Words>(cells) & ~(boardA.mines | boardB.mines);
@@ -505,7 +487,7 @@ struct ThrPStrategy<Words>::Solver {
         while (paid < std::min(a.clickLowerBound, b.clickLowerBound)) {
             const ThrPCells<Words> hidden = commonSafe & ~view.revealed;
             const int remainingA = a.clickLowerBound - paid, remainingB = b.clickLowerBound - paid;
-            typename ThrPClickQuery<Words>::Estimate choiceA, choiceB;
+            ThrPClickQuery::Estimate<Words> choiceA, choiceB;
             query.estimate(geometry, distances, a.id, boardA, view, remainingA, false, choiceA);
             query.estimate(geometry, distances, b.id, boardB, view, remainingB, false, choiceB);
             ThrPView<Words> next;
@@ -526,10 +508,10 @@ struct ThrPStrategy<Words>::Solver {
                     const std::uint8_t removed = geometry.neighborFlags(cell, view.flags & ~mines);
                     move = {ThrPMove::Kind::Chord, cell, added, removed};
                 }
-                const int total = paid + ThrPMoves<Words>().clicks(move);
+                const int total = paid + ThrPMoves().clicks(move);
                 if (total > a.clickLowerBound || total > b.clickLowerBound) continue;
                 ThrPView<Words> afterA, afterB;
-                if (!ThrPMoves<Words>().play(geometry, move, view, boardA, afterA) || !ThrPMoves<Words>().play(geometry, move, view, boardB, afterB)) continue;
+                if (!ThrPMoves().play(geometry, move, view, boardA, afterA) || !ThrPMoves().play(geometry, move, view, boardB, afterB)) continue;
                 const ThrPCells<Words> opened = afterA.revealed & ~view.revealed;
                 bool different = afterA.revealed != afterB.revealed;
                 opened.forEachSetBit([&](int cell) { different |= boardA.digits[cell] != boardB.digits[cell]; });
@@ -549,7 +531,7 @@ struct ThrPStrategy<Words>::Solver {
     }
 
     Answer search(const ThrPGeometry<Words> &geometry, const vector<ThrPLayout<Words>> &layouts, const Prepared &prepared,
-                  typename ThrPClickQuery<Words>::Cache &distances, FlatHashTable<Key, Cached, Hash> &exact,
+                  ThrPClickQuery::Cache<Words> &distances, FlatHashTable<Key, Cached, Hash> &exact,
                   vectorPool<Win> &traces, const Root &root, Expansion &expansion, const Node &node) {
         using Action = Workspace::Action;
         using Branch = Workspace::Branch;
@@ -563,7 +545,7 @@ struct ThrPStrategy<Words>::Solver {
         const vector<std::uint32_t> &conflicts = prepared.conflicts;
         const vector<int> &rank = prepared.rank;
         const Rewards &rewards = prepared.rewards;
-        ThrPClickQuery<Words> query;
+        ThrPClickQuery query;
         auto score = [&](int id, int total) { return rewards.at(layouts[id].threeBV, total); };
         auto sameScore = [&](Score a, Score b) {
             if constexpr (!std::is_floating_point_v<Score>) return a.goals == b.goals && std::abs(a.points - b.points) <= expansion.slack.points;
@@ -644,13 +626,13 @@ struct ThrPStrategy<Words>::Solver {
         ThrPMove forced = atRoot ? root.fixed : ThrPMove{};
         ThrPCells<Words> decisions;
         if (!atRoot) {
-            typename ThrPMoveProof<Words>::Facts facts{ThrPCells<Words>(cells), ThrPCells<Words>(cells), {}};
+            ThrPMoveProof::Facts<Words> facts{ThrPCells<Words>(cells), ThrPCells<Words>(cells), {}};
             for (Candidate entry : node.possible) {
                 facts.mines &= boards[entry.id].mines;
                 facts.safe &= ~boards[entry.id].mines;
                 facts.possibleZeros |= boards[entry.id].zeros;
             }
-            forced = ThrPMoveProof<Words>().prove(geometry, node.view, boards[node.possible[0].id].digits, facts);
+            forced = ThrPMoveProof().prove(geometry, node.view, boards[node.possible[0].id].digits, facts);
             if (forced.kind == ThrPMove::Kind::None) {
                 const ThrPCells<Words> variable = ThrPCells<Words>(cells) & ~(facts.mines | facts.safe);
                 for (std::size_t i = 0; i < prepared.regions.size; ++i)
@@ -667,7 +649,7 @@ struct ThrPStrategy<Words>::Solver {
         }
         moves.size = 0;
         if (forced.kind != ThrPMove::Kind::None) moves.push_back(forced);
-        else ThrPMoves<Words>().moves(geometry, node.view, boards, {ids.data, (int)ids.size}, atRoot, moves);
+        else ThrPMoves().moves(geometry, node.view, boards, {ids.data, (int)ids.size}, atRoot, moves);
         if (decisions.any()) {
             // 独立区域的雷位已知时，可以留到分清雷图后按最少余击完成。
             const ThrPCells<Words> *adjacent = geometry.adjacent;
@@ -681,7 +663,7 @@ struct ThrPStrategy<Words>::Solver {
             }
             if (kept) moves.size = kept;
         }
-        vector<typename ThrPClickQuery<Words>::Estimate> &estimates = frame.estimates;
+        vector<ThrPClickQuery::Estimate<Words>> &estimates = frame.estimates;
         if (!proved) {
             estimates.resize(node.possible.size);
             for (int i = 0; i < node.possible.size; ++i) {
@@ -701,15 +683,15 @@ struct ThrPStrategy<Words>::Solver {
         bestWins.size = 0;
         for (std::size_t i = 0; i < moves.size; ++i) {
             const ThrPMove &move = moves[i];
-            const int total = node.paid + ThrPMoves<Words>().clicks(move);
+            const int total = node.paid + ThrPMoves().clicks(move);
             if (total > rewards.limits[safe]) continue;
-            typename ThrPMoves<Words>::Result &trial = frame.trial;
-            const int targets = ThrPMoves<Words>().group(geometry, move, node.view, boards, {ids.data, (int)ids.size}, trial);
+            ThrPMoves::Result<Words> &trial = frame.trial;
+            const int targets = ThrPMoves().group(geometry, move, node.view, boards, {ids.data, (int)ids.size}, trial);
             // 点击方案表只记录直接揭开至少两个邻格的双击。
             const bool useEstimate = !proved && (move.kind == ThrPMove::Kind::Open || move.kind == ThrPMove::Kind::Unflag || targets - (move.kind == ThrPMove::Kind::OpenAndChord) >= 2);
             Action action(move, trial.flags, branches.push_back(), total, pending.push_back());
             for (std::size_t g = 0; g < trial.groups.size; ++g) {
-                const typename ThrPMoves<Words>::Group &group = trial.groups[g];
+                const ThrPMoves::Group<Words> &group = trial.groups[g];
                 Branch branch{group.revealed, candidates.push_back(), {}, {}, {}, {}, false};
                 const int minFinal = total + (group.revealed.popcount() != safe);
                 U128Hasher branchIds;
@@ -719,7 +701,7 @@ struct ThrPStrategy<Words>::Solver {
                     int minimum = std::max(lowerBound, minFinal);
                     int known = -1;
                     if (useEstimate) {
-                        const typename ThrPClickQuery<Words>::Bound bound = query.bound(estimates[index], move,
+                        const ThrPClickQuery::Bound bound = query.bound(estimates[index], move,
                                                                       lowerBound - node.paid, root.spent + layouts[id].remaining - node.paid);
                         minimum = std::max(minimum, node.paid + bound.clicks);
                         if (bound.exact) known = minimum - total;
@@ -807,7 +789,7 @@ struct ThrPStrategy<Words>::Solver {
                 const std::size_t before = distances.queries();
                 const int remaining = query.minimum(geometry, distances, entry.id, boards[entry.id], {state, budget, entry.exactAfterMove, expansion.query.limit},
                                                      {root.view, layout.remaining, limit - root.spent, {prepared.regions.data, (int)prepared.regions.size}});
-                if (remaining == ThrPClickQuery<Words>::limitReached) {
+                if (remaining == ThrPClickQuery::limitReached) {
                     expansion.query.interrupted = true;
                     return none;
                 }
@@ -904,7 +886,7 @@ struct ThrPStrategy<Words>::Solver {
         return {bestMove, best, {bestWins.data, (int)bestWins.size}, true, sameScore(best, nodeUpper)};
     }
 
-    vectorPool<ThrPStrategyResult::Ratio>::vector summarize(
+    vectorPool<Result::Ratio>::vector summarize(
             const vector<ThrPLayout<Words>> &layouts, span<const Candidate> initial, span<const Win> wins, std::size_t completed,
             vectorPool<Result::Ratio> &distributions, vectorPool<int> &winsByExtraClicks) {
         Workspace &workspace = getWorkspace();
@@ -938,8 +920,11 @@ struct ThrPStrategy<Words>::Solver {
     }
 };
 
-template struct ThrPStrategy<2>;
-template struct ThrPStrategy<4>;
-template struct ThrPStrategy<8>;
+template void ThrPStrategy::solve<2>(const ThrPGeometry<2> &, const vector<ThrPLayout<2>> &, const ThrPView<2> &, int, const ThrPMove &,
+                                     const Config &, Result &, ThrPObserver<std::size_t>, span<const int>);
+template void ThrPStrategy::solve<4>(const ThrPGeometry<4> &, const vector<ThrPLayout<4>> &, const ThrPView<4> &, int, const ThrPMove &,
+                                     const Config &, Result &, ThrPObserver<std::size_t>, span<const int>);
+template void ThrPStrategy::solve<8>(const ThrPGeometry<8> &, const vector<ThrPLayout<8>> &, const ThrPView<8> &, int, const ThrPMove &,
+                                     const Config &, Result &, ThrPObserver<std::size_t>, span<const int>);
 
 } // 命名空间 mss
