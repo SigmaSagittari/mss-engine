@@ -94,6 +94,7 @@
     <ClCompile Include="..\code\algo\thrp_engine\bruteforce\layout_filter\layout_filter.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\bruteforce\click_plans.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\bruteforce\click_query.cpp" />
+    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\scoring.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\bruteforce\strategy.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\bruteforce\moves.cpp" />
     <ClCompile Include="..\code\algo\probability_engine\basic\basic.cpp" />
@@ -135,6 +136,7 @@
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\click_plans.h" />
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\click_query.h" />
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\ceff.h" />
+    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\scoring.h" />
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\strategy.h" />
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\moves.h" />
     <ClInclude Include="..\code\algo\probability_engine\basic\basic.h" />

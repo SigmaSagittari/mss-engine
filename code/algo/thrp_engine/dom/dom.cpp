@@ -11,12 +11,12 @@
 
 namespace mss::thrp_dom {
 
-void Scopes::clear() {
+void ClickGraph::Scopes::clear() {
     parts.size = 0;
     values.data.size = 0;
 }
 
-void Scopes::append(span<const int> items) {
+void ClickGraph::Scopes::append(span<const int> items) {
     vectorPool<int>::vector part{values.data.size, (size_t)items.size};
     values.data.resize(part.offset + part.count);
     if (items.size) std::memcpy(values.data.data + part.offset, items.data, part.count * sizeof(int));
@@ -42,10 +42,10 @@ private:
     struct Model : ClickGraph {
         uint8_t mines[capacity];
         int8_t numbers[capacity];
-        int candidate_index[capacity];
-        vector<int> mine_cells;
-        vector<BaseDescription> base_descriptions;
-        Scopes zeros;
+        int candidateIndex[capacity];
+        vector<int> mineCells;
+        vector<BaseDescription> baseDescriptions;
+        ClickGraph::Scopes zeros;
     };
 
     using StateMask = ThrPCells<Words>;
@@ -106,8 +106,8 @@ public:
         Workspace &workspace = getWorkspace();
         const uint8_t (&mineCells)[capacity] = model.mines;
         model.zeros.clear();
-        model.mine_cells.size = 0;
-        model.base_descriptions.size = 0;
+        model.mineCells.size = 0;
+        model.baseDescriptions.size = 0;
         clearGraph(model);
 
         bool (&unseen)[capacity] = workspace.build.unseen;
@@ -148,10 +148,10 @@ public:
 
         for (int cell = 0; cell < cells; ++cell) {
             if (model.numbers[cell] > 0) {
-                model.candidate_index[cell] = (int)model.candidates.size;
+                model.candidateIndex[cell] = (int)model.candidates.size;
                 model.candidates.push_back(cell);
-            } else model.candidate_index[cell] = -1;
-            if (mineCells[cell]) model.mine_cells.push_back(cell);
+            } else model.candidateIndex[cell] = -1;
+            if (mineCells[cell]) model.mineCells.push_back(cell);
         }
 
         int (&scope)[capacity] = workspace.build.scope;
@@ -164,26 +164,26 @@ public:
             const span<const int> opening = model.zeros[z];
             for (int zero : opening) {
                 for (int cell : adjacent[zero].items()) {
-                    const int id = model.candidate_index[cell];
+                    const int id = model.candidateIndex[cell];
                     if (id >= 0) boundary.set(id);
                 }
             }
             const int count = unpack(boundary, scope);
-            model.zero_scopes.append({scope, count});
-            model.base_scopes.append({scope, count});
-            model.base_descriptions.push_back({BaseDescription::Kind::Zero, opening[0]});
+            model.zeroScopes.append({scope, count});
+            model.baseScopes.append({scope, count});
+            model.baseDescriptions.push_back({BaseDescription::Kind::Zero, opening[0]});
         }
-        for (size_t i = 0; i < model.mine_cells.size; ++i) {
-            const int count = adjacentCandidates(model, adjacent[model.mine_cells[i]].items(), scope);
-            model.mine_scopes.append({scope, count});
+        for (size_t i = 0; i < model.mineCells.size; ++i) {
+            const int count = adjacentCandidates(model, adjacent[model.mineCells[i]].items(), scope);
+            model.mineScopes.append({scope, count});
         }
         for (int cell = 0; cell < cells; ++cell) {
             if (model.numbers[cell] <= 0 || shown.test(cell) || adjacentToZero[cell]) continue;
             const int count = adjacentCandidates(model, adjacent[cell].items(), scope);
-            scope[count] = model.candidate_index[cell];
+            scope[count] = model.candidateIndex[cell];
             std::sort(scope, scope + count + 1);
-            model.base_scopes.append({scope, count + 1});
-            model.base_descriptions.push_back({BaseDescription::Kind::Single, cell});
+            model.baseScopes.append({scope, count + 1});
+            model.baseDescriptions.push_back({BaseDescription::Kind::Single, cell});
         }
     }
 
@@ -196,11 +196,11 @@ public:
         const int centerCount = (int)layout.candidates.size;
         std::fill_n(cover, centerCount, StateMask{});
         int unitCount = 0;
-        for (int id = 0; id < layout.base_scopes.size(); ++id) {
-            const BaseDescription &base = layout.base_descriptions[id];
+        for (int id = 0; id < layout.baseScopes.size(); ++id) {
+            const BaseDescription &base = layout.baseDescriptions[id];
             if (shown.test(base.representative)) continue;
-            const int own = base.kind == BaseDescription::Kind::Single ? layout.candidate_index[base.representative] : -1;
-            const span<const int> centers = layout.base_scopes[id];
+            const int own = base.kind == BaseDescription::Kind::Single ? layout.candidateIndex[base.representative] : -1;
+            const span<const int> centers = layout.baseScopes[id];
             int count = 0;
             for (int center : centers) {
                 if (center == own) continue;
@@ -220,10 +220,10 @@ public:
             weights[center] = weight;
         }
         int flagCount = 0;
-        for (int id = 0; id < (int)layout.mine_cells.size; ++id) {
-            if (flags.test(layout.mine_cells[id])) continue;
+        for (int id = 0; id < (int)layout.mineCells.size; ++id) {
+            if (flags.test(layout.mineCells[id])) continue;
             const unsigned bit = 1U << flagCount++;
-            const span<const int> centers = layout.mine_scopes[id];
+            const span<const int> centers = layout.mineScopes[id];
             int useful = 0;
             for (int center : centers) useful += gain[center] > 0;
             if (!useful) continue;
@@ -333,18 +333,18 @@ public:
         }
         restrictCandidates(model, keep, remap, remaining);
         const auto addOpening = [&](span<const int> scope) {
-            appendRestricted(remaining.zero_scopes, scope, remap);
-            remaining.base_scopes.append(remaining.zero_scopes[remaining.zero_scopes.size() - 1]);
+            appendRestricted(remaining.zeroScopes, scope, remap);
+            remaining.baseScopes.append(remaining.zeroScopes[remaining.zeroScopes.size() - 1]);
         };
         for (int i = 0; i < model.zeros.size(); ++i)
-            if (!shown.test(model.zeros[i][0])) addOpening(model.zero_scopes[i]);
+            if (!shown.test(model.zeros[i][0])) addOpening(model.zeroScopes[i]);
         paidSeed = anchorCount > 0;
         if (paidSeed) addOpening({anchors, anchorCount});
-        for (int i = model.zeros.size(); i < model.base_scopes.size(); ++i)
-            if (!shown.test(model.base_descriptions[i].representative)) appendRestricted(remaining.base_scopes, model.base_scopes[i], remap);
-        for (int i = 0; i < (int)model.mine_cells.size; ++i) {
-            if (flags.test(model.mine_cells[i])) remaining.mine_scopes.append({});
-            else appendRestricted(remaining.mine_scopes, model.mine_scopes[i], remap);
+        for (int i = model.zeros.size(); i < model.baseScopes.size(); ++i)
+            if (!shown.test(model.baseDescriptions[i].representative)) appendRestricted(remaining.baseScopes, model.baseScopes[i], remap);
+        for (int i = 0; i < (int)model.mineCells.size; ++i) {
+            if (flags.test(model.mineCells[i])) remaining.mineScopes.append({});
+            else appendRestricted(remaining.mineScopes, model.mineScopes[i], remap);
         }
     }
 
@@ -375,9 +375,9 @@ public:
             // 删除保持替代关系，或只缩小邻域，批内其余删除仍有效。
             ClickGraph &output = models[next];
             restrictCandidates(model, keep, remap, output);
-            restrictScopes(model.zero_scopes, remap, output.zero_scopes);
-            restrictScopes(model.mine_scopes, remap, output.mine_scopes);
-            restrictScopes(model.base_scopes, remap, output.base_scopes);
+            restrictScopes(model.zeroScopes, remap, output.zeroScopes);
+            restrictScopes(model.mineScopes, remap, output.mineScopes);
+            restrictScopes(model.baseScopes, remap, output.baseScopes);
             current = &output;
             next ^= 1;
         }
@@ -447,10 +447,10 @@ public:
                     --delta[last];
                 }
             };
-            for (int i = 0; i < model.zero_scopes.size(); ++i) addScope(model.zero_scopes[i], graphDelta);
-            for (int i = 0; i < model.mine_scopes.size(); ++i) addScope(model.mine_scopes[i], factorDelta);
-            for (int i = model.zero_scopes.size(); i < model.base_scopes.size(); ++i)
-                addScope(model.base_scopes[i], factorDelta);
+            for (int i = 0; i < model.zeroScopes.size(); ++i) addScope(model.zeroScopes[i], graphDelta);
+            for (int i = 0; i < model.mineScopes.size(); ++i) addScope(model.mineScopes[i], factorDelta);
+            for (int i = model.zeroScopes.size(); i < model.baseScopes.size(); ++i)
+                addScope(model.baseScopes[i], factorDelta);
             int graph = 0, factors = 0, maxGraph = 0, maxTotal = 0;
             uint64_t work = 0;
             for (int i = 0; i + 1 < q; ++i) {
@@ -533,7 +533,7 @@ private:
     int adjacentCandidates(const Model &model, span<const int> adjacent, int *output) {
         int count = 0;
         for (int other : adjacent) {
-            const int id = model.candidate_index[other];
+            const int id = model.candidateIndex[other];
             if (id >= 0) output[count++] = id;
         }
         return count;
@@ -542,12 +542,12 @@ private:
     void clearGraph(ClickGraph &model) {
         model.candidates.size = 0;
         model.graph.clear();
-        model.zero_scopes.clear();
-        model.mine_scopes.clear();
-        model.base_scopes.clear();
+        model.zeroScopes.clear();
+        model.mineScopes.clear();
+        model.baseScopes.clear();
     }
 
-    void appendRestricted(Scopes &out, span<const int> source, const int *remap) {
+    void appendRestricted(ClickGraph::Scopes &out, span<const int> source, const int *remap) {
         vectorPool<int>::vector part = out.values.push_back();
         vector<int> &values = out.values.data;
         values.resize(part.offset + source.size);
@@ -560,7 +560,7 @@ private:
         out.parts.push_back(part);
     }
 
-    void restrictScopes(const Scopes &source, const int *remap, Scopes &output) {
+    void restrictScopes(const ClickGraph::Scopes &source, const int *remap, ClickGraph::Scopes &output) {
         for (int i = 0; i < source.size(); ++i) appendRestricted(output, source[i], remap);
     }
 
@@ -585,7 +585,7 @@ private:
             inverse[order[i]] = i;
             output.candidates.push_back(model.candidates[order[i]]);
         }
-        const auto append = [&](Scopes &to, span<const int> source) {
+        const auto append = [&](ClickGraph::Scopes &to, span<const int> source) {
             vector<int> &values = to.values.data;
             const vectorPool<int>::vector part{values.size, (size_t)source.size};
             values.resize(part.offset + part.count);
@@ -594,15 +594,15 @@ private:
             to.parts.push_back(part);
         };
         for (int i = 0; i < n; ++i) append(output.graph, model.graph[order[i]]);
-        for (int i = 0; i < model.zero_scopes.size(); ++i) append(output.zero_scopes, model.zero_scopes[i]);
-        for (int i = 0; i < model.mine_scopes.size(); ++i) append(output.mine_scopes, model.mine_scopes[i]);
-        for (int i = 0; i < model.base_scopes.size(); ++i) append(output.base_scopes, model.base_scopes[i]);
+        for (int i = 0; i < model.zeroScopes.size(); ++i) append(output.zeroScopes, model.zeroScopes[i]);
+        for (int i = 0; i < model.mineScopes.size(); ++i) append(output.mineScopes, model.mineScopes[i]);
+        for (int i = 0; i < model.baseScopes.size(); ++i) append(output.baseScopes, model.baseScopes[i]);
     }
 
     void calculateRelations(const ClickGraph &model, Relations &result) {
         const int q = (int)model.candidates.size;
         std::fill_n(result.propagation, q, StateMask{});
-        const int mineCount = model.mine_scopes.size();
+        const int mineCount = model.mineScopes.size();
         const int words = (mineCount + 63) / 64;
         vector<std::uint64_t> &mineFactors = result.mineFactors;
         result.mineWords = words;
@@ -612,17 +612,17 @@ private:
         for (int i = 0; i < q; ++i)
             for (int other : model.graph[i]) result.propagation[i].set(other);
         // 同一零区的相邻双击中心属于同一个连通分量。
-        for (int i = 0; i < model.zero_scopes.size(); ++i) {
-            const span<const int> scope = model.zero_scopes[i];
+        for (int i = 0; i < model.zeroScopes.size(); ++i) {
+            const span<const int> scope = model.zeroScopes[i];
             StateMask unionMask{};
             for (int candidate : scope) unionMask.set(candidate);
             for (int candidate : scope) result.propagation[candidate] |= unionMask;
         }
         for (int i = 0; i < q; ++i) result.propagation[i].reset(i);
         for (int f = 0; f < mineCount; ++f)
-            for (int candidate : model.mine_scopes[f]) mineFactors[candidate * words + f / 64] |= std::uint64_t{1} << (f % 64);
-        for (int f = 0; f < model.base_scopes.size(); ++f)
-            for (int candidate : model.base_scopes[f]) result.baseFactors[candidate].set(f);
+            for (int candidate : model.mineScopes[f]) mineFactors[candidate * words + f / 64] |= std::uint64_t{1} << (f % 64);
+        for (int f = 0; f < model.baseScopes.size(); ++f)
+            for (int candidate : model.baseScopes[f]) result.baseFactors[candidate].set(f);
     }
 
     // 传播邻居要保留已有的覆盖和连通关系，同时不增加插旗要求。
@@ -658,8 +658,8 @@ private:
         uint64_t (&localBaseHits)[capacity] = workspace.reduction.localBaseHits;
         const int q = (int)model.candidates.size;
         std::fill_n(privateMines, q, 0);
-        for (int i = 0; i < model.mine_scopes.size(); ++i) {
-            const span<const int> scope = model.mine_scopes[i];
+        for (int i = 0; i < model.mineScopes.size(); ++i) {
+            const span<const int> scope = model.mineScopes[i];
             if (scope.size == 1) ++privateMines[scope[0]];
         }
         bool removed = false;

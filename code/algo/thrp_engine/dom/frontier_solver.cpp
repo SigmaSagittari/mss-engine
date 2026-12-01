@@ -13,8 +13,7 @@
 
 namespace mss::thrp_dom {
 
-constexpr int signatureCapacity = (maxCells + 63) / 64;
-struct DomWord {
+struct FrontierSolver::DomWord {
     size_t combine(size_t seed, uint64_t value) const {
         value ^= value >> 30;
         value *= 0xbf58476d1ce4e5b9ULL;
@@ -26,8 +25,8 @@ struct DomWord {
 };
 
 // 签名视图借用连通池内存，扩容或清空后失效。
-class Signature {
-public:
+class FrontierSolver::Signature {
+  public:
     Signature(const uint64_t *data, size_t count) : data_(data), size_(count) {}
     const uint64_t *begin() const { return data_; }
     const uint64_t *end() const { return data_ + size_; }
@@ -38,14 +37,14 @@ public:
         return size_ == other.size_ && std::equal(begin(), end(), other.begin());
     }
 
-private:
+  private:
     const uint64_t *data_;
     size_t size_;
 };
 
 // 每层去重连通签名。每个前沿状态只保存 32 位签名 ID。
-class ConnectivityPool {
-public:
+class FrontierSolver::ConnectivityPool {
+  public:
     uint32_t intern(Signature signature);
 
     Signature operator[](uint32_t id) const {
@@ -55,13 +54,13 @@ public:
     size_t size() const { return entries_.size; }
     void reset(size_t expected);
 
-private:
+  private:
     struct Entry {
         size_t offset;
         size_t length;
         size_t hash;
     };
-    static constexpr uint32_t empty_slot = std::numeric_limits<uint32_t>::max();
+    static constexpr uint32_t emptySlot = std::numeric_limits<uint32_t>::max();
     mss::vector<uint32_t> slots_;
     mss::vector<Entry> entries_;
     mss::vector<uint64_t> words_;
@@ -69,8 +68,8 @@ private:
     void rehash(size_t capacity);
 };
 
-class FactorTable {
-public:
+class FrontierSolver::FactorTable {
+  public:
     struct State {
         uint32_t connectivityId;
         uint64_t hits;
@@ -80,7 +79,7 @@ public:
     struct Entry { State state; int cost; };
 
     class iterator {
-    public:
+      public:
         iterator(const FactorTable *owner, size_t index) : owner_(owner), index_(index) { skipDead(); }
         Entry &operator*() const { return owner_->entries_.data[index_]; }
         Entry *operator->() const { return owner_->entries_.data + index_; }
@@ -91,7 +90,7 @@ public:
         }
         bool operator==(const iterator &other) const { return index_ == other.index_; }
 
-    private:
+      private:
         void skipDead() {
             while (index_ < owner_->entries_.size && !owner_->alive_[index_]) ++index_;
         }
@@ -115,7 +114,7 @@ public:
         --live_;
     }
 
-private:
+  private:
     static constexpr uint32_t emptySlot = std::numeric_limits<uint32_t>::max();
     mss::vector<Entry> entries_;
     mss::vector<uint8_t> alive_;
@@ -123,11 +122,11 @@ private:
     size_t live_;
 };
 
-uint32_t ConnectivityPool::intern(Signature signature) {
+uint32_t FrontierSolver::ConnectivityPool::intern(Signature signature) {
     size_t hash = signature.size();
     for (uint64_t word : signature) hash = DomWord().combine(hash, word);
     size_t slot = hash & (slots_.size - 1);
-    while (slots_[slot] != empty_slot) {
+    while (slots_[slot] != emptySlot) {
         const Entry &entry = entries_[slots_[slot]];
         if (entry.hash == hash && entry.length == signature.size() &&
             std::equal(signature.begin(), signature.end(), words_.data + entry.offset))
@@ -137,7 +136,7 @@ uint32_t ConnectivityPool::intern(Signature signature) {
     if (entries_.size + 1 > slots_.size / 2) {
         rehash(slots_.size * 2);
         slot = hash & (slots_.size - 1);
-        while (slots_[slot] != empty_slot) slot = (slot + 1) & (slots_.size - 1);
+        while (slots_[slot] != emptySlot) slot = (slot + 1) & (slots_.size - 1);
     }
     const uint32_t id = (uint32_t)entries_.size;
     const size_t offset = words_.size;
@@ -148,7 +147,7 @@ uint32_t ConnectivityPool::intern(Signature signature) {
     return id;
 }
 
-void ConnectivityPool::reset(size_t expected) {
+void FrontierSolver::ConnectivityPool::reset(size_t expected) {
     entries_.size = 0;
     entries_.resize(expected);
     entries_.size = 0;
@@ -159,22 +158,22 @@ void ConnectivityPool::reset(size_t expected) {
     size_t capacity = 16;
     while (capacity / 2 < expected) capacity *= 2;
     slots_.resize(capacity);
-    std::fill_n(slots_.data, capacity, empty_slot);
+    std::fill_n(slots_.data, capacity, emptySlot);
     slots_[0] = 0;
 }
 
-void ConnectivityPool::rehash(size_t capacity) {
+void FrontierSolver::ConnectivityPool::rehash(size_t capacity) {
     slots_.size = 0;
     slots_.resize(capacity);
-    std::fill_n(slots_.data, capacity, empty_slot);
+    std::fill_n(slots_.data, capacity, emptySlot);
     for (uint32_t id = 0; id < entries_.size; ++id) {
         size_t slot = entries_[id].hash & (capacity - 1);
-        while (slots_[slot] != empty_slot) slot = (slot + 1) & (capacity - 1);
+        while (slots_[slot] != emptySlot) slot = (slot + 1) & (capacity - 1);
         slots_[slot] = id;
     }
 }
 
-void FactorTable::reset(size_t expected) {
+void FrontierSolver::FactorTable::reset(size_t expected) {
     entries_.size = alive_.size = 0;
     entries_.resize(expected);
     alive_.resize(expected);
@@ -185,7 +184,7 @@ void FactorTable::reset(size_t expected) {
     std::fill_n(slots_.data, capacity, emptySlot);
 }
 
-void FactorTable::add(State state, size_t hash, int cost) {
+void FrontierSolver::FactorTable::add(State state, size_t hash, int cost) {
     const size_t mask = slots_.size - 1;
     size_t slot = hash & mask;
     while (slots_[slot] != emptySlot) {
@@ -202,7 +201,7 @@ void FactorTable::add(State state, size_t hash, int cost) {
     ++live_;
 }
 
-struct ConnectivityTransition {
+struct FrontierSolver::ConnectivityTransition {
     uint32_t connectivityId;
     int closed;
     size_t hashSeed;
@@ -225,7 +224,7 @@ struct FrontierSolver::Dominance {
     bool exactQuotient(Signature coarse, Signature fine, size_t signatureWords);
     void prune(FactorTable &table, uint64_t baseMask, const ConnectivityPool &pool, size_t signatureWords);
 
-private:
+  private:
     template <size_t FixedWords> bool coarsensImpl(Signature coarse, Signature fine, size_t runtimeWords);
     template <size_t FixedWords> int mergePenaltyImpl(Signature a, Signature b, size_t runtimeWords, int limit);
     int mergePenalty(Signature a, Signature b, size_t signatureWords, int limit);
@@ -383,7 +382,7 @@ void FrontierSolver::makeFactorPlan(const ClickGraph &model, FactorPlan &plan) {
     int (&order)[maxCells] = workspace.factors.order;
     int (&slotLast)[maxCells] = workspace.factors.slotLast;
     plan.count = plan.slotCount = 0;
-    const auto add = [&](const Scopes &scopes, int start, bool flag) {
+    const auto add = [&](const ClickGraph::Scopes &scopes, int start, bool flag) {
         for (int i = start; i < scopes.size(); ++i) {
             const span<const int> scope = scopes[i];
             if (!scope.size) continue;
@@ -392,8 +391,8 @@ void FrontierSolver::makeFactorPlan(const ClickGraph &model, FactorPlan &plan) {
             factor.flag = flag;
         }
     };
-    add(model.mine_scopes, 0, true);
-    add(model.base_scopes, model.zero_scopes.size(), false);
+    add(model.mineScopes, 0, true);
+    add(model.baseScopes, model.zeroScopes.size(), false);
     std::iota(order, order + plan.count, 0);
     std::sort(order, order + plan.count, [&](int a, int b) {
         const span<const int> x = plan.factors[a].scope, y = plan.factors[b].scope;
@@ -417,7 +416,7 @@ int FrontierSolver::compute(const ClickGraph &model, int allowance) {
     makeFactorPlan(model, factors);
     Dominance dominance;
     const int q = (int)model.candidates.size;
-    const bool bounded = allowance < model.three_bv();
+    const bool bounded = allowance < model.threeBV();
     // ThrPDom 的扫掠次序把同时活跃的因子限制在一个字内。
     assert_(factors.slotCount <= 64, "DOM 活跃因子超过一个字");
     uint64_t (&flagMember)[maxCells] = workspace.factors.flagMember;
@@ -450,8 +449,8 @@ int FrontierSolver::compute(const ClickGraph &model, int allowance) {
             firstContact[other] = std::min(firstContact[other], i);
         }
     }
-    for (int z = 0; z < model.zero_scopes.size(); ++z) {
-        const span<const int> scope = model.zero_scopes[z];
+    for (int z = 0; z < model.zeroScopes.size(); ++z) {
+        const span<const int> scope = model.zeroScopes[z];
         if (!scope.size) continue;
         for (int candidate : scope) firstContact[candidate] = std::min(firstContact[candidate], scope[0]);
     }
@@ -492,8 +491,8 @@ int FrontierSolver::compute(const ClickGraph &model, int allowance) {
     int (&openingCount)[maxCells] = workspace.contacts.openingCount;
     std::fill_n(firstOpening, q, -1);
     std::fill_n(openingCount, q, 0);
-    for (int z = model.zero_scopes.size() - 1; z >= 0; --z) {
-        const span<const int> scope = model.zero_scopes[z];
+    for (int z = model.zeroScopes.size() - 1; z >= 0; --z) {
+        const span<const int> scope = model.zeroScopes[z];
         if (!scope.size) continue;
         const int at = scope[0];
         Workspace::Opening &entry = openings[z];
@@ -517,7 +516,7 @@ int FrontierSolver::compute(const ClickGraph &model, int allowance) {
     ConnectivityPool (&pools)[2] = workspace.connectivityPools;
     mss::vector<Workspace::Connection> &transitions = workspace.transitions;
     tables[0].reset(16);
-    tables[0].add({0, 0}, DomWord().combine(DomWord().combine(0, 0), 0), model.three_bv());
+    tables[0].add({0, 0}, DomWord().combine(DomWord().combine(0, 0), 0), model.threeBV());
     pools[0].reset(0);
 
     uint64_t (&withZeros)[signatureCapacity * maxCells] = workspace.signatures.withZeros;

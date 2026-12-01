@@ -10,7 +10,7 @@ template <int Words> struct ThrP::Workspace {
     // 危险：仅使用当前盘面的格号，analyzeSized 构造几何时填入对应邻格。
     ThrPBoard::Neighbors neighbors[Words * 64];
     ThrPCells<Words> adjacent[Words * 64];
-    typename ThrPLayoutFilter<Words>::Result filtered;
+    ThrPLayoutFilter::Result<Words> filtered;
 };
 
 template <int Words> MSS_NOINLINE ThrP::Workspace<Words> &ThrP::getWorkspace() {
@@ -46,14 +46,14 @@ ThrP::Result ThrP::analyze(Position::State &state, Position::Pool &positions, co
 
 template <int Words>
 ThrP::Result ThrP::analyzeSized(Position::State &state, Position::Pool &positions, const DynamicBitset &flags, int spent,
-                              const Config &config, ThrPObserver<Progress> progress, span<const int> requested) {
+                               const Config &config, ThrPObserver<Progress> progress, span<const int> requested) {
     Workspace<Words> &workspace = getWorkspace<Words>();
     const ObservedBoard::Result &board = state.board;
     const int cols = board.cells.cols();
     const ThrPBoard dimensions(board.cells.rows(), cols, board.totalMines, workspace.neighbors);
     const ThrPGeometry<Words> geometry(dimensions, workspace.adjacent);
     const int cells = dimensions.cells;
-    const int minThrPPercent = config.scoring.minThrPPercent;
+    const int minThrPPercent = config.strategy.scoring.minThrPPercent;
     const bool checkProof = !requested.size && spent < 100 * (cells - dimensions.mines) / minThrPPercent;
     ThrPView<Words> view{};
     flags.forEachSetBit([&](int cell) { view.flags.set(cell); });
@@ -71,17 +71,17 @@ ThrP::Result ThrP::analyzeSized(Position::State &state, Position::Pool &position
     if (checkProof) {
         const Position::ProbabilityResult probability = Position().analyzeProbability(state, positions);
         legal = probability.totalWays;
-        typename ThrPMoveProof<Words>::Facts facts{{}, {}, ThrPCells<Words>(cells)};
+        ThrPMoveProof::Facts<Words> facts{{}, {}, ThrPCells<Words>(cells)};
         const ThrPCells<Words> hidden = ThrPCells<Words>(cells) & ~view.revealed;
         hidden.forEachSetBit([&](int cell) {
             const long double mine = Probability().mineProbability(probability.boxes, positions.probabilities, cell, board, state.basic, state.structure);
             if (mine == 1.0L) facts.mines.set(cell);
             else if (mine == 0.0L) facts.safe.set(cell);
         });
-        proven = ThrPMoveProof<Words>().prove(geometry, view, digits, facts);
+        proven = ThrPMoveProof().prove(geometry, view, digits, facts);
     } else legal = Position().countWays(state, positions);
     Result result{Status::Exact, Reason::None, Engine::None, legal, 0, 0, 0, {}};
-    ThrPStrategyResult &strategy = result.strategy;
+    ThrPStrategy::Result &strategy = result.strategy;
     auto fallback = [&]() {
         if (requested.size || config.fallback != Fallback::JavaSafeEff) return;
         const Position::ProbabilityResult probability = Position().analyzeProbability(state, positions);
@@ -106,20 +106,20 @@ ThrP::Result ThrP::analyzeSized(Position::State &state, Position::Pool &position
         return result;
     }
 
-    ThrPFilterProgress scanned{};
+    ThrPLayoutFilter::Progress scanned{};
     progress({Progress::Phase::Enumeration, legal, scanned, 0});
-    auto reportFilter = [&](const ThrPFilterProgress &filtering) {
+    auto reportFilter = [&](const ThrPLayoutFilter::Progress &filtering) {
         scanned = filtering;
         progress({Progress::Phase::Filtering, legal, filtering, 0});
     };
 
-    typename ThrPLayoutFilter<Words>::Result &filtered = workspace.filtered;
-    ThrPLayoutFilter<Words>().select(geometry, board, state.basic, view, spent, minThrPPercent, config.filter.jointMemory, filtered, reportFilter);
+    ThrPLayoutFilter::Result<Words> &filtered = workspace.filtered;
+    ThrPLayoutFilter().select(geometry, board, state.basic, view, spent, minThrPPercent, config.filter.jointMemory, filtered, reportFilter);
     result.eligible = filtered.layouts.size;
     result.rootDomCalls = filtered.domCalls;
     result.rootNodes = filtered.nodes;
     auto reportSearch = [&](std::size_t queries) { progress({Progress::Phase::Search, legal, scanned, queries}); };
-    ThrPStrategy<Words>().solve(geometry, filtered.layouts, view, spent, proven, config.scoring, config.maxQueries, strategy, reportSearch, requested);
+    ThrPStrategy().solve(geometry, filtered.layouts, view, spent, proven, config.strategy, strategy, reportSearch, requested);
     if (strategy.exhausted) result.status = Status::QueryLimit;
     const ThrPMove move = result.move();
     if (move.kind != ThrPMove::Kind::None && result.engine == Engine::None) {

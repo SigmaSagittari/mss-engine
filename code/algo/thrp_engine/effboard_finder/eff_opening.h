@@ -7,6 +7,7 @@
 
 namespace mss {
 
+// 按目标效率筛选完整雷图，并在接受时给出可用的零区开局。
 struct EffOpening {
     struct Geometry {
         struct Neighbors {
@@ -28,10 +29,10 @@ struct EffOpening {
         bool checkedMinimum;
     };
 
-    // 连续生成同尺寸盘面时，只需准备一次邻接和扫描次序。
+    // rows、cols 为正，行优先格号须能存入 uint16_t。覆写 geometry，可在同尺寸雷图间复用。
     void prepare(int rows, int cols, Geometry &geometry);
-    // 雷图每格 0 或 1，geometry 对应雷图尺寸。target 为百分数。
-    // extraClicks 为 0 时只走启发式；接受时给出最大零区的格号。
+    // mines 每格 0 或 1，geometry 对应该尺寸，target 为有限的正百分数。extraClicks 非零时雷图最多 512 格。
+    // 覆写 opening，接受时写最大零区的格号。Result 分别报告是否接受、是否调用 DOM；不借用输入或工作区。
     Result select(const Grid<char> &mines, const Geometry &geometry, const Config &config, vector<int> &opening);
 
   private:

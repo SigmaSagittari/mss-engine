@@ -73,12 +73,12 @@ struct ThrPJointFilter::MineGraph {
     }
 
     // 资源不足时返回 false。成功时 result 持有全部决策及其合法雷图数。
-    bool build(const ThrPGeometry<2> &geometry, const ThrPConstraints<2>::Result &constraints, Result &result, std::uint64_t &memoryLeft, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress);
+    bool build(const ThrPGeometry<2> &geometry, const ThrPConstraints::Result<2> &constraints, Result &result, std::uint64_t &memoryLeft, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress);
 
   private:
     struct Workspace;
     Workspace &getWorkspace();
-    bool buildGraph(const ThrPGeometry<2> &geometry, const ThrPConstraints<2>::Result &constraints, Result &result, std::uint64_t &memoryLeft, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress);
+    bool buildGraph(const ThrPGeometry<2> &geometry, const ThrPConstraints::Result<2> &constraints, Result &result, std::uint64_t &memoryLeft, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress);
 };
 
 struct ThrPJointFilter::FrontierStep {
@@ -435,7 +435,7 @@ MSS_NOINLINE ThrPJointFilter::Workspace &ThrPJointFilter::getWorkspace() {
     return workspace;
 }
 
-std::size_t ThrPJointFilter::select(const ThrPGeometry<2> &geometry, const ThrPConstraints<2>::Result &constraints, const ThrPView<2> &view, int spent, int minThrPPercent,
+std::size_t ThrPJointFilter::select(const ThrPGeometry<2> &geometry, const ThrPConstraints::Result<2> &constraints, const ThrPView<2> &view, int spent, int minThrPPercent,
                                     std::uint64_t memoryBytes, vector<ThrPLayout<2>> &matches, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress) {
     if (!memoryBytes) return 0;
     Workspace &workspace = getWorkspace();
@@ -459,11 +459,11 @@ std::size_t ThrPJointFilter::select(const ThrPGeometry<2> &geometry, const ThrPC
         if (Clicks().select(geometry, graph, threeBV, view, spent, weights, memoryLeft, matches, visited, progress))
             legal = graph.nodes[graph.root].count;
     }
-    if (legal) ThrPConstraints<2>().sort(constraints, matches);
+    if (legal) ThrPConstraints().sort(constraints, matches);
     return legal;
 }
 
-bool ThrPJointFilter::MineGraph::build(const ThrPGeometry<2> &geometry, const ThrPConstraints<2>::Result &constraints, Result &result, std::uint64_t &memoryLeft, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress) {
+bool ThrPJointFilter::MineGraph::build(const ThrPGeometry<2> &geometry, const ThrPConstraints::Result<2> &constraints, Result &result, std::uint64_t &memoryLeft, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress) {
     Workspace &workspace = getWorkspace();
     std::vector<Workspace::Memo> &memo = workspace.memo;
     struct Cleanup {
@@ -478,7 +478,7 @@ bool ThrPJointFilter::MineGraph::build(const ThrPGeometry<2> &geometry, const Th
     return buildGraph(geometry, constraints, result, memoryLeft, visited, progress);
 }
 
-bool ThrPJointFilter::MineGraph::buildGraph(const ThrPGeometry<2> &geometry, const ThrPConstraints<2>::Result &constraints, Result &result, std::uint64_t &memoryLeft, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress) {
+bool ThrPJointFilter::MineGraph::buildGraph(const ThrPGeometry<2> &geometry, const ThrPConstraints::Result<2> &constraints, Result &result, std::uint64_t &memoryLeft, std::uint64_t &visited, ThrPObserver<std::uint64_t> progress) {
     constexpr int radius = windowRadius;
     const ThrPCells<2> *adjacent = geometry.adjacent;
     Workspace &workspace = getWorkspace();
@@ -594,7 +594,7 @@ bool ThrPJointFilter::MineGraph::buildGraph(const ThrPGeometry<2> &geometry, con
             equations[i] = {};
         }
         for (int e = 0; e < (int)constraints.equations.size; ++e) {
-            const ThrPConstraints<2>::Equation &equation = constraints.equations[e];
+            const ThrPConstraints::Equation<2> &equation = constraints.equations[e];
             demand[e] = equation.demand;
             int first = n, last = 0;
             for (int i = 0; i < n; ++i) {
@@ -680,7 +680,7 @@ bool ThrPJointFilter::MineGraph::buildGraph(const ThrPGeometry<2> &geometry, con
         if (!fixed.any()) return true;
 
         // 全体合法雷图都同值的格，只参与后续几何计算。
-        const ThrPConstraints<2>::Result reduced = ThrPConstraints<2>().reduce(constraints, fixed, newMines);
+        const ThrPConstraints::Result<2> reduced = ThrPConstraints().reduce(constraints, fixed, newMines);
         return buildGraph(geometry, reduced, result, memoryLeft, visited, progress);
     }
     return false;

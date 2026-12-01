@@ -8,37 +8,33 @@
 
 namespace mss {
 
-template <int Words> struct ThrPClickPlans {
+// 为单张雷图构造可复用的点击方案，并用它们查询余击和可行首招。
+struct ThrPClickPlans {
     static constexpr int overBudget = -1;
     enum class Coverage { Untried, Unavailable, RootOptimum, Complete };
 
-  private:
-    static constexpr int maxCenters = 64;
+    template <int Words> struct Pool {
+        // 清空方案，保留容量。此池的 Result 切片全部失效。
+        void clear();
 
-    struct Plan {
-        ThrPCells<Words> chords;
-        ThrPCells<Words> flags;
-        ThrPCells<Words> independent;
-        vectorPool<ThrPCells<Words>>::vector components;
-    };
-    using Plans = vectorPool<Plan>::vector;
+      private:
+        friend struct ThrPClickPlans;
+        struct Plan;
+        using Plans = typename vectorPool<Plan>::vector;
 
-  public:
-    struct Result {
-        Coverage coverage;
-        // 切片来自 Pool::regions，清空后失效。完整方案只有一段，根最优方案按独立区域存放。
-        vectorPool<Plans>::vector regions;
-    };
-
-    struct Pool {
         vectorPool<Plan> plans;
         vectorPool<ThrPCells<Words>> components;
         vectorPool<Plans> regions;
-
-        void clear();
     };
 
-    struct Estimate {
+    template <int Words> struct Result {
+        Coverage coverage;
+        // 切片来自配套的 Pool。完整方案只有一段，根最优方案按独立区域分段。
+        typename vectorPool<typename Pool<Words>::Plans>::vector regions;
+    };
+
+    template <int Words> struct Estimate {
+        static constexpr int maxCenters = 64;
         static constexpr std::uint16_t noChord = std::numeric_limits<std::uint16_t>::max();
 
         ThrPCells<Words> opens;
@@ -47,6 +43,7 @@ template <int Words> struct ThrPClickPlans {
         // 危险：estimate 只写 chordMask 置位数个代价，省去初始化尾部；按格号升序读取有效前缀。
         std::uint16_t chordCosts[maxCenters];
 
+        // cell 使用盘面格号，方案未包含该双击时返回 noChord。
         std::uint16_t chordCost(int cell) const {
             if (!chordMask.test(cell)) return noChord;
             const int word = cell / 64;
@@ -67,24 +64,27 @@ template <int Words> struct ThrPClickPlans {
         }
     };
 
-    Result build(const ThrPGeometry<Words> &geometry, const ThrPStrategyBoard<Words> &layout, const ThrPView<Words> &root, int optimum, int budget, Pool &pool);
-    // 仅查询完整方案，返回最少剩余点击；超过预算时返回 overBudget。
-    int minimum(const ThrPGeometry<Words> &geometry, const ThrPStrategyBoard<Words> &layout, const ThrPView<Words> &view, const Result &plans, const Pool &pool, int budget);
-    // optimum 是当前余击下界，到达下界时收集可用动作。
-    // reuseChordCosts 为 true 时保留 result 中同一局面已算的双击余击。
-    void estimate(const ThrPGeometry<Words> &geometry, const ThrPStrategyBoard<Words> &layout, const ThrPView<Words> &view, const Result &plans, const Pool &pool,
-                  int optimum, Estimate &result, bool reuseChordCosts = false);
+    // geometry、layout 和 root 描述同一张雷图，optimum 是 root 的最少余击，budget 为根部点击预算。
+    // 将方案追加到 pool。返回覆盖范围和切片，清池或销毁后失效；不能构造时返回 Unavailable。
+    template <int Words> Result<Words> build(const ThrPGeometry<Words> &geometry, const ThrPStrategyBoard<Words> &layout,
+                                             const ThrPView<Words> &root, int optimum, int budget, Pool<Words> &pool);
+    // plans 是同一雷图的完整方案，仍属于原 pool。返回 view 的最少余击，超过预算时返回 overBudget。
+    template <int Words> int minimum(const ThrPGeometry<Words> &geometry, const ThrPStrategyBoard<Words> &layout,
+                                     const ThrPView<Words> &view, const Result<Words> &plans, const Pool<Words> &pool, int budget);
+    // plans 必须可用并属于原 pool，optimum 为 view 的余击下界。
+    // 覆写在下界内可用的单开、双击及双击代价；reuseChordCosts 为真时借用 result 中同一局面已有的双击代价。
+    template <int Words> void estimate(const ThrPGeometry<Words> &geometry, const ThrPStrategyBoard<Words> &layout,
+                                      const ThrPView<Words> &view, const Result<Words> &plans, const Pool<Words> &pool,
+                                      int optimum, Estimate<Words> &result, bool reuseChordCosts = false);
 
   private:
-    struct Cost {
-        int clicks;
-        ThrPCells<Words> opens, chords;
-    };
-    struct Workspace;
-    Workspace &getWorkspace();
-    Cost measure(const Plan &plan, span<const ThrPCells<Words>> components, const ThrPCells<Words> &hidden, const ThrPCells<Words> &active,
-                 const ThrPCells<Words> &revealed, const ThrPCells<Words> &missing, const ThrPCells<Words> *adjacent);
-    ThrPCells<Words> activeChords(const ThrPCells<Words> &hidden, const ThrPCells<Words> *adjacent);
+    template <int Words> struct Cost;
+    template <int Words> struct Workspace;
+    template <int Words> Workspace<Words> &getWorkspace();
+    template <int Words> Cost<Words> measure(const typename Pool<Words>::Plan &plan, span<const ThrPCells<Words>> components,
+                                            const ThrPCells<Words> &hidden, const ThrPCells<Words> &active, const ThrPCells<Words> &revealed,
+                                            const ThrPCells<Words> &missing, const ThrPCells<Words> *adjacent);
+    template <int Words> ThrPCells<Words> activeChords(const ThrPCells<Words> &hidden, const ThrPCells<Words> *adjacent);
 };
 
 } // 命名空间 mss

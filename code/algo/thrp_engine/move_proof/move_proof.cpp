@@ -2,7 +2,7 @@
 
 namespace mss {
 
-template <int Words> ThrPMove ThrPMoveProof<Words>::prove(const ThrPGeometry<Words> &geometry, const ThrPView<Words> &view, const std::uint8_t *digits, const Facts &facts) {
+template <int Words> ThrPMove ThrPMoveProof::prove(const ThrPGeometry<Words> &geometry, const ThrPView<Words> &view, const std::uint8_t *digits, const Facts<Words> &facts) {
     const int cells = geometry.board.cells;
     const ThrPCells<Words> *adjacent = geometry.adjacent;
     const ThrPCells<Words> hidden = ThrPCells<Words>(cells) & ~(view.revealed | facts.mines);
@@ -94,8 +94,10 @@ template <int Words> ThrPMove ThrPMoveProof<Words>::prove(const ThrPGeometry<Wor
     return {};
 }
 
-template struct ThrPMoveProof<2>;
-template struct ThrPMoveProof<4>;
-template struct ThrPMoveProof<8>;
+template ThrPMove ThrPMoveProof::prove<2>(const ThrPGeometry<2> &, const ThrPView<2> &, const std::uint8_t *, const Facts<2> &);
+
+template ThrPMove ThrPMoveProof::prove<4>(const ThrPGeometry<4> &, const ThrPView<4> &, const std::uint8_t *, const Facts<4> &);
+
+template ThrPMove ThrPMoveProof::prove<8>(const ThrPGeometry<8> &, const ThrPView<8> &, const std::uint8_t *, const Facts<8> &);
 
 } // 命名空间 mss

@@ -11,26 +11,6 @@
 
 namespace mss {
 
-struct EffOpening::Cell {
-    // 零格记所属区，数字格记最后访问它的零区。
-    std::int16_t region;
-    std::int8_t digit, adjacentRegions, score;
-    bool independent;
-};
-
-struct EffOpening::Workspace {
-    vector<Cell> cells;
-    vector<std::uint8_t> priority, upper;
-    vector<char> revealed;
-    vectorPool<int> zeros, boundary;
-    vector<vectorPool<int>::vector> regions;
-};
-
-MSS_NOINLINE EffOpening::Workspace &EffOpening::getWorkspace() {
-    static thread_local Workspace workspace;
-    return workspace;
-}
-
 void EffOpening::prepare(int rows, int cols, Geometry &geometry) {
     const int count = rows * cols;
     vector<Geometry::Neighbors> &adjacent = geometry.adjacent;
@@ -52,6 +32,26 @@ void EffOpening::prepare(int rows, int cols, Geometry &geometry) {
             }
         }
     }
+}
+
+struct EffOpening::Cell {
+    // 零格记所属区，数字格记最后访问它的零区。
+    std::int16_t region;
+    std::int8_t digit, adjacentRegions, score;
+    bool independent;
+};
+
+struct EffOpening::Workspace {
+    vector<Cell> cells;
+    vector<std::uint8_t> priority, upper;
+    vector<char> revealed;
+    vectorPool<int> zeros, boundary;
+    vector<vectorPool<int>::vector> regions;
+};
+
+MSS_NOINLINE EffOpening::Workspace &EffOpening::getWorkspace() {
+    static thread_local Workspace workspace;
+    return workspace;
 }
 
 int EffOpening::build(const Grid<char> &mines, const Geometry &geometry, vector<Cell> &cells, vectorPool<int> &zeros,
@@ -168,8 +168,8 @@ void EffOpening::reveal(int index, const Geometry &geometry, const vector<Cell> 
 
 template <bool first>
 int EffOpening::simulate(const Geometry &geometry, const vector<Cell> &cells, const vectorPool<int> &boundary,
-                          const vector<vectorPool<int>::vector> &regions, int threeBV, int direction,
-                          vector<std::uint8_t> &priority, vector<std::uint8_t> &upper, vector<char> &revealed) {
+                         const vector<vectorPool<int>::vector> &regions, int threeBV, int direction,
+                         vector<std::uint8_t> &priority, vector<std::uint8_t> &upper, vector<char> &revealed) {
     const int count = geometry.adjacent.size;
     const vector<Geometry::Neighbors> &adjacent = geometry.adjacent;
     constexpr int blockSize = 128;
