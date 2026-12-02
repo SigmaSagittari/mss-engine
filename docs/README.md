@@ -1,21 +1,21 @@
 # 文档索引
 
-仓库入口是 `AGENTS.md`：范围、优先级、必读清单和授权都在那里，本页不重复。
+仓库总入口是 `AGENTS.md`，作用域、优先级、读取清单与授权规则均在该文件中维护。本页仅说明各文档的职责归属。
 
-本页只说明文档结构，也就是每条规则归谁管。
-
-| 内容 | 归属文档 |
+| 主题 | 归属文档 |
 | --- | --- |
-| 范围、优先级、必读清单、授权、分支与提交 | `AGENTS.md`（`../AGENTS.md`） |
-| 工作方法、审查、可靠性判断、回复格式 | `CODE_REVIEW_PROMPT.md`（`prompts/CODE_REVIEW_PROMPT.md`） |
-| C++ 写法、结构体初始化、算法模块六类结构、嵌套分类、文件组织与接口形式 | `style.md`（`prompts/style.md`） |
-| 实现中的可靠性与性能、领域与接口职责、UI / JS | `implementation.md`（`prompts/implementation.md`） |
-| 测试 | `test.md`（`prompts/test.md`） |
-| 运行、超时、benchmark、下载 | `operations.md`（`prompts/operations.md`） |
-| 待办 | [`TODO.md`](TODO.md) |
+| 作用域、优先级、读取清单、授权、分支与提交 | [`AGENTS.md`](../AGENTS.md) |
+| 工作方法、审查流程、可靠性判断、重构交付审计 | [`prompts/review.md`](prompts/review.md) |
+| C++ 硬规则：语法、初始化、内存与视图、回调、模块存储机制 | [`prompts/style.md`](prompts/style.md) |
+| C++ 软规则：最小接口、调用边界、头文件组织、命名空间、可读性与注释 | [`prompts/design.md`](prompts/design.md) |
+| 实现中的诊断终止、性能、领域职责、UI / JS 边界 | [`prompts/implementation.md`](prompts/implementation.md) |
+| 测试数据源、正确性判定、回归组织与真实盘面定义 | [`prompts/test.md`](prompts/test.md) |
+| 构建入口、临时目录、运行、硬超时、benchmark、下载与代理 | [`prompts/operations.md`](prompts/operations.md) |
+| 回复表达、表格规范与面向读者的注释写法 | [`prompts/writing.md`](prompts/writing.md) |
+| 待办事项 | [`TODO.md`](TODO.md) |
 
-## 写作约定
+## 维护约定
 
-- 一条规则只写在它的归属文档里，其他文档只引用。引用与归属文档不一致时，以归属文档为准，并把引用改回去。
-- 规则文档不写「当前已落地 / 尚未落地」的模块清单。模块状态以源码目录为准。
-- 修改规则后，检查本页的归属表和其他文档里的引用是否仍然成立。
+- 每条规则只写在归属文档中，其他文档只作引用；若引用与归属文档冲突，以归属文档为准并同步修正引用。
+- 规则文档不记录模块当前的落地进度，模块状态以源码目录为准。
+- 调整规则或文件名后，同步核对本页归属表及各文档内的交叉引用。
