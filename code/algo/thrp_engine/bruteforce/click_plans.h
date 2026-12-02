@@ -1,90 +1,100 @@
 #pragma once
 
-#include <limits>
+#include <algorithm>
 
-#include "algo/thrp_engine/bruteforce/strategy_type.h"
-#include "core/datastructure/span.h"
+#include "algo/thrp_engine/thrp_type.h"
 #include "core/datastructure/vector_pool.h"
 
-namespace mss {
+namespace mss::thrp {
 
-// 为单张雷图构造可复用的点击方案，并用它们查询余击和可行首招。
-struct ThrPClickPlans {
-    static constexpr int overBudget = -1;
-    enum class Coverage { Untried, Unavailable, RootOptimum, Complete };
+// 给定雷图上的点击方案。方案以需双击的中心为骨架，补齐单开及插拔旗的代价。
+struct ClickPlans {
+    static constexpr int maxCenters = 64; // 方案树用一个机器字编码候选双击中心。
 
     template <int Words> struct Pool {
-        // 清空方案，保留容量。此池的 Result 切片全部失效。
+        // 重置本轮方案，各 Result 的区域切片随之失效；保留已分配容量。
         void clear();
 
       private:
-        friend struct ThrPClickPlans;
+        friend struct ClickPlans;
         struct Plan;
-        using Plans = typename vectorPool<Plan>::vector;
-
+        using Region = typename vectorPool<Plan>::vector;
         vectorPool<Plan> plans;
-        vectorPool<ThrPCells<Words>> components;
-        vectorPool<Plans> regions;
+        vectorPool<Cells<Words>> components;
+        vectorPool<Region> regions;
     };
 
     template <int Words> struct Result {
+        enum class Coverage {
+            Untried,      // 还未为这张雷图构建根局面方案。
+            Unavailable,  // 特征或搜索规模超出建表能力，交给 DOM。
+            Complete,     // 枚举了根部预算内的所有方案，可求后续局面的精确余击。
+            RootOptimum   // 只覆盖根部逐盘最优方案，可用于判断招法能否保持根最优。
+        };
+
         Coverage coverage;
-        // 切片来自配套的 Pool。完整方案只有一段，根最优方案按独立区域分段。
-        typename vectorPool<typename Pool<Words>::Plans>::vector regions;
+
+        Result() : coverage(Coverage::Untried), regions{} {}
+        bool hasPlans() const { return coverage == Coverage::Complete || coverage == Coverage::RootOptimum; }
+
+      private:
+        friend struct ClickPlans;
+        vectorPool<typename Pool<Words>::Region>::vector regions;
     };
 
     template <int Words> struct Estimate {
-        static constexpr int maxCenters = 64;
-        static constexpr std::uint16_t noChord = std::numeric_limits<std::uint16_t>::max();
+        struct Bound {
+            int clicks; // 采用该招所需总余击的下界，含该招。
+            bool exact; // 下界可以达到。
+        };
 
-        ThrPCells<Words> opens;
-        ThrPCells<Words> bestChords;
-        ThrPCells<Words> chordMask;
-        // 危险：estimate 只写 chordMask 置位数个代价，省去初始化尾部；按格号升序读取有效前缀。
-        std::uint16_t chordCosts[maxCenters];
+        Cells<Words> opens, bestChords; // 能以单开或双击对应格起步并达到本次余击下界。
+        Cells<Words> chordMask; // 有双击代价的中心，包括无法达到本次下界的中心。
+        typename Result<Words>::Coverage coverage; // 无方案时只写 Unavailable，其余字段无效。
+        // 危险：为省去尾部初始化，estimate 首次按格号升序写入 chordMask 置位数个代价，只读有效前缀。
+        unsigned short chordCosts[maxCenters];
 
-        // cell 使用盘面格号，方案未包含该双击时返回 noChord。
-        std::uint16_t chordCost(int cell) const {
-            if (!chordMask.test(cell)) return noChord;
-            const int word = cell / 64;
-            const std::uint64_t lower = (std::uint64_t{1} << (cell % 64)) - 1;
-            int rank = CountBits()(chordMask.word(word) & lower);
-            if (word > 0) rank += CountBits()(chordMask.word(0));
-            if constexpr (Words >= 4) {
-                if (word > 1) rank += CountBits()(chordMask.word(1));
-                if (word > 2) rank += CountBits()(chordMask.word(2));
-            }
-            if constexpr (Words >= 8) {
-                if (word > 3) rank += CountBits()(chordMask.word(3));
-                if (word > 4) rank += CountBits()(chordMask.word(4));
-                if (word > 5) rank += CountBits()(chordMask.word(5));
-                if (word > 6) rank += CountBits()(chordMask.word(6));
-            }
-            return chordCosts[rank];
-        }
+        // remaining 是生成估计时的余击下界，rootMinimum 是根最少余击减去此后已付点击。
+        Bound bound(const Move &move, int remaining, int rootMinimum) const;
+
+      private:
+        Bound chordBound(const Move &move, int remaining, int rootMinimum) const;
     };
 
-    // geometry、layout 和 root 描述同一张雷图，optimum 是 root 的最少余击，budget 为根部点击预算。
-    // 将方案追加到 pool。返回覆盖范围和切片，清池或销毁后失效；不能构造时返回 Unavailable。
-    template <int Words> Result<Words> build(const ThrPGeometry<Words> &geometry, const ThrPStrategyBoard<Words> &layout,
-                                             const ThrPView<Words> &root, int optimum, int budget, Pool<Words> &pool);
-    // plans 是同一雷图的完整方案，仍属于原 pool。返回 view 的最少余击，超过预算时返回 overBudget。
-    template <int Words> int minimum(const ThrPGeometry<Words> &geometry, const ThrPStrategyBoard<Words> &layout,
-                                     const ThrPView<Words> &view, const Result<Words> &plans, const Pool<Words> &pool, int budget);
-    // plans 必须可用并属于原 pool，optimum 为 view 的余击下界。
-    // 覆写在下界内可用的单开、双击及双击代价；reuseChordCosts 为真时借用 result 中同一局面已有的双击代价。
-    template <int Words> void estimate(const ThrPGeometry<Words> &geometry, const ThrPStrategyBoard<Words> &layout,
-                                      const ThrPView<Words> &view, const Result<Words> &plans, const Pool<Words> &pool,
-                                      int optimum, Estimate<Words> &result, bool reuseChordCosts = false);
+    // optimum 是根局面的精确余击，budget 是从根起可付的余击。结果追加到 pool。
+    template <int Words>
+    Result<Words> build(const Board::Geometry<Words> &geometry, const KnownLayout<Words> &layout, const BoardState<Words> &root,
+                        int optimum, int budget, Pool<Words> &pool);
+    // plans 须为同一雷图的完整方案并仍属于原 pool。仅预算内有解时写 clicks。
+    template <int Words>
+    bool minimum(const Board::Geometry<Words> &geometry, const KnownLayout<Words> &layout, const BoardState<Words> &boardState,
+                 const Result<Words> &plans, const Pool<Words> &pool, int budget, int &clicks);
+    // plans 须可用且仍属于原 pool。已有同一观测的双击代价时，可保留代价，只更新能达到下界的首招。
+    template <int Words>
+    void estimate(const Board::Geometry<Words> &geometry, const KnownLayout<Words> &layout, const BoardState<Words> &boardState,
+                  const Result<Words> &plans, const Pool<Words> &pool, int remaining,
+                  Estimate<Words> &result, bool retainChordCosts);
 
   private:
-    template <int Words> struct Cost;
     template <int Words> struct Workspace;
     template <int Words> Workspace<Words> &getWorkspace();
-    template <int Words> Cost<Words> measure(const typename Pool<Words>::Plan &plan, span<const ThrPCells<Words>> components,
-                                            const ThrPCells<Words> &hidden, const ThrPCells<Words> &active, const ThrPCells<Words> &revealed,
-                                            const ThrPCells<Words> &missing, const ThrPCells<Words> *adjacent);
-    template <int Words> ThrPCells<Words> activeChords(const ThrPCells<Words> &hidden, const ThrPCells<Words> *adjacent);
+    template <int Words> struct Residual;
+    template <int Words> struct Sweep;
 };
 
-} // 命名空间 mss
+template <int Words>
+inline typename ClickPlans::Estimate<Words>::Bound ClickPlans::Estimate<Words>::bound(const Move &move, int remaining, int rootMinimum) const {
+    using Kind = Move::Kind;
+    using Coverage = typename Result<Words>::Coverage;
+    if (coverage == Coverage::Unavailable) return {remaining, false};
+    if (move.kind == Kind::Open) {
+        const bool optimal = opens.test(move.cell);
+        const int clicks = remaining + !optimal;
+        if (coverage == Coverage::Complete) return {clicks, true};
+        return {std::min(clicks, rootMinimum + 1), optimal};
+    }
+    if (move.kind == Kind::Chord || move.kind == Kind::OpenAndChord) return chordBound(move, remaining, rootMinimum);
+    return {remaining, false};
+}
+
+} // 命名空间 mss::thrp

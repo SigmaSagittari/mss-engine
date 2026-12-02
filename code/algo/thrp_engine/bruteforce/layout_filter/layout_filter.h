@@ -1,36 +1,36 @@
 #pragma once
 
-#include "algo/thrp_engine/thrp_type.h"
 #include "algo/probability_engine/basic/basic.h"
+#include "algo/thrp_engine/thrp_type.h"
 #include "core/datastructure/vector.h"
 
-namespace mss {
+#include <functional>
+
+namespace mss::thrp {
 
 // 枚举合法雷图并按最少余击筛出可达到目标 ThrP 的雷图。
-struct ThrPLayoutFilter {
-    struct Progress {
-        std::size_t analyzed;
-        std::size_t eligible;
-        std::size_t domCalls;
-        std::uint64_t nodes;
-    };
-
+struct LayoutFilter {
     template <int Words> struct Result {
-        vector<ThrPLayout<Words>> layouts;
-        std::size_t domCalls;
-        std::uint64_t nodes;
+        vector<Layout<Words>> layouts; // 依约束枚举顺序保存的达标雷图，由结果持有。
+        unsigned long long domCalls; // 本次精确 DOM 调用次数，口径同 LayoutStatistics。
+        unsigned long long nodes; // 本次联合筛选中间状态数，口径同 LayoutStatistics。
 
         Result() : domCalls(0), nodes(0) {}
     };
 
-    // board、basic、view 与 geometry 必须来自同一有解盘面，minThrPPercent 为正整数百分数。
-    // 覆写 result 中的可达标雷图、精确 DOM 调用数及联合筛选节点数。输入和进度回调借用至返回。
-    template <int Words> void select(const ThrPGeometry<Words> &geometry, const ObservedBoard::Result &board, const Basic::Result &basic,
-                                     const ThrPView<Words> &view, int spent, int minThrPPercent, std::uint64_t memoryBytes,
-                                     Result<Words> &result, ThrPObserver<Progress> progress = {});
+    // 门槛为正整数百分数，jointMemoryBytes 为联合筛选的内存字节上限。覆写 result。如果只按全盘安全格数计算也已达不到目标，则直接返回空结果。
+    // 联合筛选只在 9×9 且预算非零时尝试，完成前只更新节点数。其余情况按固定的枚举顺序逐盘筛选。
+    // 输入和回调借用至返回，回调中不能重入同 Words 的筛选。
+    template <int Words> void select(const Board::Geometry<Words> &geometry, const BoardState<Words> &boardState, int spent,
+                                     const ObservedBoard::Result &board, const Basic::Result &basic, int minThrPPercent, unsigned long long jointMemoryBytes,
+                                     Result<Words> &result, const std::function<void(const LayoutStatistics &)> &progress = {});
 
   private:
-    template <int Words> int threeBV(const ThrPGeometry<Words> &geometry, const ThrPCells<Words> &mines);
+    struct Constraints;
+    struct JointFilter;
+    template <int Words> struct Workspace;
+    template <int Words> Workspace<Words> &getWorkspace();
+    template <int Words> struct Enumeration;
 };
 
-} // 命名空间 mss
+} // 命名空间 mss::thrp

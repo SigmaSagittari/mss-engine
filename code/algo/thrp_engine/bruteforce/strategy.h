@@ -3,34 +3,48 @@
 #include "algo/thrp_engine/bruteforce/scoring.h"
 #include "core/datastructure/vector.h"
 #include "core/datastructure/vector_pool.h"
+#include "game/position.h"
 
-namespace mss {
+#include <functional>
 
-// 在已通过 ThrP 筛选的雷图上求解共享策略并评估首招。
-struct ThrPStrategy {
+namespace mss::thrp {
+
+// 筛出可达到目标 ThrP 的雷图，在这些雷图上求共享策略并评估首招。
+struct Strategy {
     struct Config {
-        ThrPScoring::Config scoring;
-        std::size_t queryLimit;
+        Scoring::Config scoring;
+        unsigned long long jointMemoryBytes; // 9×9 联合筛选允许的内存字节数，0 时逐盘筛选。
+        unsigned long long queryLimit; // 所有首招共享的首次余击查询上限，0 表示不允许新增查询。
+    };
+
+    struct Progress {
+        enum class Phase { Filtering, Search };
+        Phase phase;
+        LayoutStatistics filtered; // 搜索阶段沿用筛选结束时的统计。
+        unsigned long long queries; // 搜索阶段累计占用的首次余击查询数，筛选时为 0。
     };
 
     struct Result {
         struct Ratio {
+            // 逐盘最高 ThrP 的既约比，原分子为 3BV，原分母为已付点击加根最少余击。
             int numerator;
-            int denominator;
-            vectorPool<int>::vector won; // 来自所属 Result 的 winsByExtraClicks，从 0 次额外点击起计数。
-            int discarded;
-            int unsearched;
+            int denominator; // 零击结算时为 0。
+            // 来自所属 Result 的 winsByExtraClicks，第 i 项为比逐盘最少总击多付 i 击的达标局数。
+            // 结果被覆写、销毁或对应段被截断后失效。
+            vectorPool<int>::vector won;
+            int discarded; // 已纳入完成评估、但该策略未使其达标的摆法数。
+            int unsearched; // 尚未纳入完成评估的摆法数。
         };
 
         struct Evaluation {
-            ThrPMove move;
-            long double scoreSum; // 累计加权分。
-            std::size_t completed;
-            std::size_t won;
-            bool reachedUpperBound;
+            Move move;
+            long double scoreSum; // 最后一个已完成批次的评分总和，未除以摆法数。
+            int completed; // 最后一个已完成批次纳入的摆法数，含未达标者。
+            int won; // 其中按当前策略达标的摆法数。
+            bool reachedUpperBound; // 已达到搜索的评分上界，计算上界时可扣除互斥摆法的分数。中断时为假。
             vectorPool<Ratio>::vector distribution; // 来自所属 Result 的 distributions，重新求解或销毁后失效。
 
-            Evaluation(const ThrPMove &move)
+            Evaluation(const Move &move)
                 : move(move), scoreSum(0), completed(0), won(0), reachedUpperBound(false), distribution{} {}
         };
 
@@ -38,21 +52,30 @@ struct ThrPStrategy {
         vector<Evaluation> evaluations;
         vectorPool<Ratio> distributions;
         vectorPool<int> winsByExtraClicks;
-        std::size_t queries;
-        bool exhausted;
+        unsigned long long eligible; // 能达到门槛的雷图数。
+        unsigned long long domCalls; // 逐盘筛选中进入精确余击求解的次数。
+        unsigned long long nodes; // 联合筛选处理的中间状态数，改走逐盘时仍计入。
+        unsigned long long queries; // 各首招共享缓存中的首次余击查询次数，含直接记入的已知精确值。
+        bool exhausted; // 至少有一项评估因还需新查询且额度已用完而中断。
 
-        Result() : queries(0), exhausted(false) {}
+        Result() : eligible(0), domCalls(0), nodes(0), queries(0), exhausted(false) {}
     };
 
-    // layouts 与 geometry、root 属于同一盘面，余击从 root 起计。spent 是已付点击数，目标百分数须为正。
-    // requested 使用该盘面格号，非空时评估指定格的首招。空时搜索最优首招，fixed 非空时只评估这条已证首招。
-    // 输入和回调借用至返回；覆写 result，分布切片由 result 持有。预算耗尽时保留已完成结果并置 exhausted。
-    template <int Words> void solve(const ThrPGeometry<Words> &geometry, const vector<ThrPLayout<Words>> &layouts,
-                                    const ThrPView<Words> &root, int spent, const ThrPMove &fixed, const Config &config,
-                                    Result &result, ThrPObserver<std::size_t> progress = {}, span<const int> requested = {});
+    // position、geometry、boardState 对应同一有解局面，spent 为进入该局面前已付点击。
+    // requested 非空时评估指定格号上的各招；否则有 fixed 则只评估它，两者皆空时搜索选招。
+    // 额度用尽时保留已完成批次。输入和回调借用至返回，回调不可重入同位宽的搜索。
+    template <int Words> Result solve(const Position::State &position, const Board::Geometry<Words> &geometry,
+                                      const BoardState<Words> &boardState, int spent, const Move &fixed, const vector<int> &requested,
+                                      const Config &config, const std::function<void(const Progress &)> &progress = {});
 
   private:
-    template <int Words, typename Score> struct Solver;
+    template <int Words> struct Workspace;
+    template <int Words> Workspace<Words> &getWorkspace();
+    template <int Words, typename Score> struct Search;
+    template <int Words, typename Score>
+    void solveScored(const Board::Geometry<Words> &geometry, const BoardState<Words> &boardState, int spent,
+                     const vector<Layout<Words>> &layouts, const Move &fixed, const vector<int> &requested, const Config &config,
+                     const std::function<void(const unsigned long long &)> &progress, Result &result);
 };
 
-} // 命名空间 mss
+} // 命名空间 mss::thrp
