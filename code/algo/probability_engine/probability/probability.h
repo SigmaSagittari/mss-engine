@@ -62,6 +62,7 @@ struct Probability {
     // 按 totalMines 合并各块的摆法数，ID 约定与 analyze 相同。无解时返回 0。
     long double countWays(const vector<ShapeSolver::DistributionId> &distributionIds, int totalMines, Pool &results);
 
+    // 按各块雷数档后验概率，将结果投影到各实例的每个 Box 与 T 格的单格雷概率。
     // 复用 analyze 的 ID 向量与池。ID 按 structure.instanceIds 排列，末尾可带一项纯 T 分布。
     BoxResult projectBoxes(const Result &result, const vector<ShapeSolver::DistributionId> &distributionIds,
                            const Structure::Result &structure, Pool &results);
