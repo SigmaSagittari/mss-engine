@@ -1,730 +1,1571 @@
 #include "algo/thrp_engine/dom/dom.h"
 
 #include <algorithm>
+#include <bit>
+#include <compare>
 #include <cstring>
 #include <limits>
-#include <type_traits>
 
-#include "algo/thrp_engine/dom/frontier_solver.h"
+#include "core/assert.h"
 #include "core/compiler.h"
 #include "core/datastructure/bit_mask.h"
+#include "core/datastructure/flat_hashtable.h"
+#include "core/datastructure/span.h"
+#include "core/datastructure/vector.h"
+#include "core/datastructure/vector_pool.h"
 
-namespace mss::thrp_dom {
+namespace mss::thrp::dom {
 
-void ClickGraph::Scopes::clear() {
-    parts.size = 0;
-    values.data.size = 0;
+// 保存 DOM 前沿求解所用的候选双击及其覆盖关系。
+struct ClickGraph {
+    struct Scopes {
+        int size() const { return (int)ends.size; }
+        // 借用已追加区间，扩容、清空或销毁后失效。
+        span<const int> operator[](int index) const;
+        void clear() { ends.size = values.size = 0; }
+        // 复制一个区间，扩容时旧视图失效。
+        void append(span<const int> items);
+        // 覆写区间并去掉映射为负的候选。source 与本对象不重叠，order 列出互异原区间号，空时保留原顺序。
+        void remap(const Scopes &source, const vector<int> &inverse, span<const int> order = {});
+        // ranks 按原候选列出扫描名次，负值表示移除。delta 以扫描名次为下标累加起止事件。
+        void intervals(const vector<int> &ranks, vector<int> &delta) const;
+
+      private:
+        vector<int> values, ends;
+    };
+
+    vector<int> candidates; // 双击候选下标到盘面格号的映射，各段元素均为候选下标。
+    Scopes neighbors; // 第 i 段为候选 i 的相邻候选，可通过连续双击传播。
+    Scopes zeroScopes; // 每段为一个待开零区可触达的候选，已付种子存在时放在最后一段。
+    Scopes mineScopes; // 按雷格号升序，每段是需要这面旗的候选，已插旗时该段为空。
+    Scopes singleScopes; // 按格号升序，每段为一个未被零区覆盖的数字格可用的双击中心。
+    bool prepaidSeed; // 已揭双击中心合为一个零区种子，前沿初值计入这一击，结算时扣除。
+
+    ClickGraph() : prepaidSeed(false) {}
+    // 清空各段并保留容量，旧视图失效。
+    void clear();
+    // order 以新下标列出保留的原候选，inverse 写回原候选到新下标的映射，移除项为负值。source 与本图不重叠。
+    void remap(const ClickGraph &source, span<const int> order, vector<int> &inverse);
+    // 基本点击单位数，依次为零区、已付种子（若有）、独立数字格。
+    int baseClicks() const { return zeroScopes.size() + singleScopes.size(); }
+    // index 使用上述顺序。返回原区间的借用视图，有效期见 Scopes。
+    span<const int> baseScope(int index) const;
+};
+
+inline span<const int> ClickGraph::Scopes::operator[](int index) const {
+    const int begin = index ? ends[index - 1] : 0, count = ends[index] - begin;
+    return {count ? values.data + begin : nullptr, count};
+}
+
+inline span<const int> ClickGraph::baseScope(int index) const {
+    const int openings = zeroScopes.size();
+    return index < openings ? zeroScopes[index] : singleScopes[index - openings];
 }
 
 void ClickGraph::Scopes::append(span<const int> items) {
-    vectorPool<int>::vector part{values.data.size, (size_t)items.size};
-    values.data.resize(part.offset + part.count);
-    if (items.size) std::memcpy(values.data.data + part.offset, items.data, part.count * sizeof(int));
-    parts.push_back(part);
+    const int begin = values.size;
+    values.resize(begin + items.size);
+    if (items.size) std::memcpy(values.data + begin, items.data, items.size * sizeof(int));
+    ends.push_back(values.size);
 }
 
-} // 命名空间 mss::thrp_dom
+void ClickGraph::Scopes::remap(const Scopes &source, const vector<int> &inverse, span<const int> order) {
+    values.resize(source.values.size);
+    ends.resize(order.size ? order.size : source.size());
+    int used = 0;
+    for (int row = 0; row < size(); ++row) {
+        const int begin = used;
+        for (int id : source[order.size ? order[row] : row])
+            if (inverse[id] >= 0) values[used++] = inverse[id];
+        if (used > begin + 1) std::sort(values.data + begin, values.data + used);
+        ends[row] = used;
+    }
+    values.size = used;
+}
 
-namespace mss {
+void ClickGraph::Scopes::intervals(const vector<int> &ranks, vector<int> &delta) const {
+    for (int i = 0; i < size(); ++i) {
+        int first = std::numeric_limits<int>::max(), last = -1;
+        for (int center : (*this)[i]) {
+            const int rank = ranks[center];
+            if (rank < 0) continue;
+            first = std::min(first, rank);
+            last = std::max(last, rank);
+        }
+        if (first >= last) continue;
+        ++delta[first];
+        --delta[last];
+    }
+}
 
-using namespace thrp_dom;
+void ClickGraph::remap(const ClickGraph &source, span<const int> order, vector<int> &inverse) {
+    prepaidSeed = source.prepaidSeed;
+    inverse.resize(source.candidates.size);
+    std::fill_n(inverse.data, inverse.size, -1);
+    candidates.resize(order.size);
+    for (int id = 0; id < order.size; ++id) {
+        inverse[order[id]] = id;
+        candidates[id] = source.candidates[order[id]];
+    }
+    if (order.size) neighbors.remap(source.neighbors, inverse, order);
+    else neighbors.clear();
+    zeroScopes.remap(source.zeroScopes, inverse);
+    mineScopes.remap(source.mineScopes, inverse);
+    singleScopes.remap(source.singleScopes, inverse);
+}
 
-template <int Words> struct ThrPDom::Engine {
-private:
-    static constexpr int capacity = Words * 64;
-    static constexpr int flagCapacity = std::numeric_limits<std::uint16_t>::digits;
+void ClickGraph::clear() {
+    candidates.size = 0;
+    for (Scopes *scopes : {&neighbors, &zeroScopes, &mineScopes, &singleScopes}) scopes->clear();
+    prepaidSeed = false;
+}
 
-    struct BaseDescription {
-        enum class Kind { Zero, Single } kind;
-        int representative;
+// 在点击图的前沿上求覆盖剩余安全格的最小点击数。
+struct FrontierSolver {
+    // model 至少有一个候选，各段按扫掠后的候选下标升序排列，同一前沿最多 64 个活跃因子。
+    // budget 是扣除拔错旗费用后的非负余击。恰好用完也算求得，已付种子不再计费。
+    ThrPDom::Result minimum(const ClickGraph &model, int budget);
+
+  private:
+    struct Workspace;
+    Workspace &getWorkspace();
+    struct Schedule;
+    struct Step;
+    struct Dominance;
+    int prepare(const ClickGraph &model, Schedule &schedule);
+};
+
+struct FrontierSolver::Schedule {
+    enum { signatureCapacity = (Board::maxCells + 63) / 64 };
+
+    struct FactorLayer {
+        unsigned long long flagMember, baseMember, activeAfter, baseAfter;
+        int futureCredits;
     };
 
-    struct Model : ClickGraph {
-        uint8_t mines[capacity];
-        int8_t numbers[capacity];
-        int candidateIndex[capacity];
-        vector<int> mineCells;
-        vector<BaseDescription> baseDescriptions;
-        ClickGraph::Scopes zeros;
+    struct Contacts {
+        struct Opening { unsigned long long words[signatureCapacity]; int next; };
+        int firstContact[Board::maxCells], contactOrder[Board::maxCells], slot[Board::maxCells], slotLast[Board::maxCells];
+        unsigned long long compactFuture[Board::maxCells][signatureCapacity];
+        Opening openings[Board::maxCells];
+        int firstOpening[Board::maxCells], openingCount[Board::maxCells];
     };
 
-    using StateMask = ThrPCells<Words>;
+    FactorLayer layers[Board::maxCells];
+    Contacts contacts;
+};
 
-public:
-    Result evaluate(const ThrPBoard &board, const Model &model, const StateMask &shown, const StateMask &flags, int budget, int wrongFlags, bool partial) {
-        Workspace &workspace = getWorkspace();
-        if (!partial && board.mines <= flagCapacity && exceedsBudget(model, shown, flags, budget - wrongFlags)) return {overBudget, false};
-        ClickGraph &remaining = workspace.model.remaining;
-        ClickGraph (&reduced)[2] = workspace.model.reduced;
-        ClickGraph &ordered = workspace.model.ordered;
-        int paidSeed;
-        remainingModel(board, model, shown, flags, remaining, paidSeed);
-        const ClickGraph &input = reduce(remaining, reduced);
-        chooseOrder(board, input, ordered);
-        const int distance = FrontierSolver().compute(ordered, budget - wrongFlags + paidSeed);
-        return {distance < 0 ? overBudget : wrongFlags + distance - paidSeed, true};
-    }
+struct FrontierSolver::Workspace {
+    // 借用连通池内存，扩容或清空后失效。
+    using Signature = span<const unsigned long long>;
 
-    int closed(const Grid<char> &mines, int budget) {
-        Workspace &workspace = getWorkspace();
-        Model &model = workspace.model.layout;
-        const int rows = mines.rows(), cols = mines.cols(), cells = rows * cols;
-        const char *layout = mines[0];
-        int count = 0;
-        for (int cell = 0; cell < cells; ++cell) {
-            model.mines[cell] = layout[cell];
-            count += model.mines[cell];
-        }
-        const bool rebuild = workspace.build.rows != rows || workspace.build.cols != cols;
-        const ThrPBoard board(rows, cols, count, workspace.build.neighbors, rebuild);
-        workspace.build.rows = rows;
-        workspace.build.cols = cols;
-        build(board, {}, model);
-        return evaluate(board, model, {}, {}, budget, 0, false).clicks;
-    }
+    // 前沿两张表都只把条目编号放进探测表，完整键存于各自的连续条目数组。
+    struct FrontierIndex {
+        static constexpr mss::size_t vacant = -1;
+        vector<mss::size_t> slots; // 容量为 2 的幂。locate 返回匹配槽或空槽的下标。
 
-    Result observed(const ThrPGeometry<Words> &geometry, const StateMask &mines, const ThrPView<Words> &view, int budget) {
-        const int wrongFlags = (view.flags & ~mines).popcount();
-        if (wrongFlags > budget) return {overBudget, false};
-        const StateMask *neighbors = geometry.adjacent;
-        bool partial = false;
-        view.revealed.forEachSetBit([&](int cell) {
-            if (!(neighbors[cell] & mines).any() && (neighbors[cell] & ~view.revealed).any()) partial = true;
-        });
-        Workspace &workspace = getWorkspace();
-        Model &model = workspace.model.layout;
-        std::fill_n(model.mines, geometry.board.cells, 0);
-        mines.forEachSetBit([&](int cell) { model.mines[cell] = 1; });
-        // 错旗或人工修改会挡住展开。部分开零时直接按仍盖住的零格建立连通区。
-        build(geometry.board, partial ? view.revealed : StateMask{}, model);
-        return evaluate(geometry.board, model, view.revealed, view.flags, budget, wrongFlags, partial);
-    }
-
-    void build(const ThrPBoard &board, const StateMask &shown, Model &model) {
-        const int cells = board.cells;
-        const ThrPBoard::Neighbors *adjacent = board.neighbors;
-        Workspace &workspace = getWorkspace();
-        const uint8_t (&mineCells)[capacity] = model.mines;
-        model.zeros.clear();
-        model.mineCells.size = 0;
-        model.baseDescriptions.size = 0;
-        clearGraph(model);
-
-        bool (&unseen)[capacity] = workspace.build.unseen;
-        bool (&adjacentToZero)[capacity] = workspace.build.adjacentToZero;
-        for (int cell = 0; cell < cells; ++cell) {
-            int number = -1;
-            if (!mineCells[cell]) {
-                number = 0;
-                for (int other : adjacent[cell].items()) number += mineCells[other];
-            }
-            model.numbers[cell] = (int8_t)number;
-            unseen[cell] = number == 0 && !shown.test(cell);
-            adjacentToZero[cell] = false;
+        void reset(mss::size_t count) {
+            slots.resize(count);
+            std::fill_n(slots.data, count, vacant);
         }
 
-        int (&component)[capacity] = workspace.build.component;
-        int (&stack)[capacity] = workspace.build.stack;
-        for (int start = 0; start < cells; ++start) {
-            if (!unseen[start]) continue;
-            unseen[start] = false;
-            int top = 0, count = 0;
-            stack[top++] = start;
-            while (top) {
-                const int cell = stack[--top];
-                component[count++] = cell;
-                for (int other : adjacent[cell].items()) {
-                    if (!mineCells[other]) adjacentToZero[other] = true;
-                    if (unseen[other]) {
-                        unseen[other] = false;
-                        stack[top++] = other;
-                    }
-                }
-            }
-            // 每个零区从下标最小的格开始，因此生成顺序即为零区顺序。
-            std::sort(component, component + count);
-            model.zeros.append({component, count});
+        template <typename Matches> mss::size_t locate(unsigned long long hash, const Matches &matches) const {
+            const mss::size_t mask = slots.size - 1;
+            mss::size_t at = hash & mask;
+            while (slots[at] != vacant && !matches(slots[at])) at = (at + 1) & mask;
+            return at;
         }
+    };
 
-        for (int cell = 0; cell < cells; ++cell) {
-            if (model.numbers[cell] > 0) {
-                model.candidateIndex[cell] = (int)model.candidates.size;
-                model.candidates.push_back(cell);
-            } else model.candidateIndex[cell] = -1;
-            if (mineCells[cell]) model.mineCells.push_back(cell);
-        }
-
-        int (&scope)[capacity] = workspace.build.scope;
-        for (size_t i = 0; i < model.candidates.size; ++i) {
-            const int count = adjacentCandidates(model, adjacent[model.candidates[i]].items(), scope);
-            model.graph.append({scope, count});
-        }
-        for (int z = 0; z < model.zeros.size(); ++z) {
-            StateMask boundary{};
-            const span<const int> opening = model.zeros[z];
-            for (int zero : opening) {
-                for (int cell : adjacent[zero].items()) {
-                    const int id = model.candidateIndex[cell];
-                    if (id >= 0) boundary.set(id);
-                }
-            }
-            const int count = unpack(boundary, scope);
-            model.zeroScopes.append({scope, count});
-            model.baseScopes.append({scope, count});
-            model.baseDescriptions.push_back({BaseDescription::Kind::Zero, opening[0]});
-        }
-        for (size_t i = 0; i < model.mineCells.size; ++i) {
-            const int count = adjacentCandidates(model, adjacent[model.mineCells[i]].items(), scope);
-            model.mineScopes.append({scope, count});
-        }
-        for (int cell = 0; cell < cells; ++cell) {
-            if (model.numbers[cell] <= 0 || shown.test(cell) || adjacentToZero[cell]) continue;
-            const int count = adjacentCandidates(model, adjacent[cell].items(), scope);
-            scope[count] = model.candidateIndex[cell];
-            std::sort(scope, scope + count + 1);
-            model.baseScopes.append({scope, count + 1});
-            model.baseDescriptions.push_back({BaseDescription::Kind::Single, cell});
-        }
-    }
-
-    // 双击覆盖可能重复；给每个基本单元分配权，再按有限的插旗数放宽可用双击。
-    bool exceedsBudget(const Model &layout, const StateMask &shown, const StateMask &flags, int budget) {
-        constexpr int weight = 840;
-        Workspace &workspace = getWorkspace();
-        BoundUnit (&units)[capacity] = workspace.bound.units;
-        StateMask (&cover)[capacity] = workspace.bound.cover;
-        const int centerCount = (int)layout.candidates.size;
-        std::fill_n(cover, centerCount, StateMask{});
-        int unitCount = 0;
-        for (int id = 0; id < layout.baseScopes.size(); ++id) {
-            const BaseDescription &base = layout.baseDescriptions[id];
-            if (shown.test(base.representative)) continue;
-            const int own = base.kind == BaseDescription::Kind::Single ? layout.candidateIndex[base.representative] : -1;
-            const span<const int> centers = layout.baseScopes[id];
-            int count = 0;
-            for (int center : centers) {
-                if (center == own) continue;
-                cover[center].set(unitCount);
-                ++count;
-            }
-            units[unitCount++] = {centers, own, count, 0};
-        }
-        if (unitCount <= budget) return false;
-
-        int (&gain)[capacity] = workspace.bound.gain;
-        int (&weights)[capacity] = workspace.bound.weights;
-        std::uint16_t (&needed)[capacity] = workspace.bound.needed;
-        std::fill_n(needed, centerCount, 0);
-        for (int center = 0; center < centerCount; ++center) {
-            gain[center] = cover[center].popcount();
-            weights[center] = weight;
-        }
-        int flagCount = 0;
-        for (int id = 0; id < (int)layout.mineCells.size; ++id) {
-            if (flags.test(layout.mineCells[id])) continue;
-            const unsigned bit = 1U << flagCount++;
-            const span<const int> centers = layout.mineScopes[id];
-            int useful = 0;
-            for (int center : centers) useful += gain[center] > 0;
-            if (!useful) continue;
-            for (int center : centers) {
-                if (!gain[center]) continue;
-                weights[center] += weight / useful;
-                needed[center] |= bit;
-            }
-        }
-        int (&order)[capacity] = workspace.bound.order;
-        int (&left)[capacity] = workspace.bound.left;
-        for (int i = 0; i < unitCount; ++i) {
-            order[i] = i;
-            for (int center : units[i].centers)
-                if (center != units[i].own) units[i].overlap += gain[center] - 1;
-        }
-        for (int pass = 0; pass < 5; ++pass) {
-            if (pass == 1) std::reverse(order, order + unitCount);
-            if (pass >= 2)
-                std::sort(order, order + unitCount, [&](int a, int b) {
-                    const BoundUnit &x = units[a], &y = units[b];
-                    if (pass == 2 && x.overlap != y.overlap) return x.overlap < y.overlap;
-                    if (x.count != y.count) return x.count < y.count;
-                    if (x.overlap != y.overlap) return pass == 4 ? x.overlap > y.overlap : x.overlap < y.overlap;
-                    return a < b;
-                });
-            std::copy_n(weights, centerCount, left);
-            int total = 0;
-            for (int k = 0; k < unitCount; ++k) {
-                const BoundUnit &unit = units[order[k]];
-                int value = weight;
-                for (int center : unit.centers)
-                    if (center != unit.own) value = std::min(value, left[center]);
-                total += value;
-                if (total > budget * weight) return true;
-                for (int center : unit.centers)
-                    if (center != unit.own) left[center] -= value;
-            }
-        }
-
-        auto canCover = [&](int spare, unsigned removed, unsigned considered, int clicks) {
-            if (unitCount <= clicks) return true;
-            int bucket[9]{};
-            StateMask covered;
-            for (int center = 0; center < centerCount; ++center) {
-                if (gain[center] == 0 || (needed[center] & removed) || std::popcount(needed[center] & ~considered) > spare) continue;
-                covered |= cover[center];
-                ++bucket[gain[center]];
-            }
-            const int unionSize = covered.popcount();
-            int maximum = 0, chords = 0;
-            for (int adds = 8; adds > 1; --adds) {
-                for (int j = 0; j < bucket[adds] && maximum < unionSize; ++j) {
-                    maximum += adds;
-                    ++chords;
-                    if (unitCount + chords - std::min(maximum, unionSize) <= clicks) return true;
-                }
-            }
-            return false;
+    // 每层去重连通签名。空签名为 0。reset 之后旧编号和借用视图均失效。
+    struct ConnectivityPool {
+        struct Entry {
+            mss::size_t offset;
+            int length;
+            unsigned long long hash;
         };
-        for (int used = 0; used <= std::min(flagCount, budget); ++used) {
-            if (!canCover(used, 0, 0, budget - used)) continue;
-            int scores[flagCapacity]{};
-            for (int center = 0; center < centerCount; ++center) {
-                if (gain[center] < 2 || std::popcount(needed[center]) > used) continue;
-                for (unsigned bits = needed[center]; bits; bits &= bits - 1) scores[std::countr_zero(bits)] += gain[center] - 1;
+
+        FrontierIndex index;
+        vector<Entry> entries;
+        vector<unsigned long long> words;
+
+        Signature operator[](mss::size_t id) const {
+            const Entry &entry = entries[id];
+            return {words.data + entry.offset, entry.length};
+        }
+
+        void rehash(mss::size_t capacity) {
+            index.reset(capacity);
+            for (mss::size_t id = 0; id < (mss::size_t)entries.size; ++id)
+                index.slots[index.locate(entries[id].hash, [](mss::size_t) { return false; })] = id;
+        }
+
+        void reset(mss::size_t expected) {
+            entries.resize(expected);
+            entries.size = 0;
+            words.resize(1);
+            words[0] = 0;
+            // 空签名始终为 0，空区间仍有有效起点。
+            entries.push_back({0, 0, 0});
+            const decltype(index.slots.size) slots = std::max<mss::size_t>(16, expected * 2);
+            rehash(std::bit_ceil(slots));
+        }
+
+        mss::size_t internWord(span<unsigned long long> components) {
+            std::sort(components.begin(), components.end());
+            return intern({components.data, components.size});
+        }
+
+        mss::size_t intern(Signature signature) {
+            unsigned long long hash = signature.size;
+            for (unsigned long long word : signature) hash = splitmix64(hash ^ word);
+            mss::size_t slot = index.locate(hash, [&](mss::size_t id) {
+                const Entry &entry = entries[id];
+                return entry.hash == hash && entry.length == signature.size &&
+                    std::equal(signature.begin(), signature.end(), words.data + entry.offset);
+            });
+            if (index.slots[slot] != FrontierIndex::vacant) return index.slots[slot];
+            if (entries.size == index.slots.size / 2) {
+                rehash(index.slots.size * 2);
+                slot = index.locate(hash, [](mss::size_t) { return false; });
             }
-            unsigned selected = 0;
-            for (int j = 0; j < 2; ++j) {
-                int best = -1;
-                for (int i = 0; i < flagCount; ++i)
-                    if (scores[i] > 0 && (best < 0 || scores[i] > scores[best])) best = i;
-                if (best < 0) break;
-                selected |= 1U << best;
-                scores[best] = 0;
+            const mss::size_t id = entries.size;
+            const mss::size_t offset = words.size;
+            words.resize(words.size + signature.size);
+            std::copy_n(signature.data, signature.size, words.data + offset);
+            entries.push_back({offset, signature.size, hash});
+            index.slots[slot] = id;
+            return id;
+        }
+
+    };
+
+    using ProjectionBuffer = unsigned long long[Schedule::signatureCapacity * Board::maxCells];
+
+    struct ComponentProjection {
+        ProjectionBuffer &buffer;
+        int size, closed; // 已存的机器字数，以及不再接触前沿的分量数。
+    };
+
+    // 按当前中心的取舍推进连通签名。分量按等长字序列存放，slot 为负表示当前中心无前沿位。
+    template <int FixedWords> struct ContactProjection {
+        int words, word;
+        unsigned long long bit;
+        unsigned long long merged[Board::maxCells / 64];
+        ComponentProjection skip, take;
+        ContactProjection(int width, int slot, Signature future, ProjectionBuffer &skipped, ProjectionBuffer &selected)
+            : words(FixedWords ? FixedWords : width), word(slot < 0 ? 0 : slot / 64),
+              bit(slot < 0 ? 0 : 1ULL << (slot % 64)), skip{skipped, 0, 0}, take{selected, 0, 0} {
+            std::copy_n(future.begin(), words, merged);
+        }
+
+        // 两个输出缓冲在当前末尾均须至少留一个分量的空间。
+        void add(Signature component) {
+            const bool joins = (component[word] & bit) != 0;
+            unsigned long long occupied = 0;
+            for (int i = 0; i < words; ++i) {
+                const unsigned long long remaining = component[i] & ~(i == word ? bit : 0);
+                occupied |= remaining;
+                skip.buffer[skip.size + i] = remaining;
+                if (joins) merged[i] |= remaining;
+                else take.buffer[take.size + i] = remaining;
             }
-            if (!selected) return false;
-            for (unsigned flags = selected;; flags = (flags - 1) & selected) {
-                const int spare = used - std::popcount(flags);
-                if (spare >= 0 && spare <= flagCount - std::popcount(selected)
-                        && canCover(spare, selected ^ flags, selected, budget - used)) return false;
-                if (!flags) break;
+            if (occupied) skip.size += words;
+            else ++skip.closed;
+            if (!joins) {
+                if (occupied) take.size += words;
+                else ++take.closed;
             }
+        }
+
+        void finish() {
+            unsigned long long occupied = 0;
+            for (int i = 0; i < words; ++i) occupied |= merged[i];
+            if (!occupied) ++take.closed;
+            else {
+                std::copy_n(merged, words, take.buffer + take.size);
+                take.size += words;
+            }
+        }
+    };
+
+    struct FactorTable {
+        struct Entry {
+            unsigned long long hits;
+            mss::size_t connectivityId;
+            int cost;
+            bool alive;
+        };
+
+        vector<Entry> entries;
+        FrontierIndex index;
+        mss::size_t live;
+
+        FactorTable() : live(0) {}
+
+        // 每个入层状态最多生成两个后继，按上限一次建表。
+        void reset(mss::size_t expected) {
+            entries.size = live = 0;
+            entries.resize(expected);
+            entries.size = 0;
+            const decltype(index.slots.size) slots = expected + (expected + 2) / 3;
+            index.reset(std::bit_ceil(slots));
+        }
+
+        void add(mss::size_t id, unsigned long long hits, unsigned long long hash, int cost) {
+            const mss::size_t slot = index.locate(hash, [&](mss::size_t at) {
+                return entries[at].connectivityId == id && entries[at].hits == hits;
+            });
+            if (index.slots[slot] != FrontierIndex::vacant) {
+                Entry &entry = entries[index.slots[slot]];
+                entry.cost = std::min(entry.cost, cost);
+                return;
+            }
+            index.slots[slot] = entries.size;
+            entries.push_back({hits, id, cost, true});
+            ++live;
+        }
+
+        // 支配剪枝在插入结束后执行，下一层才重建索引。
+        void erase(Entry &entry) {
+            entry.alive = false;
+            --live;
+        }
+
+    };
+
+    Schedule schedule;
+    struct Connection {
+        struct Transition {
+            mss::size_t connectivityId;
+            int closed;
+            unsigned long long hashSeed;
+        };
+
+        Transition branch[2];
+        int penalty[2];
+        bool ready;
+    };
+
+    struct Factors {
+        struct Factor { int index, first, last; bool flag; };
+        Factor ranges[Board::maxCells];
+        int slotLast[64];
+    } factors;
+    struct Signatures {
+        // 分量来自不同的已选中心或零区，已付首开至多另占一个。
+        unsigned long long skipped[Schedule::signatureCapacity * Board::maxCells], selected[Schedule::signatureCapacity * Board::maxCells], canonical[Schedule::signatureCapacity * Board::maxCells];
+        int offsets[Board::maxCells];
+    } signatures;
+    FactorTable factorTables[2];
+    ConnectivityPool connectivityPools[2];
+    mss::vector<Connection> transitions;
+
+    struct Pruning {
+        struct Item {
+            mss::size_t entry; // 条目在当前前沿表中的下标。
+            int primary, quasiScore;
+            uint8_t baseHits;
+            uint8_t flagHits;
+            bool dominated;
+
+            bool keyBefore(const Item &other) const {
+                if (primary != other.primary) return primary < other.primary;
+                // cost = primary - baseHits。同代价时再优先多付旗的状态。
+                if (baseHits != other.baseHits) return baseHits > other.baseHits;
+                return flagHits > other.flagHits;
+            }
+        };
+        struct Bucket {
+            vectorPool<Item>::vector entries;
+            mss::size_t first, last, size; // 签名链用编号加一，零表示链尾或空桶。
+        };
+        struct State {
+            mss::size_t bucket, count; // 当前签名的分桶和去重前的状态数。
+            mss::size_t next;
+            vectorPool<mss::size_t>::vector survivors;
+            mss::size_t populationOffset;
+            unsigned long long contactPairs; // 相同分量中的接触位置对，仅作粗细关系的快速排除。
+            int components, minQuasi, minCost;
+        };
+
+        struct UnionSignature {
+            unsigned long long words[Schedule::signatureCapacity];
+            bool operator==(const UnionSignature &) const = default;
+        };
+        struct UnionHash {
+            unsigned long long operator()(const UnionSignature &reach) const {
+                unsigned long long hash = splitmix64(reach.words[0]);
+                for (int i = 1; i < Schedule::signatureCapacity; ++i)
+                    if (reach.words[i]) hash = splitmix64(hash ^ reach.words[i]);
+                return hash;
+            }
+        };
+
+        // 危险：复用匹配和分量比较的缓冲。仅当前签名占用的前缀有效，各入口先写入再使用。
+        struct {
+            int fineMatch[Board::maxCells];
+            bitMask<1> eligibleWord[64];
+            bitMask<Schedule::signatureCapacity> eligibleWide[Board::maxCells];
+            unsigned long long recovered[Schedule::signatureCapacity * Board::maxCells];
+        } components;
+        FlatHashTable<UnionSignature, mss::size_t, UnionHash> bucketByUnion;
+        vector<Bucket> buckets;
+        vector<State> states;
+        vectorPool<Item> cached;
+        vectorPool<mss::size_t> survivors;
+        vector<int> populations;
+        vector<mss::size_t> targets;
+    } pruning;
+};
+
+MSS_NOINLINE FrontierSolver::Workspace &FrontierSolver::getWorkspace() {
+    static thread_local Workspace workspace;
+    return workspace;
+}
+
+int FrontierSolver::prepare(const ClickGraph &model, Schedule &schedule) {
+    Workspace &workspace = getWorkspace();
+    {
+        using FactorLayer = Schedule::FactorLayer;
+        FactorLayer (&layers)[Board::maxCells] = schedule.layers;
+        Workspace::Factors::Factor (&ranges)[Board::maxCells] = workspace.factors.ranges;
+        int (&slotLast)[64] = workspace.factors.slotLast;
+        int count = 0, width = 0;
+        for (bool flag : {true, false}) {
+            const ClickGraph::Scopes &scopes = flag ? model.mineScopes : model.singleScopes;
+            for (int i = 0; i < scopes.size(); ++i) {
+                const span<const int> scope = scopes[i];
+                if (scope.size) ranges[count++] = {i, scope[0], scope[scope.size - 1], flag};
+            }
+        }
+        std::sort(ranges, ranges + count, [](const Workspace::Factors::Factor &a, const Workspace::Factors::Factor &b) {
+            if (a.first != b.first) return a.first < b.first;
+            if (a.last != b.last) return a.last < b.last;
+            if (a.flag != b.flag) return a.flag;
+            return a.index < b.index;
+        });
+
+        const int centers = model.candidates.size;
+        std::fill_n(layers, centers, FactorLayer{});
+        for (int i = 0; i < count; ++i) {
+            const Workspace::Factors::Factor &factor = ranges[i];
+            const bool flag = factor.flag;
+            const span<const int> scope = flag ? model.mineScopes[factor.index] : model.singleScopes[factor.index];
+            const int first = factor.first, last = factor.last;
+            int slot = 0;
+            while (slot < width && slotLast[slot] >= first) ++slot;
+            assert_(slot < 64, "DOM 活跃因子超过一个字");
+            if (slot == width) ++width;
+            slotLast[slot] = last;
+            const unsigned long long bit = 1ULL << slot;
+            for (int center : scope) (flag ? layers[center].flagMember : layers[center].baseMember) |= bit;
+            if (!flag) ++layers[first].futureCredits;
+            for (int center = first; center < last; ++center) {
+                layers[center].activeAfter |= bit;
+                if (!flag) layers[center].baseAfter |= bit;
+            }
+        }
+    }
+
+    using Contacts = Schedule::Contacts;
+    Contacts &contacts = schedule.contacts;
+    constexpr int signatureCapacity = Schedule::signatureCapacity;
+    const int q = model.candidates.size;
+    int (&firstContact)[Board::maxCells] = contacts.firstContact;
+    std::fill_n(firstContact, q, q);
+    for (int i = 0; i < q; ++i) {
+        for (int other : model.neighbors[i]) {
+            if (other <= i) continue;
+            firstContact[other] = std::min(firstContact[other], i);
+        }
+    }
+    for (int z = 0; z < model.zeroScopes.size(); ++z) {
+        const span<const int> scope = model.zeroScopes[z];
+        if (!scope.size) continue;
+        for (int candidate : scope) firstContact[candidate] = std::min(firstContact[candidate], scope[0]);
+    }
+    int (&contactOrder)[Board::maxCells] = contacts.contactOrder;
+    int (&connectivitySlot)[Board::maxCells] = contacts.slot;
+    int contactCount = 0;
+    for (int i = 0; i < q; ++i) {
+        if (firstContact[i] < q) contactOrder[contactCount++] = i;
+        else connectivitySlot[i] = -1;
+    }
+    std::sort(contactOrder, contactOrder + contactCount, [&](int a, int b) {
+        return firstContact[a] != firstContact[b] ? firstContact[a] < firstContact[b] : a < b;
+    });
+    int (&slotLast)[Board::maxCells] = contacts.slotLast;
+    int slotCount = 0;
+    for (int at = 0; at < contactCount; ++at) {
+        const int candidate = contactOrder[at];
+        int slot = 0;
+        while (slot < slotCount && slotLast[slot] >= firstContact[candidate]) ++slot;
+        if (slot == slotCount) ++slotCount;
+        slotLast[slot] = candidate;
+        connectivitySlot[candidate] = slot;
+    }
+    const int signatureWords = std::max(1, (slotCount + 63) / 64);
+    unsigned long long (&compactFuture)[Board::maxCells][signatureCapacity] = contacts.compactFuture;
+
+    for (int i = 0; i < q; ++i) {
+        std::fill_n(compactFuture[i], signatureWords, 0);
+        for (int other : model.neighbors[i]) {
+            if (other <= i) continue;
+            const int slot = connectivitySlot[other];
+            compactFuture[i][slot / 64] |= 1ULL << (slot % 64);
+        }
+    }
+
+    Contacts::Opening (&openings)[Board::maxCells] = contacts.openings;
+    int (&firstOpening)[Board::maxCells] = contacts.firstOpening;
+    int (&openingCount)[Board::maxCells] = contacts.openingCount;
+    std::fill_n(firstOpening, q, -1);
+    std::fill_n(openingCount, q, 0);
+    for (int z = model.zeroScopes.size() - 1; z >= 0; --z) {
+        const span<const int> scope = model.zeroScopes[z];
+        if (!scope.size) continue;
+        const int at = scope[0];
+        Contacts::Opening &entry = openings[z];
+        entry = {{}, firstOpening[at]};
+        // 零区内每个中心都接通该区剩余的中心，逆序累积一次即可。
+        for (int i = scope.size - 1; i >= 0; --i) {
+            const int candidate = scope[i];
+            for (int w = 0; w < signatureWords; ++w) compactFuture[candidate][w] |= entry.words[w];
+            const int slot = connectivitySlot[candidate];
+            entry.words[slot / 64] |= 1ULL << (slot % 64);
+        }
+        firstOpening[at] = z;
+        ++openingCount[at];
+    }
+    return signatureWords;
+}
+
+struct FrontierSolver::Dominance {
+    using FactorTable = Workspace::FactorTable;
+    using Signature = Workspace::Signature;
+    using ConnectivityPool = Workspace::ConnectivityPool;
+    using Item = Workspace::Pruning::Item;
+
+    bool coarsens(Signature coarse, Signature fine, int signatureWords);
+    bool exactQuotient(Signature coarse, Signature fine, int signatureWords);
+    void prune(FactorTable &table, unsigned long long baseMask, const ConnectivityPool &pool, int signatureWords);
+
+  private:
+    template <int MatchWords, int FixedWords, bool exact = false> bool containsComponents(Signature coarse, Signature fine, int words);
+    template <int Words> bool augment(span<const bitMask<Words>> eligible, span<int> match, int candidate, bitMask<Words> &seen);
+    bool contains(Signature outer, Signature inner) const;
+    template <int FixedWords> int mergePenaltyImpl(Signature a, Signature b, int runtimeWords, int limit);
+    int mergePenalty(Signature a, Signature b, int signatureWords, int limit);
+    bool penaltyAtMost(unsigned long long candidate, unsigned long long other, unsigned long long baseMask, int allowance);
+    struct TargetBounds { int cost, quasi; };
+    bool dominates(const Item &candidate, const Item &target, const vector<FactorTable::Entry> &entries, unsigned long long baseMask, int extraSeeds = 0);
+    TargetBounds filterTargets(vector<mss::size_t> &targets, const vector<Item> &items, const vector<FactorTable::Entry> &entries);
+};
+
+struct FrontierSolver::Step {
+    using FactorTable = Workspace::FactorTable;
+    using Signature = Workspace::Signature;
+    using ConnectivityPool = Workspace::ConnectivityPool;
+    using Entry = FactorTable::Entry;
+    using Connection = Workspace::Connection;
+    using ComponentProjection = Workspace::ComponentProjection;
+    static constexpr int noBound = std::numeric_limits<int>::max();
+
+    const Schedule::Contacts &contacts;
+    const Schedule::FactorLayer &factors;
+    int candidate, words, budget;
+    bool bounded;
+
+    template <int fixedWords>
+    Connection::Transition intern(ComponentProjection &part, ConnectivityPool &next, Workspace::Signatures &signatures) const {
+        const span<unsigned long long> data{part.buffer, part.size};
+        mss::size_t id;
+        if constexpr (fixedWords == 1) {
+            id = next.internWord(data);
+        } else {
+            int (&offsets)[Board::maxCells] = signatures.offsets;
+            unsigned long long (&ordered)[Schedule::signatureCapacity * Board::maxCells] = signatures.canonical;
+            const int components = part.size / words;
+            for (int i = 0; i < components; ++i) offsets[i] = i * words;
+            std::sort(offsets, offsets + components, [&](int a, int b) {
+                return std::lexicographical_compare(data.begin() + a, data.begin() + a + words, data.begin() + b, data.begin() + b + words);
+            });
+            for (int i = 0; i < components; ++i) std::copy_n(data.begin() + offsets[i], words, ordered + i * words);
+            id = next.intern({ordered, part.size});
+        }
+        return {id, part.closed, splitmix64(id)};
+    }
+
+    template <int fixedWords>
+    void extend(Signature before, ConnectivityPool &next, Connection &connection, Workspace::Signatures &signatures) const {
+        Workspace::ContactProjection<fixedWords> projection(words, contacts.slot[candidate], {contacts.compactFuture[candidate], words},
+            signatures.skipped, signatures.selected);
+        for (int offset = 0; offset < before.size; offset += projection.words) projection.add(before.subspan(offset, words));
+        for (int seed = contacts.firstOpening[candidate]; seed >= 0; seed = contacts.openings[seed].next)
+            projection.add({contacts.openings[seed].words, words});
+        projection.finish();
+        connection.branch[0] = intern<fixedWords>(projection.skip, next, signatures);
+        connection.branch[1] = intern<fixedWords>(projection.take, next, signatures);
+    }
+
+    bool sameContacts(Signature a, Signature b) const {
+        for (int word = 0; word < words; ++word) {
+            unsigned long long seenOnSkip = 0, seenOnTake = 0;
+            for (int i = word; i < a.size; i += words) seenOnSkip |= a[i];
+            for (int i = word; i < b.size; i += words) seenOnTake |= b[i];
+            if (seenOnSkip != seenOnTake) return false;
         }
         return true;
     }
 
-    void remainingModel(const ThrPBoard &board, const Model &model, const StateMask &shown, const StateMask &flags,
-                        ClickGraph &remaining, int &paidSeed) {
-        const ThrPBoard::Neighbors *adjacent = board.neighbors;
-        Workspace &workspace = getWorkspace();
-        int (&anchors)[capacity] = workspace.restriction.anchors;
-        int (&remap)[capacity] = workspace.restriction.remap;
-        bool (&keep)[capacity] = workspace.restriction.keep;
-        int anchorCount = 0;
-        for (int i = 0; i < (int)model.candidates.size; ++i) {
-            const int cell = model.candidates[i];
-            bool hasHiddenNeighbor = false;
-            for (int next : adjacent[cell].items()) {
-                if (!shown.test(next) && !model.mines[next]) {
-                    hasHiddenNeighbor = true;
+    void connectionAt(Signature before, ConnectivityPool &next, Connection &connection, Workspace::Signatures &signatures) const {
+        if (words == 1) extend<1>(before, next, connection, signatures);
+        else extend<0>(before, next, connection, signatures);
+        connection.ready = true;
+        const mss::size_t skipId = connection.branch[0].connectivityId, takeId = connection.branch[1].connectivityId;
+        int (&penalty)[2] = connection.penalty;
+        if (skipId == takeId) {
+            penalty[0] = penalty[1] = 0;
+            return;
+        }
+        penalty[0] = penalty[1] = noBound;
+        const Signature skip = next[skipId], take = next[takeId];
+        if (!sameContacts(skip, take)) return;
+
+        Dominance dominance;
+        if (dominance.coarsens(skip, take, words)) penalty[0] = 0;
+        else if (dominance.exactQuotient(take, skip, words)) penalty[0] = (skip.size - take.size) / words;
+        if (dominance.coarsens(take, skip, words)) penalty[1] = 0;
+        else if (dominance.exactQuotient(skip, take, words)) penalty[1] = (take.size - skip.size) / words;
+    }
+
+    void append(const Entry &entry, const Connection &connection, FactorTable &next) const {
+        const unsigned long long flags = factors.flagMember, bases = factors.baseMember;
+        const unsigned long long oldHits = entry.hits;
+        const unsigned long long paidFlags = flags & ~oldHits, gainedBases = bases & ~oldHits;
+        const unsigned long long active = factors.activeAfter;
+        const int extra = CountBits()(paidFlags) - CountBits()(gainedBases);
+        const Connection::Transition (&branch)[2] = connection.branch;
+        const int (&penalty)[2] = connection.penalty;
+        const int delta = 1 + branch[1].closed - branch[0].closed + extra;
+        int first = 0, last = 1;
+        // 只补偿后续还能改变的因子。两种分支等价时先保留跳过。
+        if (penalty[0] != noBound && delta >= penalty[0] + CountBits()(paidFlags & active)) last = 0;
+        else if (penalty[1] != noBound && -delta >= penalty[1] + CountBits()(gainedBases & active)) first = 1;
+        const int previous = entry.cost - contacts.openingCount[candidate];
+        for (int selected = first; selected <= last; ++selected) {
+            const unsigned long long hits = (oldHits | (selected ? flags | bases : 0)) & active;
+            const Connection::Transition &follow = branch[selected];
+            const int cost = previous + follow.closed + (selected ? 1 + extra : 0);
+            const int refund = factors.futureCredits + CountBits()(factors.baseAfter & ~hits);
+            if (bounded && cost - refund > budget) continue;
+            next.add(follow.connectivityId, hits, splitmix64(follow.hashSeed ^ hits), cost);
+        }
+    }
+
+    bool advance(FactorTable &current, const ConnectivityPool &pool, FactorTable &next, ConnectivityPool &nextPool) const {
+        Workspace &workspace = FrontierSolver().getWorkspace();
+        vector<Connection> &transitions = workspace.transitions;
+        Workspace::Signatures &signatures = workspace.signatures;
+        next.reset(current.live * 2 + 16);
+        nextPool.reset(pool.entries.size * 2 + 16);
+        transitions.resize(pool.entries.size);
+        for (mss::size_t id = 0; id < (mss::size_t)transitions.size; ++id) transitions[id].ready = false;
+        for (mss::size_t i = 0; i < (mss::size_t)current.entries.size; ++i) {
+            const Entry &entry = current.entries[i];
+            if (!entry.alive) continue;
+            const mss::size_t id = entry.connectivityId;
+            Connection &connection = transitions[id];
+            if (!connection.ready) connectionAt(pool[id], nextPool, connection, signatures);
+            append(entry, connection, next);
+        }
+        return next.live != 0;
+    }
+};
+
+// 比较未覆盖的编号格和已支付的旗，求两种因子状态的最大额外代价。
+bool FrontierSolver::Dominance::penaltyAtMost(unsigned long long candidate, unsigned long long other,
+                                      unsigned long long baseMask, int allowance) {
+    const unsigned long long candidateGood = candidate ^ baseMask;
+    const unsigned long long otherGood = other ^ baseMask;
+    return CountBits()(otherGood & ~candidateGood) <= allowance;
+}
+
+template <int Words>
+bool FrontierSolver::Dominance::augment(span<const bitMask<Words>> eligible, span<int> match, int candidate, bitMask<Words> &seen) {
+    for (bitMask<Words> choices = eligible[candidate] & ~seen; choices.any(); choices = eligible[candidate] & ~seen) {
+        const int fine = choices.firstSetBit();
+        seen.set(fine);
+        if (match[fine] < 0 || augment(eligible, match, match[fine], seen)) {
+            match[fine] = candidate;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool FrontierSolver::Dominance::contains(Signature outer, Signature inner) const {
+    for (int i = 0; i < outer.size; ++i)
+        if (inner[i] & ~outer[i]) return false;
+    return true;
+}
+
+// 粗划分要求每个粗分量匹配不同的细分量。精确合并还要求归属唯一，并集能还原粗分量。
+template <int MatchWords, int FixedWords, bool exact>
+bool FrontierSolver::Dominance::containsComponents(Signature coarse, Signature fine, int runtimeWords) {
+    const int words = FixedWords ? FixedWords : runtimeWords;
+    const int count = coarse.size / words, total = fine.size / words;
+    Workspace &workspace = FrontierSolver().getWorkspace();
+    const span<int> match{workspace.pruning.components.fineMatch, total};
+    const span<unsigned long long> recovered{workspace.pruning.components.recovered, coarse.size};
+    span<bitMask<MatchWords>> eligible;
+    if constexpr (MatchWords == 1) eligible = {workspace.pruning.components.eligibleWord, count};
+    else eligible = {workspace.pruning.components.eligibleWide, count};
+    if constexpr (exact) std::fill_n(recovered.begin(), coarse.size, 0);
+    else std::fill_n(eligible.begin(), count, bitMask<MatchWords>{});
+
+    for (int f = 0; f < total; ++f) {
+        const Signature component = fine.subspan(f * words, words);
+        int parent = count;
+        for (int c = 0; c < count; ++c) {
+            if (!contains(coarse.subspan(c * words, words), component)) continue;
+            if constexpr (exact) {
+                if (parent != count) return false;
+            } else eligible[c].set(f);
+            parent = c;
+        }
+        if (parent == count) return false;
+        if constexpr (exact)
+            for (int w = 0; w < words; ++w) recovered[parent * words + w] |= component[w];
+    }
+    if constexpr (exact) return std::equal(recovered.begin(), recovered.end(), coarse.begin());
+    std::fill_n(match.begin(), total, -1);
+    for (int c = 0; c < count; ++c) {
+        bitMask<MatchWords> seen;
+        if (!augment(span<const bitMask<MatchWords>>{eligible.data, count}, match, c, seen)) return false;
+    }
+    return true;
+}
+
+bool FrontierSolver::Dominance::coarsens(Signature coarse, Signature fine, int words) {
+    if (coarse.size > fine.size) return false;
+    if (!coarse.size) return !fine.size;
+    if (fine.size / words > 64) return containsComponents<Schedule::signatureCapacity, 0>(coarse, fine, words);
+    if (words == 1) return containsComponents<1, 1>(coarse, fine, 1);
+    return containsComponents<1, 0>(coarse, fine, words);
+}
+
+bool FrontierSolver::Dominance::exactQuotient(Signature coarse, Signature fine, int words) {
+    if (!coarse.size || coarse.size >= fine.size) return false;
+    // 两种签名的总可达集合相同。
+    if (coarse.size == words) return true;
+    return words == 1 ? containsComponents<1, 1, true>(coarse, fine, 1) : containsComponents<1, 0, true>(coarse, fine, words);
+}
+
+// 两侧总可达集合相同，沿重叠关系合并后得到共同的粗划分。A 比 B 最多多付 A 的分量数减共同分量数次起手点击。
+template <int FixedWords>
+int FrontierSolver::Dominance::mergePenaltyImpl(Signature a,
+                                      Signature b,
+                                      int runtimeWords, int maximumPenalty) {
+    const int words = FixedWords ? FixedWords : runtimeWords;
+    const int na = a.size / words;
+    const int nb = b.size / words;
+    if (na + nb > 128) return std::numeric_limits<int>::max();
+    // B 的连通组已覆盖所有接触位置，随后并入 A 时只会减少分量。
+    constexpr int capacity = 128;
+    constexpr int maxWords = Schedule::signatureCapacity;
+    unsigned long long joined[capacity * (FixedWords ? FixedWords : maxWords)];
+    int groups = 0;
+    constexpr int unreachable = std::numeric_limits<int>::max();
+    for (Signature signature : {b, a}) {
+        for (int offset = 0; offset < signature.size; offset += words) {
+            unsigned long long component[Schedule::signatureCapacity];
+            std::copy_n(signature.data + offset, words, component);
+            for (int i = 0; i < groups;) {
+                const span<unsigned long long> group{joined + i * words, words};
+                unsigned long long overlap = 0;
+                for (int w = 0; w < words; ++w) overlap |= component[w] & group[w];
+                if (!overlap) { ++i; continue; }
+                for (int w = 0; w < words; ++w) component[w] |= group[w];
+                --groups;
+                if (i < groups) std::copy_n(joined + groups * words, words, group.begin());
+            }
+            std::copy_n(component, words, joined + groups++ * words);
+        }
+        if (na - groups > maximumPenalty) return unreachable;
+        if (groups == 1) return na - 1;
+    }
+    return na - groups;
+}
+
+int FrontierSolver::Dominance::mergePenalty(Signature a,
+                                      Signature b,
+                                      int signatureWords,
+                                      int maximumPenalty) {
+    if (signatureWords == 1)
+        return mergePenaltyImpl<1>(a, b, 1, maximumPenalty);
+    return mergePenaltyImpl<0>(a, b, signatureWords, maximumPenalty);
+}
+
+bool FrontierSolver::Dominance::dominates(const Item &candidate, const Item &target, const vector<FactorTable::Entry> &entries, unsigned long long baseMask, int extraSeeds) {
+    const FactorTable::Entry &from = entries[candidate.entry], &to = entries[target.entry];
+    const int allowance = to.cost - from.cost - extraSeeds;
+    if (allowance < 0) return false;
+    // 因子数量差给出额外代价的下界，先据此排除不可支配的比较。
+    const int lowerBound =
+        std::max(0, target.flagHits - candidate.flagHits) +
+        std::max(0, candidate.baseHits - target.baseHits);
+    if (lowerBound > allowance) return false;
+    return penaltyAtMost(
+        from.hits, to.hits,
+        baseMask, allowance);
+}
+
+FrontierSolver::Dominance::TargetBounds FrontierSolver::Dominance::filterTargets(vector<mss::size_t> &liveTargets, const vector<Item> &items, const vector<FactorTable::Entry> &entries) {
+    TargetBounds bounds{std::numeric_limits<int>::min(), std::numeric_limits<int>::min()};
+    mss::size_t kept = 0;
+    for (mss::size_t i = 0; i < (mss::size_t)liveTargets.size; ++i) {
+        const mss::size_t id = liveTargets[i];
+        const Item &target = items[id];
+        if (target.dominated) continue;
+        liveTargets[kept++] = id;
+        bounds.cost = std::max(bounds.cost, entries[target.entry].cost);
+        bounds.quasi = std::max(bounds.quasi, target.quasiScore);
+    }
+    liveTargets.resize(kept);
+    return bounds;
+}
+
+void FrontierSolver::Dominance::prune(FactorTable &table, unsigned long long baseMask, const ConnectivityPool &pool, int words) {
+    if (table.live < 2) return;
+    using Pruning = Workspace::Pruning;
+    using Bucket = Pruning::Bucket;
+    using State = Workspace::Pruning::State;
+    using Reach = Workspace::Pruning::UnionSignature;
+    using ReachHash = Workspace::Pruning::UnionHash;
+    Workspace &workspace = FrontierSolver().getWorkspace();
+    const mss::size_t count = pool.entries.size;
+    vector<State> &states = workspace.pruning.states;
+    vector<Bucket> &buckets = workspace.pruning.buckets;
+    vectorPool<Item> &cached = workspace.pruning.cached;
+    vectorPool<mss::size_t> &survivors = workspace.pruning.survivors;
+    FlatHashTable<Reach, mss::size_t, ReachHash> &lookup = workspace.pruning.bucketByUnion;
+    states.resize(count);
+    std::fill_n(states.data, count, State{});
+    for (mss::size_t i = 0; i < (mss::size_t)table.entries.size; ++i)
+        if (table.entries[i].alive) ++states[table.entries[i].connectivityId].count;
+
+    // 按总可达集合分桶，预分配各桶的签名与状态，以及每个签名的存活状态段。
+    lookup.clear();
+    lookup.reserve(count);
+    buckets.size = 0;
+    mss::size_t survivorOffset = 0, populationCount = 0;
+    for (mss::size_t id = 0; id < count; ++id) {
+        State &state = states[id];
+        if (!state.count) continue;
+        const Signature signature = pool[id];
+        Reach reach{};
+        for (int i = 0; i < signature.size; i += words)
+            for (int w = 0; w < words; ++w) reach.words[w] |= signature[i + w];
+        mss::size_t &index = lookup[reach];
+        if (!index) {
+            buckets.push_back({});
+            index = buckets.size;
+        }
+        state.bucket = index - 1;
+        state.survivors.offset = survivorOffset;
+        survivorOffset += state.count;
+        state.components = signature.size / words;
+        state.populationOffset = populationCount;
+        populationCount += state.components;
+        Bucket &bucket = buckets[state.bucket];
+        if (bucket.last) states[bucket.last - 1].next = id + 1;
+        else bucket.first = id + 1;
+        bucket.last = id + 1;
+        ++bucket.size;
+        bucket.entries.count += state.count;
+    }
+    mss::size_t entryOffset = 0;
+    for (mss::size_t b = 0; b < (mss::size_t)buckets.size; ++b) {
+        Bucket &bucket = buckets[b];
+        bucket.entries.offset = entryOffset;
+        entryOffset += bucket.entries.count;
+        bucket.entries.count = 0;
+    }
+    cached.data.resize(table.live);
+    survivors.data.resize(table.live);
+    for (mss::size_t i = 0; i < (mss::size_t)table.entries.size; ++i) {
+        FactorTable::Entry &entry = table.entries[i];
+        if (!entry.alive) continue;
+        const int bases = CountBits()(entry.hits & baseMask), flags = CountBits()(entry.hits) - bases;
+        vectorPool<Item>::vector &part = buckets[states[entry.connectivityId].bucket].entries;
+        cached.data[part.offset + part.count++] = {i, entry.cost + bases, entry.cost + bases - flags,
+                                                    (uint8_t)bases, (uint8_t)flags, false};
+    }
+    // 先比较同签名状态，存活项保留分桶后的顺序。
+    for (mss::size_t b = 0; b < (mss::size_t)buckets.size; ++b) {
+        const vectorPool<Item>::vector part = buckets[b].entries;
+        std::sort(cached.span(part).begin(), cached.span(part).end(), [](const Item &a, const Item &b) { return a.keyBefore(b); });
+        for (mss::size_t i = part.offset, end = part.offset + part.count; i < end; ++i) {
+            Item &item = cached.data[i];
+            const FactorTable::Entry &entry = table.entries[item.entry];
+            State &state = states[entry.connectivityId];
+            for (mss::size_t prior : survivors.span(state.survivors)) {
+                if (!dominates(cached.data[prior], item, table.entries, baseMask)) continue;
+                item.dominated = true;
+                break;
+            }
+            if (item.dominated) continue;
+            vectorPool<mss::size_t>::vector &kept = state.survivors;
+            state.minCost = kept.count ? std::min(state.minCost, entry.cost) : entry.cost;
+            state.minQuasi = kept.count ? std::min(state.minQuasi, item.quasiScore) : item.quasiScore;
+            survivors.data[kept.offset + kept.count++] = i;
+        }
+    }
+
+    // 把分量大小排好，先以大小关系排除不可能的粗细配对。
+    vector<int> &populations = workspace.pruning.populations;
+    populations.resize(populationCount);
+    for (mss::size_t id = 0; id < count; ++id) {
+        State &state = states[id];
+        if (!state.components) continue;
+        const Signature signature = pool[id];
+        const span<int> at{populations.data + state.populationOffset, state.components};
+        if (words == 1 && buckets[state.bucket].size >= 64) {
+            for (unsigned long long component : signature)
+                for (unsigned long long rest = component; rest; rest &= rest - 1)
+                    state.contactPairs |= std::rotl(rest & (rest - 1), 17 * std::countr_zero(rest));
+        }
+        for (int i = 0; i < state.components; ++i) {
+            at[i] = 0;
+            for (int w = 0; w < words; ++w) at[i] += CountBits()(signature[i * words + w]);
+        }
+        if (state.components > 1) std::sort(at.begin(), at.end());
+    }
+
+    // 同一个总可达集合内，一次判断粗细关系或合并补偿。被支配的条目仍可作为比较依据。
+    vector<mss::size_t> &targets = workspace.pruning.targets;
+    for (mss::size_t id = 0; id < count; ++id) {
+        const State &fine = states[id];
+        if (!fine.survivors.count) continue;
+        const Bucket &bucket = buckets[fine.bucket];
+        if (bucket.size < 2) continue;
+        targets.resize(fine.survivors.count);
+        std::copy_n(survivors.data.data + fine.survivors.offset, targets.size, targets.data);
+        TargetBounds maximum = filterTargets(targets, cached.data, table.entries);
+        const Signature signature = pool[id];
+        const span<const int> small{populations.data + fine.populationOffset, fine.components};
+        for (mss::size_t link = bucket.first; link; link = states[link - 1].next) {
+            const mss::size_t priorId = link - 1;
+            if (priorId == id) continue;
+            const State &prior = states[priorId];
+            const mss::size_t from = prior.survivors.offset, end = from + prior.survivors.count;
+            const Item &lowest = cached.data[survivors.data[from]], &highest = cached.data[targets[targets.size - 1]];
+            const int first = lowest.primary, last = highest.primary;
+            if (first > last || prior.minCost > maximum.cost || prior.minQuasi > maximum.quasi) continue;
+            const Signature other = pool[priorId];
+            bool coarser = false;
+            if (prior.components && prior.components <= fine.components && !(fine.contactPairs & ~prior.contactPairs) &&
+                !highest.keyBefore(lowest)) {
+                const span<const int> large{populations.data + prior.populationOffset, prior.components};
+                int i = 0;
+                if (small[fine.components - 1] <= large[prior.components - 1])
+                    while (i < prior.components && small[i] <= large[i]) ++i;
+                coarser = i == prior.components && (i == 1 || coarsens(other, signature, words));
+            }
+            int extra = 0;
+            if (!coarser) {
+                // 非零补偿要求更低的成本，避免循环删除。先用现存目标的上界约束合并。
+                const int limit = std::min({maximum.cost - prior.minCost, maximum.quasi - prior.minQuasi, last - first});
+                extra = std::max(1, prior.components - fine.components);
+                if (extra > limit) continue;
+                if (!exactQuotient(signature, other, words)) {
+                    extra = mergePenalty(other, signature, words, limit);
+                    if (extra <= 0 || extra == std::numeric_limits<int>::max() || extra > limit) continue;
+                }
+            }
+            mss::size_t eligible = from;
+            bool removed = false;
+            for (mss::size_t i = 0; i < (mss::size_t)targets.size; ++i) {
+                Item &target = cached.data[targets[i]];
+                // 按目标主键顺序推进前缀。补偿为零时保留原有的同价先后。
+                while (eligible != end) {
+                    const Item &item = cached.data[survivors.data[eligible]];
+                    if (extra ? item.primary + extra > target.primary : target.keyBefore(item)) break;
+                    ++eligible;
+                }
+                for (mss::size_t p = from; p != eligible; ++p) {
+                    if (!dominates(cached.data[survivors.data[p]], target, table.entries, baseMask, extra)) continue;
+                    target.dominated = removed = true;
                     break;
                 }
             }
-            keep[i] = hasHiddenNeighbor;
-            if (hasHiddenNeighbor && shown.test(cell)) anchors[anchorCount++] = i;
+            if (!removed) continue;
+            maximum = filterTargets(targets, cached.data, table.entries);
+            if (!targets.size) break;
         }
-        restrictCandidates(model, keep, remap, remaining);
-        const auto addOpening = [&](span<const int> scope) {
-            appendRestricted(remaining.zeroScopes, scope, remap);
-            remaining.baseScopes.append(remaining.zeroScopes[remaining.zeroScopes.size() - 1]);
+    }
+    for (mss::size_t i = 0; i < (mss::size_t)cached.data.size; ++i)
+        if (cached.data[i].dominated) table.erase(table.entries[cached.data[i].entry]);
+}
+
+ThrPDom::Result FrontierSolver::minimum(const ClickGraph &model, int budget) {
+    using Outcome = ThrPDom::Result::Outcome;
+    const int seed = model.prepaidSeed;
+    budget += seed;
+    const int initial = model.baseClicks();
+    const int count = model.candidates.size;
+    Workspace &workspace = getWorkspace();
+    using FactorTable = Workspace::FactorTable;
+    const int words = prepare(model, workspace.schedule);
+    Schedule::FactorLayer (&factors)[Board::maxCells] = workspace.schedule.layers;
+    const Schedule::Contacts &contacts = workspace.schedule.contacts;
+    for (int i = count - 1, later = 0; i >= 0; --i) {
+        const int introduced = factors[i].futureCredits + contacts.openingCount[i];
+        factors[i].futureCredits = later;
+        later += introduced;
+    }
+
+    FactorTable (&layers)[2] = workspace.factorTables;
+    Workspace::ConnectivityPool (&pools)[2] = workspace.connectivityPools;
+    layers[0].reset(16);
+    layers[0].add(0, 0, splitmix64(splitmix64(0)), initial);
+    pools[0].reset(0);
+    Dominance dominance;
+    for (int i = 0; i < count; ++i) {
+        const int current = i & 1, next = 1 - current;
+        const Step step{.contacts = contacts, .factors = factors[i], .candidate = i, .words = words,
+                        .budget = budget, .bounded = budget < initial};
+        if (!step.advance(layers[current], pools[current], layers[next], pools[next])) return {Outcome::OverBudget, 0};
+        if (i % 2 == 1 || i + 1 == count) dominance.prune(layers[next], factors[i].baseAfter, pools[next], words);
+    }
+
+    const FactorTable &final = layers[count & 1];
+    for (mss::size_t i = 0; i < (mss::size_t)final.entries.size; ++i) {
+        const FactorTable::Entry &entry = final.entries[i];
+        if (!entry.alive || entry.connectivityId || entry.hits) continue;
+        if (entry.cost > budget) return {Outcome::OverBudget, 0};
+        return {Outcome::Found, entry.cost - seed};
+    }
+    assert_(false, "DOM 前沿缺少终止状态");
+    return {Outcome::OverBudget, 0};
+}
+
+} // 命名空间 mss::thrp::dom
+
+namespace mss {
+
+template <int Words> struct ThrPDom::Workspace {
+    static constexpr int capacity = Words * 64;
+    thrp::dom::ClickGraph graph, ordered;
+
+    // 危险：建图只写本次存活的候选下标、当前零区栈和实际生成的基本单元。
+    struct {
+        int candidateId[capacity];
+        int stack[capacity], scope[capacity], owners[capacity];
+    } build;
+
+    struct Bound {
+        struct Unit {
+            thrp::Cells<Words> covers; // 替代这次单开的双击中心。
+            int breadth, overlap;
         };
-        for (int i = 0; i < model.zeros.size(); ++i)
-            if (!shown.test(model.zeros[i][0])) addOpening(model.zeroScopes[i]);
-        paidSeed = anchorCount > 0;
-        if (paidSeed) addOpening({anchors, anchorCount});
-        for (int i = model.zeros.size(); i < model.baseScopes.size(); ++i)
-            if (!shown.test(model.baseDescriptions[i].representative)) appendRestricted(remaining.baseScopes, model.baseScopes[i], remap);
-        for (int i = 0; i < (int)model.mineCells.size; ++i) {
-            if (flags.test(model.mineCells[i])) remaining.mineScopes.append({});
-            else appendRestricted(remaining.mineScopes, model.mineScopes[i], remap);
+
+        // 危险：避免为每盘初始化用不到的槽。rejects 先填剩余基本单元和存活候选对应的前缀。
+        Unit units[capacity];
+        struct Cover {
+            thrp::Cells<Words> units;
+            int gain, weight, left;
+            unsigned int flags;
+        } covers[capacity];
+        int order[capacity];
+    } bound;
+
+    struct Center {
+        thrp::Cells<Words> contacts, bases, flags;
+        int privateFlags;
+    };
+    Center relation[capacity];
+
+    struct {
+        vector<int> rank, contactDelta, factorDelta;
+        int order[capacity], best[capacity], byRank[capacity];
+        int row[capacity], col[capacity];
+    } sweep;
+};
+
+template <int Words> MSS_NOINLINE ThrPDom::Workspace<Words> &ThrPDom::getWorkspace() {
+    static thread_local Workspace<Words> workspace;
+    return workspace;
+}
+
+template <int Words> struct ThrPDom::GraphBuilder {
+    using ClickGraph = thrp::dom::ClickGraph;
+    using Cells = thrp::Cells<Words>;
+    static constexpr int noCandidate = -1;
+
+    const thrp::Board &board;
+    const Cells &mines;
+    const thrp::BoardState<Words> &boardState;
+
+    int writeIds(const Cells &cells, span<const int> candidateId, span<int> ids) const {
+        int used = 0;
+        cells.forEachSetBit([&](int cell) {
+            if (candidateId[cell] >= 0) ids[used++] = candidateId[cell];
+        });
+        return used;
+    }
+
+    int adjacentIds(const thrp::Board::Neighbors &near, span<const int> candidateId, span<int> ids) const {
+        int used = 0;
+        for (int i = 0, end = near.count; i < end; ++i) {
+            const int next = near.cells[i];
+            if (candidateId[next] >= 0) ids[used++] = candidateId[next];
         }
+        return used;
     }
 
-    const ClickGraph &reduce(const ClickGraph &original, ClickGraph (&models)[2]) {
-        Workspace &workspace = getWorkspace();
-        Relations &relations = workspace.reduction.relations;
-        bool (&keep)[capacity] = workspace.restriction.keep;
-        int (&remap)[capacity] = workspace.restriction.remap;
-        const ClickGraph *current = &original;
-        int next = 0;
-        for (;;) {
-            const ClickGraph &model = *current;
-            const int q = (int)model.candidates.size;
-            calculateRelations(model, relations);
-            std::fill_n(keep, q, true);
-            int removed = 0;
-            for (int victim = 0; victim < q; ++victim) {
-                relations.propagation[victim].forEachSetBit([&](int replacement) {
-                    if (keep[victim] && keep[replacement] && swapDominated(relations, victim, replacement)) {
-                        keep[victim] = false;
-                        ++removed;
-                    }
-                });
-            }
-            if (!removed) {
-                if (!removeLeftClickDominated(model, relations, keep)) return model;
-            }
-            // 删除保持替代关系，或只缩小邻域，批内其余删除仍有效。
-            ClickGraph &output = models[next];
-            restrictCandidates(model, keep, remap, output);
-            restrictScopes(model.zeroScopes, remap, output.zeroScopes);
-            restrictScopes(model.mineScopes, remap, output.mineScopes);
-            restrictScopes(model.baseScopes, remap, output.baseScopes);
-            current = &output;
-            next ^= 1;
-        }
-    }
+    bool build(ClickGraph &graph, span<int> owners, span<int> candidateId, span<int> stack, span<int> scope) const {
+        graph.clear();
+        const span<const int> candidateIds{candidateId.data, candidateId.size};
+        const span<const thrp::Board::Neighbors> neighbors{board.neighbors().data, board.cells};
 
-    // 单行或单列扫掠沿用参考版的评分和并列顺序。
-    int sweepRank(const ThrPBoard &board, int cell, int sweep) {
-        const int row = cell / board.cols;
-        const int col = cell % board.cols;
-        const int line = sweep < 2 ? col : row;
-        const int along = sweep < 2 ? row : col;
-        const int lines = sweep < 2 ? board.cols : board.rows;
-        const int length = sweep < 2 ? board.rows : board.cols;
-        return ((sweep & 1) ? lines - 1 - line : line) * length + along;
-    }
+        const Cells safe = Cells(board.cells) & ~mines;
+        const Cells hidden = safe & ~boardState.revealed;
+        Cells numbered;
+        mines.forEachSetBit([&](int mine) {
+            const thrp::Board::Neighbors &near = neighbors[mine];
+            for (int i = 0, end = near.count; i < end; ++i) numbered.set(near.cells[i]);
+        });
+        numbered &= safe;
+        const Cells zeros = safe & ~numbered;
+        std::fill_n(candidateId.begin(), board.cells, noCandidate);
+        graph.candidates.resize(numbered.popcount());
+        int used = 0;
+        numbered.forEachSetBit([&](int cell) {
+            const thrp::Board::Neighbors &near = neighbors[cell];
+            for (int i = 0, end = near.count; i < end; ++i) {
+                if (!hidden.test(near.cells[i])) continue;
+                candidateId[cell] = used;
+                graph.candidates[used++] = cell;
+                break;
+            }
+        });
+        graph.candidates.size = used;
+        for (int i = 0; i < used; ++i)
+            graph.neighbors.append({scope.data, adjacentIds(neighbors[graph.candidates[i]], candidateIds, scope)});
 
-    void chooseOrder(const ThrPBoard &board, const ClickGraph &model, ClickGraph &output) {
-        Workspace &workspace = getWorkspace();
-        const int q = (int)model.candidates.size;
-        int (&bestOrder)[capacity] = workspace.order.bestOrder;
-        int (&byRank)[capacity] = workspace.order.byRank;
-        int (&order)[capacity] = workspace.order.order;
-        int (&inverse)[capacity] = workspace.order.inverse;
-        int (&graphDelta)[capacity] = workspace.order.graphDelta;
-        int (&factorDelta)[capacity] = workspace.order.factorDelta;
-        struct Score {
-            int weightedWidth;
-            int totalWidth;
-            uint64_t work;
-            bool operator<(const Score &other) const {
-                if (weightedWidth != other.weightedWidth) return weightedWidth < other.weightedWidth;
-                if (totalWidth != other.totalWidth) return totalWidth < other.totalWidth;
-                return work < other.work;
+        // 零区按其中最小格号排序。只在仍盖住的零格之间传播，直接保留边界。
+        Cells pending = zeros, borders;
+        bool partial = false;
+        while (pending.any()) {
+            const int first = pending.firstSetBit();
+            pending.reset(first);
+            if (boardState.revealed.test(first)) {
+                const thrp::Board::Neighbors &near = neighbors[first];
+                for (int i = 0, end = near.count; i < end; ++i) partial |= hidden.test(near.cells[i]);
+                continue;
             }
-        };
-        // 因子各占一个棋盘格，其覆盖中心与它的扫掠排名相差至多线长加一。
-        // 最短边至多 22 格，所以同时活跃的因子至多 47 个。窄盘沿用原来的扫掠次序。
-        const int width = std::max(64 / 3, std::min(board.rows, board.cols));
-        const int firstSweep = board.rows <= width ? 0 : 2;
-        const int sweepEnd = board.cols <= width ? 4 : 2;
-        auto measure = [&](int sweep) {
-            std::fill_n(byRank, board.cells, -1);
-            for (int i = 0; i < q; ++i) byRank[sweepRank(board, model.candidates[i], sweep)] = i;
-            int n = 0;
-            for (int i = 0; i < board.cells; ++i) {
-                const int old = byRank[i];
-                if (old < 0) continue;
-                inverse[old] = n;
-                order[n++] = old;
-            }
-            std::fill_n(graphDelta, q, 0);
-            std::fill_n(factorDelta, q, 0);
-            for (int i = 0; i < q; ++i) {
-                int last = inverse[i];
-                for (int other : model.graph[i]) last = std::max(last, inverse[other]);
-                ++graphDelta[inverse[i]];
-                --graphDelta[last];
-            }
-            const auto addScope = [&](span<const int> scope, int *delta) {
-                int first = q, last = -1;
-                for (int candidate : scope) {
-                    first = std::min(first, inverse[candidate]);
-                    last = std::max(last, inverse[candidate]);
+            Cells boundary;
+            stack[0] = first;
+            int queued = 1;
+            while (queued) {
+                const thrp::Board::Neighbors &near = neighbors[stack[--queued]];
+                for (int i = 0, end = near.count; i < end; ++i) {
+                    const int next = near.cells[i];
+                    if (numbered.test(next)) boundary.set(next);
+                    if (!pending.test(next) || !hidden.test(next)) continue;
+                    pending.reset(next);
+                    stack[queued++] = next;
                 }
-                if (first < last) {
-                    ++delta[first];
-                    --delta[last];
-                }
-            };
-            for (int i = 0; i < model.zeroScopes.size(); ++i) addScope(model.zeroScopes[i], graphDelta);
-            for (int i = 0; i < model.mineScopes.size(); ++i) addScope(model.mineScopes[i], factorDelta);
-            for (int i = model.zeroScopes.size(); i < model.baseScopes.size(); ++i)
-                addScope(model.baseScopes[i], factorDelta);
-            int graph = 0, factors = 0, maxGraph = 0, maxTotal = 0;
-            uint64_t work = 0;
-            for (int i = 0; i + 1 < q; ++i) {
-                graph += graphDelta[i];
-                factors += factorDelta[i];
-                maxGraph = std::max(maxGraph, graph);
-                maxTotal = std::max(maxTotal, graph + factors);
-                const uint64_t step = uint64_t{1} << std::min(graph + factors, 60);
-                work = std::min(work, std::numeric_limits<uint64_t>::max() - step) + step;
             }
-            return Score{maxTotal + maxGraph, maxTotal, work};
-        };
-        Score best = measure(firstSweep);
-        std::copy_n(order, q, bestOrder);
-        for (int sweep = firstSweep + 1; sweep < sweepEnd; ++sweep) {
-            const Score score = measure(sweep);
-            if (!(score < best)) continue;
-            best = score;
-            std::copy_n(order, q, bestOrder);
+            owners[graph.baseClicks()] = noCandidate;
+            graph.zeroScopes.append({scope.data, writeIds(boundary, candidateIds, scope)});
+            borders |= boundary;
         }
-        orderModel(model, bestOrder, output);
+
+        const int anchors = writeIds(boardState.revealed, candidateIds, scope);
+        if (anchors) {
+            graph.prepaidSeed = true;
+            owners[graph.baseClicks()] = noCandidate;
+            graph.zeroScopes.append({scope.data, anchors});
+        }
+
+        mines.forEachSetBit([&](int cell) {
+            const int count = boardState.flags.test(cell) ? 0 : adjacentIds(neighbors[cell], candidateIds, scope);
+            graph.mineScopes.append({scope.data, count});
+        });
+        (hidden & numbered & ~borders).forEachSetBit([&](int cell) {
+            int count = adjacentIds(neighbors[cell], candidateIds, scope);
+            const int own = candidateId[cell];
+            if (own != noCandidate) {
+                const int offset = std::lower_bound(scope.begin(), scope.begin() + count, own) - scope.begin();
+                std::copy_backward(scope.begin() + offset, scope.begin() + count, scope.begin() + count + 1);
+                scope[offset] = own;
+                ++count;
+            }
+            owners[graph.baseClicks()] = own;
+            graph.singleScopes.append({scope.data, count});
+        });
+        return partial;
+    }
+};
+
+template <int Words> struct ThrPDom::Reduction {
+    using ClickGraph = thrp::dom::ClickGraph;
+    using Cells = thrp::Cells<Words>;
+    using Unit = typename Workspace<Words>::Bound::Unit;
+    using Cover = typename Workspace<Words>::Bound::Cover;
+    static constexpr int flagCapacity = 16;
+    // 840 能整除八邻域内所有可能的旗费分摊人数。
+    static constexpr int scale = 840;
+
+    bool fits(span<const Cover> covers, int units, int flagsLeft, unsigned int absent, unsigned int paid, int clicks) const {
+        if (units <= clicks) return true;
+        int byGain[9]{};
+        Cells possible;
+        for (const Cover &cover : covers) {
+            if (!cover.gain || (cover.flags & absent) || CountBits()(cover.flags & ~paid) > flagsLeft) continue;
+            possible |= cover.units;
+            ++byGain[cover.gain];
+        }
+        const int limit = possible.popcount();
+        int covered = 0;
+        for (int gain = 8; gain > 1; --gain)
+            for (int i = 0; i < byGain[gain] && covered < limit; ++i) {
+                covered += gain;
+                if (++units - std::min(covered, limit) <= clicks) return true;
+            }
+        return false;
     }
 
+    bool rejects(const ClickGraph &graph, const Cells &mines, const Cells &flagged, span<const int> owners, int budget) const {
+        const int count = graph.baseClicks() - graph.prepaidSeed;
+        if (count <= budget) return false;
+        Workspace<Words> &workspace = ThrPDom().getWorkspace<Words>();
+        Unit (&units)[Words * 64] = workspace.bound.units;
+        Cover (&covers)[Words * 64] = workspace.bound.covers;
+        int (&order)[Words * 64] = workspace.bound.order;
+        const int centers = graph.candidates.size, seed = graph.zeroScopes.size() - 1;
+        std::fill_n(covers, centers, Cover{{}, 0, scale, 0, 0});
+        for (int source = 0, index = 0; source < graph.baseClicks(); ++source) {
+            if (graph.prepaidSeed && source == seed) continue;
+            const span<const int> members = graph.baseScope(source);
+            const int own = owners[source];
+            Unit &unit = units[index];
+            unit = {{}, members.size - (own >= 0), 0};
+            order[index] = index;
+            for (int id : members) {
+                if (id == own) continue;
+                unit.covers.set(id);
+                covers[id].units.set(index);
+                ++covers[id].gain;
+            }
+            ++index;
+        }
+        for (int i = 0; i < count; ++i) {
+            Unit &unit = units[i];
+            unit.covers.forEachSetBit([&](int id) { unit.overlap += covers[id].gain - 1; });
+        }
 
-private:
-    struct Relations {
-        StateMask propagation[capacity], baseFactors[capacity];
-        // 每个中心占 mineWords 个字，按本盘待处理的雷因子数确定宽度。
-        vector<std::uint64_t> mineFactors;
-        int mineWords;
+        int flags = 0, at = 0;
+        mines.forEachSetBit([&](int mine) {
+            const span<const int> scope = graph.mineScopes[at++];
+            if (flagged.test(mine)) return;
+            const unsigned int bit = 1U << flags++;
+            int sharing = 0;
+            for (int id : scope) sharing += covers[id].gain != 0;
+            if (!sharing) return;
+            const int weight = scale / sharing;
+            for (int id : scope) {
+                if (!covers[id].gain) continue;
+                covers[id].weight += weight;
+                covers[id].flags |= bit;
+            }
+        });
+
+        const int ceiling = budget * scale;
+        // 尝试不同顺序分配覆盖权重，任一顺序的下界越过预算即可排除。
+        for (int pass = 0; pass < 5; ++pass) {
+            if (pass == 1) std::reverse(order, order + count);
+            if (pass >= 2) std::sort(order, order + count, [&](int a, int b) {
+                const Unit &x = units[a], &y = units[b];
+                if (pass == 2 && x.overlap != y.overlap) return x.overlap < y.overlap;
+                if (x.breadth != y.breadth) return x.breadth < y.breadth;
+                if (x.overlap != y.overlap) return pass == 4 ? x.overlap > y.overlap : x.overlap < y.overlap;
+                return a < b;
+            });
+            for (int id = 0; id < centers; ++id) covers[id].left = covers[id].weight;
+            for (int i = 0, total = 0; i < count; ++i) {
+                const Unit &unit = units[order[i]];
+                int weight = scale;
+                unit.covers.forEachSetBit([&](int id) { weight = std::min(weight, covers[id].left); });
+                if ((total += weight) > ceiling) return true;
+                unit.covers.forEachSetBit([&](int id) { covers[id].left -= weight; });
+            }
+        }
+
+        for (int paid = 0; paid <= std::min(flags, budget); ++paid) {
+            const int clicks = budget - paid;
+            const span<const Cover> all{covers, centers};
+            if (!fits(all, count, paid, 0, 0, clicks)) continue;
+            int importance[flagCapacity]{};
+            for (const Cover &cover : all) {
+                if (cover.gain < 2 || CountBits()(cover.flags) > paid) continue;
+                for (unsigned int bits = cover.flags; bits; bits &= bits - 1)
+                    importance[std::countr_zero(bits)] += cover.gain - 1;
+            }
+            unsigned int check = 0;
+            for (int i = 0; i < 2 && flags; ++i) {
+                int &best = *std::max_element(importance, importance + flags);
+                if (!best) break;
+                check |= 1U << (&best - importance);
+                best = 0;
+            }
+            if (!check) return false;
+            const int untracked = flags - CountBits()(check);
+            unsigned int used = check;
+            for (;;) {
+                const int left = paid - CountBits()(used);
+                if (0 <= left && left <= untracked && fits(all, count, left, check ^ used, check, clicks)) return false;
+                if (!used) break;
+                used = (used - 1) & check;
+            }
+        }
+        return true;
+    }
+    void order(const thrp::Board &board, const ClickGraph &graph, const Cells &keep, ClickGraph &output) const;
+
+    using Center = typename Workspace<Words>::Center;
+    static constexpr int width = std::numeric_limits<unsigned long long>::digits - 1;
+
+    struct IsolatedChords {
+        const unsigned long long (&contacts)[width], (&coverage)[width];
+        int threshold;
+
+        bool exceeds(unsigned long long available, int used, unsigned long long hit) {
+            const int covered = CountBits()(hit);
+            if (used - covered > threshold) return true;
+            if (used + CountBits()(available) - covered <= threshold) return false;
+
+            int pivot = 0, degree = -1;
+            for (unsigned long long pending = available; pending; pending &= pending - 1) {
+                const int id = std::countr_zero(pending);
+                const int count = CountBits()(contacts[id] & available);
+                if (count <= degree) continue;
+                pivot = id;
+                degree = count;
+            }
+            available &= ~(1ULL << pivot);
+            return exceeds(available & ~contacts[pivot], used + 1, hit | coverage[pivot]) || exceeds(available, used, hit);
+        }
     };
 
-    struct BoundUnit {
-        span<const int> centers;
-        int own, count, overlap;
-    };
-
-    struct Workspace {
-        struct {
-            Model layout;
-            ClickGraph remaining, reduced[2], ordered;
-        } model;
-
-        // 尺寸相同的闭盘共用邻域表。零行零列表示尚未建表。
-        struct Build {
-            int rows, cols;
-            ThrPBoard::Neighbors neighbors[capacity];
-            bool unseen[capacity], adjacentToZero[capacity];
-            int component[capacity], stack[capacity], scope[capacity];
-
-            Build() : rows(0), cols(0) {}
-        } build;
-        // 危险：exceedsBudget 初始化有效的中心和基本单元，避免在栈上建立整盘缓冲。
-        struct {
-            BoundUnit units[capacity];
-            StateMask cover[capacity];
-            int gain[capacity], weights[capacity], order[capacity], left[capacity];
-            std::uint16_t needed[capacity];
-        } bound;
-        struct {
-            int anchors[capacity], remap[capacity];
-            bool keep[capacity];
-        } restriction;
-        struct {
-            Relations relations;
-            int privateMines[capacity], adjacent[capacity], baseIds[capacity];
-            uint64_t localEdges[capacity], localBaseHits[capacity];
-        } reduction;
-        struct {
-            int bestOrder[capacity], byRank[capacity], order[capacity], inverse[capacity];
-            int graphDelta[capacity], factorDelta[capacity];
-        } order;
-    };
-
-    MSS_NOINLINE Workspace &getWorkspace() {
-        static thread_local Workspace workspace;
-        return workspace;
-    }
-
-    int adjacentCandidates(const Model &model, span<const int> adjacent, int *output) {
-        int count = 0;
-        for (int other : adjacent) {
-            const int id = model.candidateIndex[other];
-            if (id >= 0) output[count++] = id;
+    void removeSingles(const ClickGraph &graph, Center (&relation)[Words * 64], const Cells &active, Cells &keep) const {
+        const int centers = graph.candidates.size;
+        for (int id = 0; id < centers; ++id) relation[id].privateFlags = 0;
+        for (int i = 0; i < graph.mineScopes.size(); ++i) {
+            int owner = -1;
+            for (int id : graph.mineScopes[i]) {
+                if (!active.test(id)) continue;
+                if (owner >= 0) { owner = -1; break; }
+                owner = id;
+            }
+            if (owner >= 0) ++relation[owner].privateFlags;
         }
-        return count;
-    }
-
-    void clearGraph(ClickGraph &model) {
-        model.candidates.size = 0;
-        model.graph.clear();
-        model.zeroScopes.clear();
-        model.mineScopes.clear();
-        model.baseScopes.clear();
-    }
-
-    void appendRestricted(ClickGraph::Scopes &out, span<const int> source, const int *remap) {
-        vectorPool<int>::vector part = out.values.push_back();
-        vector<int> &values = out.values.data;
-        values.resize(part.offset + source.size);
-        for (int at : source) {
-            const int mapped = remap[at];
-            if (mapped >= 0) values[part.offset + part.count++] = mapped;
-        }
-        // 保留空区间，因子编号依赖各区间的位置。
-        values.size = part.offset + part.count;
-        out.parts.push_back(part);
-    }
-
-    void restrictScopes(const ClickGraph::Scopes &source, const int *remap, ClickGraph::Scopes &output) {
-        for (int i = 0; i < source.size(); ++i) appendRestricted(output, source[i], remap);
-    }
-
-    void restrictCandidates(const ClickGraph &model, const bool *keep, int *remap, ClickGraph &output) {
-        clearGraph(output);
-        for (int old = 0; old < (int)model.candidates.size; ++old) {
-            if (keep[old]) {
-                remap[old] = (int)output.candidates.size;
-                output.candidates.push_back(model.candidates[old]);
-            } else remap[old] = -1;
-        }
-        for (int old = 0; old < (int)model.candidates.size; ++old)
-            if (keep[old]) appendRestricted(output.graph, model.graph[old], remap);
-    }
-
-    void orderModel(const ClickGraph &model, const int *order, ClickGraph &output) {
-        Workspace &workspace = getWorkspace();
-        clearGraph(output);
-        int (&inverse)[capacity] = workspace.order.inverse;
-        const int n = (int)model.candidates.size;
-        for (int i = 0; i < n; ++i) {
-            inverse[order[i]] = i;
-            output.candidates.push_back(model.candidates[order[i]]);
-        }
-        const auto append = [&](ClickGraph::Scopes &to, span<const int> source) {
-            vector<int> &values = to.values.data;
-            const vectorPool<int>::vector part{values.size, (size_t)source.size};
-            values.resize(part.offset + part.count);
-            for (int i = 0; i < source.size; ++i) values[part.offset + i] = inverse[source[i]];
-            if (part.count > 1) std::sort(values.data + part.offset, values.data + part.offset + part.count);
-            to.parts.push_back(part);
-        };
-        for (int i = 0; i < n; ++i) append(output.graph, model.graph[order[i]]);
-        for (int i = 0; i < model.zeroScopes.size(); ++i) append(output.zeroScopes, model.zeroScopes[i]);
-        for (int i = 0; i < model.mineScopes.size(); ++i) append(output.mineScopes, model.mineScopes[i]);
-        for (int i = 0; i < model.baseScopes.size(); ++i) append(output.baseScopes, model.baseScopes[i]);
-    }
-
-    void calculateRelations(const ClickGraph &model, Relations &result) {
-        const int q = (int)model.candidates.size;
-        std::fill_n(result.propagation, q, StateMask{});
-        const int mineCount = model.mineScopes.size();
-        const int words = (mineCount + 63) / 64;
-        vector<std::uint64_t> &mineFactors = result.mineFactors;
-        result.mineWords = words;
-        mineFactors.resize(q * words);
-        std::fill_n(mineFactors.data, mineFactors.size, 0);
-        std::fill_n(result.baseFactors, q, StateMask{});
-        for (int i = 0; i < q; ++i)
-            for (int other : model.graph[i]) result.propagation[i].set(other);
-        // 同一零区的相邻双击中心属于同一个连通分量。
-        for (int i = 0; i < model.zeroScopes.size(); ++i) {
-            const span<const int> scope = model.zeroScopes[i];
-            StateMask unionMask{};
-            for (int candidate : scope) unionMask.set(candidate);
-            for (int candidate : scope) result.propagation[candidate] |= unionMask;
-        }
-        for (int i = 0; i < q; ++i) result.propagation[i].reset(i);
-        for (int f = 0; f < mineCount; ++f)
-            for (int candidate : model.mineScopes[f]) mineFactors[candidate * words + f / 64] |= std::uint64_t{1} << (f % 64);
-        for (int f = 0; f < model.baseScopes.size(); ++f)
-            for (int candidate : model.baseScopes[f]) result.baseFactors[candidate].set(f);
-    }
-
-    // 传播邻居要保留已有的覆盖和连通关系，同时不增加插旗要求。
-    bool swapDominated(const Relations &relation, int victim, int by) {
-        StateMask missingBases = relation.baseFactors[victim];
-        missingBases &= ~relation.baseFactors[by];
-        if (missingBases.any()) return false;
-        const int words = relation.mineWords;
-        const std::uint64_t *ours = relation.mineFactors.data + victim * words;
-        const std::uint64_t *theirs = relation.mineFactors.data + by * words;
-        for (int word = 0; word < words; ++word)
-            if (theirs[word] & ~ours[word]) return false;
-        StateMask needed = relation.propagation[victim];
-        needed.reset(by);
-        needed &= ~relation.propagation[by];
-        return !needed.any();
-    }
-
-    int unpack(const StateMask &bits, int *ids) {
-        int count = 0;
-        bits.forEachSetBit([&](int bit) { ids[count++] = bit; });
-        return count;
-    }
-
-    // 删除中心后，各分量取一个代表，代表构成独立集。
-    // 最大的 |独立集| 减其覆盖数，与空集的点击上界合起来用于证明删除安全。
-    bool removeLeftClickDominated(const ClickGraph &model, const Relations &relation, bool *keep) {
-        Workspace &workspace = getWorkspace();
-        int (&privateMines)[capacity] = workspace.reduction.privateMines;
-        int (&adjacent)[capacity] = workspace.reduction.adjacent;
-        int (&baseIds)[capacity] = workspace.reduction.baseIds;
-        uint64_t (&localEdges)[capacity] = workspace.reduction.localEdges;
-        uint64_t (&localBaseHits)[capacity] = workspace.reduction.localBaseHits;
-        const int q = (int)model.candidates.size;
-        std::fill_n(privateMines, q, 0);
-        for (int i = 0; i < model.mineScopes.size(); ++i) {
-            const span<const int> scope = model.mineScopes[i];
-            if (scope.size == 1) ++privateMines[scope[0]];
-        }
-        bool removed = false;
-        for (int candidate = 0; candidate < q; ++candidate) {
-            const int degree = unpack(relation.propagation[candidate], adjacent);
-            const int bases = unpack(relation.baseFactors[candidate], baseIds);
-            if (degree > 63 || bases > 63) continue;
-            const int threshold = 2 + privateMines[candidate] - bases;
-            if (threshold < 0) continue;
-
+        active.forEachSetBit([&](int id) {
+            const Cells neighbors = relation[id].contacts & active;
+            const int degree = neighbors.popcount(), units = relation[id].bases.popcount();
+            const int threshold = 2 + relation[id].privateFlags - units;
+            if (threshold < 0 || degree > width || units > width) return;
+            int adjacent[width], baseIds[width], n = 0, m = 0;
+            neighbors.forEachSetBit([&](int center) { adjacent[n++] = center; });
+            relation[id].bases.forEachSetBit([&](int unit) { baseIds[m++] = unit; });
+            unsigned long long localContacts[width], localCoverage[width];
             for (int i = 0; i < degree; ++i) {
-                uint64_t edges = 0, hits = 0;
-                for (int j = 0; j < degree; ++j)
-                    if (relation.propagation[adjacent[i]].test(adjacent[j])) edges |= uint64_t{1} << j;
-                for (int b = 0; b < bases; ++b)
-                    if (relation.baseFactors[adjacent[i]].test(baseIds[b])) hits |= uint64_t{1} << b;
-                localEdges[i] = edges;
-                localBaseHits[i] = hits;
+                const Center &other = relation[adjacent[i]];
+                unsigned long long edges = 0, hits = 0;
+                for (int j = 0; j < degree; ++j) edges |= ((unsigned long long)(other.contacts.test(adjacent[j]))) << j;
+                for (int j = 0; j < units; ++j) hits |= ((unsigned long long)(other.bases.test(baseIds[j]))) << j;
+                localContacts[i] = edges;
+                localCoverage[i] = hits;
             }
-            int best = 0;
-            if (!exceedsBound((uint64_t{1} << degree) - 1, 0, 0, threshold, best, localEdges, localBaseHits)) {
-                keep[candidate] = false;
-                removed = true;
-            }
-        }
-        return removed;
+            // 若只用单开替代仍不更贵，就无需保留该双击中心。
+            IsolatedChords replacement{localContacts, localCoverage, threshold};
+            if (!replacement.exceeds((1ULL << degree) - 1, 0, 0)) keep.reset(id);
+        });
     }
 
-    bool exceedsBound(uint64_t available, int chosen, uint64_t covered, int threshold, int &best,
-                      const uint64_t *edges, const uint64_t *baseHits) {
-        const int hits = CountBits()(covered);
-        best = std::max(best, chosen - hits);
-        if (best > threshold) return true;
-        if (chosen + CountBits()(available) - hits <= best) return false;
-
-        int pivot = 0, degree = -1;
-        for (uint64_t scan = available; scan; scan &= scan - 1) {
-            const int vertex = std::countr_zero(scan);
-            const int current = CountBits()(edges[vertex] & available);
-            if (current > degree) {
-                pivot = vertex;
-                degree = current;
-            }
+    Cells reduce(const ClickGraph &graph) const {
+        Workspace<Words> &workspace = ThrPDom().getWorkspace<Words>();
+        Center (&relation)[Words * 64] = workspace.relation;
+        const int centers = graph.candidates.size;
+        std::fill_n(relation, centers, Center{});
+        for (int id = 0; id < centers; ++id)
+            for (int other : graph.neighbors[id]) relation[id].contacts.set(other);
+        for (int i = 0; i < graph.zeroScopes.size(); ++i) {
+            const span<const int> members = graph.zeroScopes[i];
+            Cells joined;
+            for (int id : members) joined.set(id);
+            for (int id : members) relation[id].contacts |= joined;
         }
-        available &= ~(uint64_t{1} << pivot);
-        return exceedsBound(available & ~edges[pivot], chosen + 1, covered | baseHits[pivot], threshold, best, edges, baseHits)
-            || exceedsBound(available, chosen, covered, threshold, best, edges, baseHits);
-    }
+        for (int id = 0; id < centers; ++id) relation[id].contacts.reset(id);
+        for (int i = 0; i < graph.baseClicks(); ++i)
+            for (int id : graph.baseScope(i)) relation[id].bases.set(i);
+        for (int i = 0; i < graph.mineScopes.size(); ++i)
+            for (int id : graph.mineScopes[i]) relation[id].flags.set(i);
 
+        // 基本点击和旗的编号在裁剪时不变，只需逐轮收缩候选邻域。
+        Cells keep(centers);
+        for (;;) {
+            const Cells active = keep;
+            active.forEachSetBit([&](int id) {
+                const Center &from = relation[id];
+                Cells alternatives = from.contacts & keep;
+                while (alternatives.any()) {
+                    const int next = alternatives.firstSetBit();
+                    alternatives.reset(next);
+                    const Center &to = relation[next];
+                    if ((to.flags & ~from.flags).any() || (from.bases & ~to.bases).any()) continue;
+                    Cells missing = active & from.contacts & ~to.contacts;
+                    missing.reset(next);
+                    if (!missing.any()) { keep.reset(id); break; }
+                }
+            });
+            if (keep == active) removeSingles(graph, relation, active, keep);
+            if (keep == active) return active;
+        }
+    }
 };
 
 template <int Words>
-ThrPDom::Result ThrPDom::minimum(const ThrPGeometry<Words> &geometry, const ThrPCells<Words> &mines, const ThrPView<Words> &view, int budget) {
-    return Engine<Words>().observed(geometry, mines, view, budget);
+void ThrPDom::Reduction<Words>::order(const thrp::Board &board, const ClickGraph &graph, const Cells &keep, ClickGraph &output) const {
+    struct Width {
+        int peakWithContacts, peak;
+        unsigned long long work;
+        std::strong_ordering operator<=>(const Width &) const = default;
+    };
+
+    Workspace<Words> &workspace = ThrPDom().getWorkspace<Words>();
+    constexpr int capacity = Words * 64;
+    vector<int> &positions = workspace.sweep.rank;
+    vector<int> &contactDelta = workspace.sweep.contactDelta, &factorDelta = workspace.sweep.factorDelta;
+    int (&order)[capacity] = workspace.sweep.order, (&best)[capacity] = workspace.sweep.best, (&byRank)[capacity] = workspace.sweep.byRank;
+    int (&row)[capacity] = workspace.sweep.row, (&col)[capacity] = workspace.sweep.col;
+    const int centers = keep.popcount();
+    if (centers == 1) {
+        best[0] = keep.firstSetBit();
+        output.remap(graph, {best, centers}, positions);
+        return;
+    }
+    positions.resize(graph.candidates.size);
+    std::fill_n(positions.data, positions.size, -1);
+    contactDelta.resize(centers);
+    factorDelta.resize(centers);
+    keep.forEachSetBit([&](int id) {
+        row[id] = graph.candidates[id] / board.cols;
+        col[id] = graph.candidates[id] % board.cols;
+    });
+    // 只沿线长合适的方向扫描，避免活跃的旗和数字因子超过一个字。
+    const int width = std::max(64 / 3, std::min(board.rows, board.cols));
+    const int first = board.rows <= width ? 0 : 2, end = board.cols <= width ? 4 : 2;
+    Width minimum{};
+    for (int direction = first; direction < end; ++direction) {
+        std::fill_n(byRank, board.cells, -1);
+        keep.forEachSetBit([&](int id) {
+            const int y = direction == 3 ? board.rows - 1 - row[id] : row[id];
+            const int x = direction == 1 ? board.cols - 1 - col[id] : col[id];
+            byRank[direction < 2 ? x * board.rows + y : y * board.cols + x] = id;
+        });
+        for (int cell = 0, next = 0; cell < board.cells; ++cell) {
+            const int id = byRank[cell];
+            if (id < 0) continue;
+            positions[id] = next;
+            order[next++] = id;
+        }
+
+        std::fill_n(contactDelta.data, centers, 0);
+        std::fill_n(factorDelta.data, centers, 0);
+        for (int first = 0; first < centers; ++first) {
+            const int id = order[first];
+            int last = first;
+            for (int next : graph.neighbors[id]) last = std::max(last, positions[next]);
+            ++contactDelta[first];
+            --contactDelta[last];
+        }
+        graph.zeroScopes.intervals(positions, contactDelta);
+        graph.mineScopes.intervals(positions, factorDelta);
+        graph.singleScopes.intervals(positions, factorDelta);
+
+        int contacts = 0, factors = 0, peakContacts = 0, peak = 0;
+        unsigned long long work = 0;
+        for (int i = 0; i + 1 < centers; ++i) {
+            contacts += contactDelta[i];
+            factors += factorDelta[i];
+            const int active = contacts + factors;
+            peakContacts = std::max(peakContacts, contacts);
+            peak = std::max(peak, active);
+            const unsigned long long cost = 1ULL << std::min(active, 60);
+            work = std::min(work, std::numeric_limits<unsigned long long>::max() - cost) + cost;
+        }
+        const Width score{peak + peakContacts, peak, work};
+        if (direction == first || score < minimum) {
+            minimum = score;
+            std::copy_n(order, centers, best);
+        }
+    }
+    output.remap(graph, {best, centers}, positions);
 }
 
-int ThrPDom::minimum(const Grid<char> &mines, int budget) {
+template <int Words>
+ThrPDom::Result ThrPDom::minimum(const thrp::Board &board, const thrp::Cells<Words> &mines, const thrp::BoardState<Words> &boardState, int budget) {
+    using Outcome = Result::Outcome;
+    const int wrongFlags = (boardState.flags & ~mines).popcount();
+    if (wrongFlags > budget) return {Outcome::Pruned, 0};
+    budget -= wrongFlags;
+
+    Workspace<Words> &workspace = getWorkspace<Words>();
+    thrp::dom::ClickGraph &graph = workspace.graph, &ordered = workspace.ordered;
+    const int cells = board.cells;
+    const span<int> owners{workspace.build.owners, cells};
+    const bool partial = GraphBuilder<Words>{board, mines, boardState}.build(graph, owners, {workspace.build.candidateId, cells},
+        {workspace.build.stack, cells}, {workspace.build.scope, cells});
+    const Reduction<Words> reduction;
+    if (!partial && board.mines <= Reduction<Words>::flagCapacity &&
+        reduction.rejects(graph, mines, boardState.flags, {owners.data, owners.size}, budget)) return {Outcome::Pruned, 0};
+
+    const thrp::Cells<Words> keep = reduction.reduce(graph);
+    if (!keep.any()) {
+        const int remaining = graph.baseClicks() - graph.prepaidSeed;
+        if (remaining > budget) return {Outcome::OverBudget, 0};
+        return {Outcome::Found, remaining + wrongFlags};
+    }
+    reduction.order(board, graph, keep, ordered);
+    Result result = thrp::dom::FrontierSolver().minimum(ordered, budget);
+    if (result.found()) result.clicks += wrongFlags;
+    return result;
+}
+
+template ThrPDom::Result ThrPDom::minimum(const thrp::Board &, const thrp::Cells<2> &, const thrp::BoardState<2> &, int);
+template ThrPDom::Result ThrPDom::minimum(const thrp::Board &, const thrp::Cells<4> &, const thrp::BoardState<4> &, int);
+template ThrPDom::Result ThrPDom::minimum(const thrp::Board &, const thrp::Cells<8> &, const thrp::BoardState<8> &, int);
+
+template <int Words> ThrPDom::Result ThrPDom::minimumClosed(const Grid<char> &layout, int budget) {
+    const int rows = layout.rows(), cols = layout.cols();
+    thrp::Cells<Words> mines;
+    const span<const char> cells{layout[0], rows * cols};
+    for (int cell = 0; cell < cells.size; ++cell)
+        if (cells[cell]) mines.set(cell);
+    const thrp::Board board(rows, cols, mines.popcount());
+    return minimum(board, mines, thrp::BoardState<Words>{}, budget);
+}
+
+ThrPDom::Result ThrPDom::minimum(const Grid<char> &mines, int budget) {
     const int cells = mines.rows() * mines.cols();
-    if (cells <= 128) return Engine<2>().closed(mines, budget);
-    if (cells <= 256) return Engine<4>().closed(mines, budget);
-    return Engine<8>().closed(mines, budget);
+    if (cells <= 128) return minimumClosed<2>(mines, budget);
+    if (cells <= 256) return minimumClosed<4>(mines, budget);
+    return minimumClosed<8>(mines, budget);
 }
-
-template ThrPDom::Result ThrPDom::minimum(const ThrPGeometry<2> &, const ThrPCells<2> &, const ThrPView<2> &, int);
-template ThrPDom::Result ThrPDom::minimum(const ThrPGeometry<4> &, const ThrPCells<4> &, const ThrPView<4> &, int);
-template ThrPDom::Result ThrPDom::minimum(const ThrPGeometry<8> &, const ThrPCells<8> &, const ThrPView<8> &, int);
 
 } // 命名空间 mss

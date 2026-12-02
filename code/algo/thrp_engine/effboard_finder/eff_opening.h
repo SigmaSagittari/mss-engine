@@ -1,56 +1,44 @@
 #pragma once
 
-#include <cstdint>
+#include <chrono>
+#include <functional>
 
+#include "core/datastructure/hash.h"
 #include "core/datastructure/grid.h"
-#include "core/datastructure/vector_pool.h"
+#include "core/datastructure/vector.h"
 
 namespace mss {
 
-// 按目标效率筛选完整雷图，并在接受时给出可用的零区开局。
+// 从给定种子开始抽盘，找出达到目标效率的盘面及开局。
 struct EffOpening {
-    struct Geometry {
-        struct Neighbors {
-            std::uint16_t cells[8];
-            std::uint8_t count;
-        };
-
-        vector<Neighbors> adjacent;
-        vector<std::uint16_t> rank, byRank;
-    };
-
     struct Config {
-        double target;
-        int extraClicks;
+        double target; // 有限的正 ThrP 门槛，单位为百分数，例如 160 表示 160%。
+        int extraClicks; // 0 时跳过精确复核；正数为触发复核容许的额外点击。
     };
 
     struct Result {
-        bool accepted;
-        bool checkedMinimum;
+        bool found;
+        Grid<char> minefield; // 成功时每格 0 或 1，未找到时为空。
+        vector<int> opening; // 最大零区的行优先格号，大小并列时取起始格号最小的零区。
+        U128 seed; // 最后一次抽盘使用的种子。
+        U128 nextSeed; // 紧随最后一次抽盘的种子，可用于继续查找。
+        int attempts, domCalls; // 已抽盘数及其中进入精确复核的盘数。
+
+        Result() : found(false), seed{}, nextSeed{}, attempts(0), domCalls(0) {}
     };
 
-    // rows、cols 为正，行优先格号须能存入 uint16_t。覆写 geometry，可在同尺寸雷图间复用。
-    void prepare(int rows, int cols, Geometry &geometry);
-    // mines 每格 0 或 1，geometry 对应该尺寸，target 为有限的正百分数。extraClicks 非零时雷图最多 512 格。
-    // 覆写 opening，接受时写最大零区的格号。Result 分别报告是否接受、是否调用 DOM；不借用输入或工作区。
-    Result select(const Grid<char> &mines, const Geometry &geometry, const Config &config, vector<int> &opening);
+    // rows、cols 为正，mines 在 0 至格数之间；启用精确复核时最多 512 格。
+    // 至少抽一盘。每次拒绝后以已抽盘数和查找耗时调用 stop，返回 true 即停。
+    // 耗时从几何准备完毕起算。覆写调用方持有的 result，复用其中的盘面和开局容量。
+    // stop 须可调用，在函数返回前有效，且不可重入同线程的查找。
+    void find(int rows, int cols, int mines, U128 seed, const Config &config, Result &result,
+              const std::function<bool(int, std::chrono::steady_clock::duration)> &stop);
 
   private:
-    struct Cell;
     struct Workspace;
     Workspace &getWorkspace();
-    int build(const Grid<char> &mines, const Geometry &geometry, vector<Cell> &cells, vectorPool<int> &zeros,
-              vectorPool<int> &boundary, vector<vectorPool<int>::vector> &regions, vectorPool<int>::vector &largest);
-    int highest(const std::uint8_t *values, int size);
-    int firstAtLeast(const std::uint8_t *data, int size, int score);
-    template <bool first> void change(int index, int delta, const std::uint16_t *rank,
-                                      vector<std::uint8_t> &priority, vector<std::uint8_t> &upper);
-    template <bool first> void reveal(int index, const Geometry &geometry, const vector<Cell> &cells, const vectorPool<int> &boundary,
-                                      const vector<vectorPool<int>::vector> &regions, const std::uint16_t *rank,
-                                      vector<std::uint8_t> &priority, vector<std::uint8_t> &upper, vector<char> &revealed, int &remaining);
-    template <bool first> int simulate(const Geometry &geometry, const vector<Cell> &cells, const vectorPool<int> &boundary,
-                                       const vector<vectorPool<int>::vector> &regions, int threeBV, int direction,
-                                       vector<std::uint8_t> &priority, vector<std::uint8_t> &upper, vector<char> &revealed);
+    struct Search;
+    template <bool identity> struct Simulation;
 };
 
 } // 命名空间 mss

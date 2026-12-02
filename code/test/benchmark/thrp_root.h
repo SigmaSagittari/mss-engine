@@ -20,7 +20,6 @@
 namespace test::benchmark {
 
 struct ThrPRoot {
-    using Move = mss::JavaSafeEff::Move;
     using Cell = mss::ObservedBoard::CellState;
     using Bits = mss::bitMask<4>;
     struct Config {
@@ -35,12 +34,12 @@ struct ThrPRoot {
     };
     struct World { Bits mines; int bv; };
     struct Arm {
-        Move move;
+        mss::thrp::Move move;
         int wins, losses;
         long double sum;
         mss::vectorPool<unsigned char>::vector records;
         std::size_t capacity;
-        Arm(Move move) : move(move), wins(0), losses(0), sum(0), records{0, 0}, capacity(0) {}
+        Arm(mss::thrp::Move move) : move(move), wins(0), losses(0), sum(0), records{0, 0}, capacity(0) {}
     };
     struct Pair { int n; long double mean, m2; };
     struct Result {
@@ -122,7 +121,7 @@ struct ThrPRoot {
     }
     bool accepted(const mss::Grid<char> &layout, int bv) {
         // 严格大于 160%，DOM 必须小于 5*3BV/8；全盘未揭且无实旗。
-        return mss::ThrPDom().minimum(layout, (5 * bv - 1) / 8) >= 0;
+        return mss::ThrPDom().minimum(layout, (5 * bv - 1) / 8).found();
     }
     int number(const Episode &episode, int cell) {
         if (episode.mines.test(cell)) return 9;
@@ -130,19 +129,19 @@ struct ThrPRoot {
         mss::forEachAdjacent(cell / 16, cell % 16, 16, 16, [&](int y, int x) { digit += episode.mines.test(y * 16 + x); });
         return digit;
     }
-    Move suggest(Episode &episode, mss::Suggest::Pool &suggestions, const Config &config) {
+    mss::thrp::Move suggest(Episode &episode, mss::Suggest::Pool &suggestions, const Config &config) {
         const mss::Position::ProbabilityResult probability = mss::Position().analyzeProbability(episode.position, episode.positions);
-        const Move safe = mss::JavaSafeEff().analyze(episode.position, episode.positions, probability, episode.flags);
-        if (safe.kind != Move::Kind::None) return safe;
+        const mss::thrp::Move safe = mss::JavaSafeEff().analyze(episode.position, episode.positions, probability, episode.flags);
+        if (safe.kind != mss::thrp::Move::Kind::None) return safe;
         const mss::SuggestResult result = mss::MovePolicy().suggest(episode.position, episode.positions, config.policy, suggestions, false);
-        return {Move::Kind::Open, result.suggest[0]};
+        return {mss::thrp::Move::Kind::Open, result.suggest[0]};
     }
     void releaseSuggestions(Episode &episode, mss::Suggest::Pool &suggestions) {
         suggestions.anytime.clear(episode.positions);
         suggestions.cache.clear();
     }
     // 双击可能同时翻完安全格和踩雷，整次开格无雷才更新盘面。
-    void reveal(Episode &episode, const Move &move) {
+    void reveal(Episode &episode, const mss::thrp::Move &move) {
         Workspace &workspace = getWorkspace();
         mss::vector<int> &queue = workspace.queue;
         mss::vector<char> &seen = workspace.seen;
@@ -151,7 +150,7 @@ struct ThrPRoot {
             if (seen[cell] || episode.flags.test(cell) || mss::ObservedBoard().isNumber(episode.position.board.cells[0][cell])) return;
             seen[cell] = 1; queue.push_back(cell);
         };
-        if (move.kind == Move::Kind::Open) add(move.cell);
+        if (move.kind == mss::thrp::Move::Kind::Open) add(move.cell);
         else mss::forEachAdjacent(move.cell / 16, move.cell % 16, 16, 16, [&](int y, int x) { add(y * 16 + x); });
         for (int at = 0; at < (int)queue.size; ++at) {
             const int cell = queue[at];
@@ -170,11 +169,11 @@ struct ThrPRoot {
         if (episode.remainingSafe == 0) episode.state = Episode::State::Won;
         mss::Position().update(episode.position, changes, episode.positions);
     }
-    void apply(Episode &episode, const Move &move) {
-        if (move.kind == Move::Kind::Chord) {
+    void apply(Episode &episode, const mss::thrp::Move &move) {
+        if (move.kind == mss::thrp::Move::Kind::Chord) {
             int index = 0;
             mss::forEachAdjacent(move.cell / 16, move.cell % 16, 16, 16, [&](int y, int x) {
-                if (move.flags & (1 << index)) { episode.flags.set(y * 16 + x); ++episode.paid; }
+                if (move.addFlags & (1 << index)) { episode.flags.set(y * 16 + x); ++episode.paid; }
                 ++index;
             });
         }
@@ -185,7 +184,7 @@ struct ThrPRoot {
         return code == 0 || code == 255 ? 0 : std::exp2(20.0L * (bv - code) / code);
     }
     unsigned char rollout(const World &world, const mss::ObservedBoard::Result &view, const mss::DynamicBitset &flags,
-                          int paid, const Move &move, mss::Suggest::Pool &suggestions, const Config &config) {
+                          int paid, const mss::thrp::Move &move, mss::Suggest::Pool &suggestions, const Config &config) {
         Episode branch(world.mines, view, flags, paid, config);
         apply(branch, move);
         while (branch.state == Episode::State::Running) apply(branch, suggest(branch, suggestions, config));
@@ -205,7 +204,7 @@ struct ThrPRoot {
         for (int cell = 0; cell < 256; ++cell) {
             if (flags.test(cell)) continue;
             if (!mss::ObservedBoard().isNumber(view.cells[0][cell])) {
-                if (eligible(view, cell)) arms.push_back(Arm(Move(Move::Kind::Open, cell)));
+                if (eligible(view, cell)) arms.push_back(Arm(mss::thrp::Move(mss::thrp::Move::Kind::Open, cell)));
                 continue;
             }
             const int digit = (int)view.cells[0][cell];
@@ -219,7 +218,7 @@ struct ThrPRoot {
             if (missing < 0 || missing >= std::popcount(available)) continue;
             for (unsigned int subset = 0; subset < 256; ++subset)
                 if ((subset & ~available) == 0 && std::popcount(subset) == missing)
-                    arms.push_back(Arm(Move(Move::Kind::Chord, cell, subset)));
+                    arms.push_back(Arm(mss::thrp::Move(mss::thrp::Move::Kind::Chord, cell, subset)));
         }
     }
 
@@ -401,7 +400,7 @@ struct ThrPRoot {
         for (int i = 0; i < (int)maps; ++i) integer(file, result.worlds[i].bv, 1);
         for (int arm = 0; arm < (int)result.arms.size; ++arm) {
             const Arm &row = result.arms[arm];
-            integer(file, row.move.cell, 2); integer(file, row.move.kind == Move::Kind::Chord, 1); integer(file, row.move.flags, 1);
+            integer(file, row.move.cell, 2); integer(file, row.move.kind == mss::thrp::Move::Kind::Chord, 1); integer(file, row.move.addFlags, 1);
             integer(file, row.wins, 4); integer(file, row.losses, 4);
             const double mean = row.records.count ? row.sum / row.records.count : std::numeric_limits<double>::quiet_NaN();
             integer(file, std::bit_cast<std::uint64_t>(mean), 8);
@@ -412,7 +411,7 @@ struct ThrPRoot {
         std::printf("%s：%zu 张图，%zu 招，%d 条记录\n", path, maps, result.arms.size, result.calls);
         std::fflush(stdout);
     }
-    Move collect(Episode &actual, mss::U128 gameSeed, std::uint64_t id, int threadId, mss::Suggest::Pool &suggestions, const Config &config) {
+    mss::thrp::Move collect(Episode &actual, mss::U128 gameSeed, std::uint64_t id, int threadId, mss::Suggest::Pool &suggestions, const Config &config) {
         mss::Position::Pool positions;
         mss::Position::State position = mss::Position().analyze(actual.position.board, positions, config.position);
         const long double total = mss::Position().countWays(position, positions);
@@ -456,7 +455,7 @@ struct ThrPRoot {
             for (int i = 0; i < 2; ++i) if (result.arms[pending[i]].records.count == (std::size_t)at)
                 take(pending[i], at, result, actual, suggestions, config);
         }
-        const Move chosen = result.arms[best(result)].move;
+        const mss::thrp::Move chosen = result.arms[best(result)].move;
         save(config, id, threadId, gameSeed, actual, result);
         return chosen;
     }
@@ -480,10 +479,10 @@ struct ThrPRoot {
             const mss::Position::ProbabilityResult probability = mss::Position().analyzeProbability(episode.position, episode.positions);
             if (mss::Probability().mineProbability(probability.boxes, episode.positions.probabilities, corner,
                 episode.position.board, episode.position.basic, episode.position.structure) == 1.0L) continue;
-            apply(episode, Move(Move::Kind::Open, corner));
+            apply(episode, mss::thrp::Move(mss::thrp::Move::Kind::Open, corner));
         }
         while (episode.state == Episode::State::Running && (!stop || !stop->load(std::memory_order_relaxed))) {
-            const Move move = uniform(random, 10) == 0 ? collect(episode, actualSeed, id, threadId, suggestions, config) :
+            const mss::thrp::Move move = uniform(random, 10) == 0 ? collect(episode, actualSeed, id, threadId, suggestions, config) :
                 suggest(episode, suggestions, config);
             apply(episode, move);
         }

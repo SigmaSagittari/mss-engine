@@ -1,38 +1,42 @@
 #include "algo/thrp_engine/basic/java_safeeff.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 
 #include "core/algorithm/neighbors.h"
 #include "core/compiler.h"
+#include "core/datastructure/span.h"
 
 namespace mss {
 
-struct JavaSafeEff::Chord {
-    CellId cell;
-    int gain;
-    int price;
-    int exposed;
-    int order;
-};
-
 struct JavaSafeEff::Workspace {
-    struct Candidate {
+    using Cell = ObservedBoard::CellState;
+    using CellId = ObservedBoard::CellId;
+
+    struct Chord {
         CellId cell;
-        std::uint32_t hash;
-        int order;
+        int gain, exposed;
+        std::uint8_t addFlags;
+
+        bool preferred(const Chord &other) const {
+            if (gain != other.gain) return gain > other.gain;
+            if (exposed != other.exposed) return exposed > other.exposed;
+            return cell < other.cell;
+        }
+
+        thrp::Move move() const { return {thrp::Move::Kind::Chord, cell, addFlags}; }
     };
-    vector<CellId> clears;
-    vector<CellId> witnesses;
-    vector<int> exposure;
+
+    struct Candidate { CellId cell; unsigned int hash; int order; };
+
+    vector<CellId> clears, witnesses;
     vector<Chord> chords;
     vector<char> nonzero;
+    vector<int> exposure;
     vector<Candidate> nearMines;
-    vector<CellId> candidates;
-
-    ObservedBoard::Result marked;
-    ObservedBoard::Result counted;
+    ObservedBoard::Result marked, counted;
     Position::Pool adjusted;
 
     Workspace() : marked(0, 0, 0), counted(0, 0, 0) {}
@@ -43,78 +47,121 @@ MSS_NOINLINE JavaSafeEff::Workspace &JavaSafeEff::getWorkspace() {
     return workspace;
 }
 
-void JavaSafeEff::findChords(const ObservedBoard::Result &board, const DynamicBitset &flags, const vector<CellId> &witnesses, vector<Chord> &chords) {
-    using Cell = ObservedBoard::CellState;
-    Workspace &workspace = getWorkspace();
-    const int rows = board.cells.rows(), cols = board.cells.cols(), size = rows * cols;
-    const Cell *cells = board.cells[0];
-    vector<int> &exposure = workspace.exposure;
-    exposure.resize(size);
-    std::fill_n(exposure.data, size, 0);
-    chords.resize(0);
-    for (int i = 0; i < (int)witnesses.size; ++i) {
-        const CellId cell = witnesses[i];
-        const int digit = (int)cells[cell];
-        const auto [row, col] = board.pos(cell);
-        int mines = 0, paidFlags = 0, hidden = 0;
-        bool wrongFlag = false;
-        forEachAdjacent(row, col, rows, cols, [&](int y, int x) {
-            const Cell state = board.cells[y][x];
-            const bool flagged = flags.test(board.id(y, x));
-            mines += state == Cell::ForcedMine;
-            hidden += state == Cell::Hidden || state == Cell::ForcedSafe;
-            paidFlags += flagged && state == Cell::ForcedMine;
-            wrongFlag |= flagged && state != Cell::ForcedMine;
-        });
-        const int price = digit - paidFlags + (digit != 0);
-        if (wrongFlag || mines != digit || hidden == 0 || hidden < price) continue;
+template <typename Apply>
+void JavaSafeEff::determined(const Position::State &position, const Probability::BoxResult &boxes,
+                const Position::Pool &positions, long double target, Apply apply) {
+    using CellId = ObservedBoard::CellId;
+    boxes.frontierCells(positions.probabilities, position.structure, [&](CellId cell, long double chance) {
+        if (chance == target) apply(cell);
+    });
+    if (position.basic.unknownSum && boxes.tCellProbability == target) position.basic.tCells(apply);
+}
 
+int JavaSafeEff::mark(const Position::State &position, const Position::Pool &positions,
+         const Probability::BoxResult &boxes, ObservedBoard::Result &marked, vector<ObservedBoard::CellId> &witnesses) {
+    using Cell = Workspace::Cell;
+    using CellId = Workspace::CellId;
+    const ObservedBoard::Result &board = position.board;
+    const int rows = board.cells.rows(), cols = board.cells.cols();
+    marked.totalMines = board.totalMines;
+    marked.cells.resize(rows, cols, Cell::Hidden);
+    const span<Cell> digits{marked.cells[0], rows * cols};
+    std::copy_n(board.cells[0], digits.size, digits.begin());
+    int added = 0;
+    witnesses.size = 0;
+    const span<const Basic::Mark> marks{position.basic.marks[0], digits.size};
+    for (int cell = 0; cell < rows * cols; ++cell) {
+        const Cell digit = digits[cell];
+        if (digit > Cell::Num0 && ObservedBoard().isNumber(digit)) witnesses.push_back(cell);
+        else if (digit == Cell::Hidden && marks[cell] == Basic::Mark::F) {
+            digits[cell] = Cell::ForcedMine;
+            ++added;
+        }
+    }
+    determined(position, boxes, positions, 1.0L, [&](CellId cell) {
+        if (digits[cell] != Cell::Hidden) return;
+        digits[cell] = Cell::ForcedMine;
+        ++added;
+    });
+    return added;
+}
+
+struct JavaSafeEff::Selection {
+    using Cell = Workspace::Cell;
+    using CellId = Workspace::CellId;
+    using Chord = Workspace::Chord;
+    const Grid<Cell> &digits;
+    const DynamicBitset &flags;
+    int rows, cols;
+
+    bool covered(CellId cell) const { return digits[0][cell] == Cell::Hidden || digits[0][cell] == Cell::ForcedSafe; }
+
+    template <typename Visit>
+    void adjacent(CellId cell, Visit visit) const {
+        forEachAdjacent(cell / cols, cell % cols, rows, cols, [&](int r, int c) { visit(r * cols + c); });
+    }
+
+    void findChords(const vector<CellId> &witnesses, vector<int> &exposure, vector<Chord> &chords) const;
+    void nearbyClears(const Position::State &position, const Position::Pool &positions, const Probability::BoxResult &boxes,
+                      vector<char> &nonzero, vector<Workspace::Candidate> &nearMines) const;
+    thrp::Move score(const Position::State &position, const Position::Pool &positions, const Position::ProbabilityResult &probability,
+                   const vector<Chord> &chords, const vector<CellId> &clears, const vector<char> &nonzero,
+                   const vector<Workspace::Candidate> &nearMines) const;
+};
+
+void JavaSafeEff::Selection::findChords(const vector<CellId> &witnesses, vector<int> &exposure, vector<Chord> &chords) const {
+    chords.size = 0;
+    if (!witnesses.size) return;
+    exposure.resize(rows * cols);
+    std::fill_n(exposure.data, exposure.size, -1);
+    for (int i = 0; i < (int)witnesses.size; ++i) {
+        const int cell = witnesses[i];
+        int mines = 0, hidden = 0, index = 0;
+        unsigned int needed = 0;
+        bool wrong = false;
+        adjacent(cell, [&](CellId next) {
+            const bool mine = digits[0][next] == Cell::ForcedMine, paid = flags.test(next);
+            mines += mine;
+            hidden += covered(next);
+            wrong |= paid && !mine;
+            if (mine && !paid) needed |= 1U << index;
+            ++index;
+        });
+        const int price = CountBits()(needed) + 1;
+        if (wrong || mines != (int)digits[0][cell] || hidden < price) continue;
         int exposed = 0;
-        forEachAdjacent(row, col, rows, cols, [&](int y, int x) {
-            if (board.cells[y][x] != Cell::ForcedMine) return;
-            forEachAdjacent(y, x, rows, cols, [&](int nearRow, int nearCol) {
-                const CellId neighbor = board.id(nearRow, nearCol);
-                if (exposure[neighbor] == i + 1 || (cells[neighbor] != Cell::Hidden && cells[neighbor] != Cell::ForcedSafe)) return;
-                exposure[neighbor] = i + 1;
+        adjacent(cell, [&](CellId mine) {
+            if (digits[0][mine] != Cell::ForcedMine) return;
+            adjacent(mine, [&](CellId next) {
+                if (exposure[next] == cell || !covered(next)) return;
+                exposure[next] = cell;
                 ++exposed;
             });
         });
-        chords.push_back({cell, hidden - price, price, exposed, i});
+        chords.push_back({cell, hidden - price, exposed, (std::uint8_t)needed});
     }
-    if (chords.size > 1) std::sort(chords.data, chords.data + chords.size, [](const Chord &left, const Chord &right) {
-        if (left.gain != right.gain) return left.gain > right.gain;
-        if (left.exposed != right.exposed) return left.exposed > right.exposed;
-        return left.order < right.order;
-    });
 }
 
-void JavaSafeEff::orderClears(const ObservedBoard::Result &marked, const Position::State &position, const Position::Pool &positions,
-                              const Position::ProbabilityResult &probability, const DynamicBitset &flags,
-                              const vector<CellId> &clears, vector<char> &nonzero, vector<CellId> &candidates) {
-    using Cell = ObservedBoard::CellState;
-    Workspace &workspace = getWorkspace();
-    const int rows = marked.cells.rows(), cols = marked.cells.cols(), size = rows * cols;
-    vector<Workspace::Candidate> &nearMines = workspace.nearMines;
-    nonzero.resize(size);
-    nearMines.resize(0);
-    candidates.resize(0);
-    for (int i = 0; i < size; ++i) nonzero[i] = 0;
+void JavaSafeEff::Selection::nearbyClears(const Position::State &position, const Position::Pool &positions, const Probability::BoxResult &boxes,
+                             vector<char> &nonzero, vector<Workspace::Candidate> &nearMines) const {
+    nonzero.resize(rows * cols);
+    std::fill_n(nonzero.data, nonzero.size, 0);
+    nearMines.size = 0;
 
     // 原版从已证实雷的邻格补入明安候选，并按 Location 在 HashMap 中的顺序比较。
     // 最后一行和最后一列的雷仍计入收益，只跳过这一轮候选收集。
     constexpr int dx[8] = {0, 1, 1, 1, 0, -1, -1, -1};
     constexpr int dy[8] = {-1, -1, 0, 1, 1, 1, 0, -1};
-    std::uint32_t capacity = 16;
+    unsigned int capacity = 16;
     for (int col = 0; col + 1 < cols; ++col) for (int row = 0; row + 1 < rows; ++row) {
-        if (marked.cells[row][col] != Cell::ForcedMine) continue;
+        if (digits[0][row * cols + col] != Cell::ForcedMine) continue;
         for (int direction = 0; direction < 8; ++direction) {
             const int y = row + dy[direction], x = col + dx[direction];
             if (y < 0 || y >= rows || x < 0 || x >= cols) continue;
-            const CellId cell = marked.id(y, x);
-            if (nonzero[cell] || (marked.cells[y][x] != Cell::Hidden && marked.cells[y][x] != Cell::ForcedSafe)) continue;
+            const CellId cell = y * cols + x;
+            if (nonzero[cell] || !covered(cell)) continue;
             nonzero[cell] = 1;
-            const std::uint32_t location = 10000U * y + x;
-            const std::uint32_t hash = location ^ (location >> 16);
+            const unsigned int location = 10000U * y + x, hash = location ^ (location >> 16);
             bool expand = 4 * (nearMines.size + 1) > 3 * capacity;
             if (!expand && capacity < 64 && nearMines.size >= 8) {
                 int collisions = 0;
@@ -126,188 +173,137 @@ void JavaSafeEff::orderClears(const ObservedBoard::Result &marked, const Positio
             nearMines.push_back({cell, hash, (int)nearMines.size});
         }
     }
-    for (int i = 0; i < (int)clears.size; ++i) {
-        if (!nonzero[clears[i]]) candidates.push_back(clears[i]);
-    }
-    if (nearMines.size > 1) std::sort(nearMines.data, nearMines.data + nearMines.size, [capacity](const Workspace::Candidate &left, const Workspace::Candidate &right) {
-        const std::uint32_t a = left.hash & (capacity - 1), b = right.hash & (capacity - 1);
-        return a != b ? a < b : left.order < right.order;
+    if (nearMines.size > 1) std::sort(nearMines.data, nearMines.data + nearMines.size, [capacity](const Workspace::Candidate &a, const Workspace::Candidate &b) {
+        const unsigned int left = a.hash & (capacity - 1), right = b.hash & (capacity - 1);
+        return left == right ? a.order < b.order : left < right;
     });
+    int kept = 0;
     for (int i = 0; i < (int)nearMines.size; ++i) {
         const CellId cell = nearMines[i].cell;
-        if (flags.test(cell)) continue;
-        const long double mine = Probability().mineProbability(probability.boxes, positions.probabilities, cell, position.board, position.basic, position.structure);
-        if (mine == 0.0L) candidates.push_back(cell);
+        if (!flags.test(cell) && Probability().mineProbability(boxes, positions.probabilities, cell, position.board, position.basic, position.structure) == 0.0L)
+            nearMines[kept++] = nearMines[i];
     }
+    nearMines.size = kept;
 }
 
-int JavaSafeEff::secondGain(const ObservedBoard::Result &board, const DynamicBitset &flags, CellId first, CellId second, bool secondChordClick) {
-    using Cell = ObservedBoard::CellState;
-    const int rows = board.cells.rows(), cols = board.cells.cols();
-    const auto [firstRow, firstCol] = board.pos(first);
-    const auto [row, col] = board.pos(second);
-    int gain = -secondChordClick;
-    forEachAdjacent(row, col, rows, cols, [&](int y, int x) {
-        if (std::abs(y - firstRow) <= 1 && std::abs(x - firstCol) <= 1) return;
-        const Cell state = board.cells[y][x];
-        if (state == Cell::ForcedMine) gain -= !flags.test(board.id(y, x));
-        else gain += state == Cell::Hidden || state == Cell::ForcedSafe;
-    });
-    return gain;
-}
+thrp::Move JavaSafeEff::Selection::score(const Position::State &position, const Position::Pool &positions,
+                         const Position::ProbabilityResult &probability, const vector<Chord> &chords,
+                         const vector<CellId> &clears, const vector<char> &nonzero, const vector<Workspace::Candidate> &nearMines) const {
+    const int chordCount = chords.size;
+    int first = chordCount;
+    for (int i = 0; i < chordCount; ++i)
+        if (first == chordCount || chords[i].preferred(chords[first])) first = i;
+    const int firstGain = first == chordCount ? 0 : chords[first].gain;
+    thrp::Move selected;
+    if (first != chordCount) selected = chords[first].move();
 
-JavaSafeEff::Move JavaSafeEff::score(const ObservedBoard::Result &board, const DynamicBitset &flags, const Position::State &counted,
-                            const Position::Pool &positions, const Position::ProbabilityResult &probability, CellId firstClear,
-                            const vector<Chord> &chords, const vector<char> &nonzero, const vector<CellId> &candidates) {
-    using Cell = ObservedBoard::CellState;
-    const int rows = board.cells.rows(), cols = board.cells.cols();
-    const int firstGain = chords.size != 0 ? chords[0].gain : 0;
-    Move selected(Move::Kind::Open, firstClear);
-    bool selectedScored = false;
-    if (chords.size != 0 && (firstGain > 0 || chords[0].price > 0)) {
-        selected = Move(Move::Kind::Chord, chords[0].cell);
-        selectedScored = true;
-    }
     const long double total = probability.totalWays;
     long double best = firstGain * total;
-    CellId neutral = firstClear;
+    CellId neutral = clears[0];
     bool hasNeutral = false;
-    for (int i = 0; i < (int)candidates.size; ++i) {
-        const CellId cell = candidates[i];
-        const auto [row, col] = board.pos(cell);
-        int digit = 0, paidFlags = 0, hidden = 0;
+    const int clearCount = clears.size, nearCount = nearMines.size;
+    for (int clear = 0, near = 0; clear < clearCount || near < nearCount;) {
+        const bool direct = clear < clearCount;
+        const CellId cell = direct ? clears[clear++] : nearMines[near++].cell;
+        if (direct && nonzero[cell]) continue;
+        const int row = cell / cols, col = cell % cols;
+        int digit = 0, reward = 0;
         bool neutralCandidate = !hasNeutral;
-        forEachAdjacent(row, col, rows, cols, [&](int y, int x) {
-            const Cell state = board.cells[y][x];
-            const bool covered = state == Cell::Hidden || state == Cell::ForcedSafe;
-            digit += state == Cell::ForcedMine;
-            hidden += covered;
-            paidFlags += state == Cell::ForcedMine && flags.test(board.id(y, x));
-            if (neutralCandidate && covered && !nonzero[board.id(y, x)]) neutralCandidate = false;
+        adjacent(cell, [&](CellId next) {
+            if (digits[0][next] == Cell::ForcedMine) {
+                ++digit;
+                reward -= !flags.test(next);
+            } else if (covered(next)) {
+                ++reward;
+                neutralCandidate &= nonzero[next] != 0;
+            }
         });
         if (neutralCandidate) {
             neutral = cell;
             hasNeutral = true;
         }
-        const int reward = hidden - digit + paidFlags - (digit != 0);
+        reward -= digit != 0;
         if (reward <= firstGain) continue;
         Observe::Result reading;
-        Position().observe(counted, probability, positions.probabilities, cell, reading);
-        if (digit == 0) {
+        Position().observe(position, probability, positions.probabilities, cell, reading);
+        if (!digit) {
             // 原版将开零概率四舍五入到小数点后十位，再与 0.375 比较。
             if (reading.probability[0] < 0.37499999995L) continue;
             if (std::none_of(reading.probability + 1, reading.probability + 10, [](long double p) { return p != 0.0L; }))
-                return Move(Move::Kind::Open, cell);
+                return {thrp::Move::Kind::Open, cell};
         }
         const long double matching = std::round(reading.probability[digit] * total);
-        Move candidate(Move::Kind::Open, cell);
+        int prior = chordCount;
         long double gain = reward * matching;
-        for (int j = 0; j < (int)chords.size; ++j) {
+        for (int j = 0; j < chordCount; ++j) {
             const Chord &chord = chords[j];
-            const auto [y, x] = board.pos(chord.cell);
-            if (std::abs(y - row) > 1 || std::abs(x - col) > 1) continue;
-            const long double combined = chord.gain * total + secondGain(board, flags, chord.cell, cell, digit != 0) * matching;
-            if (combined > gain || (combined == gain && candidate.kind == Move::Kind::Open)) {
-                candidate = Move(Move::Kind::Chord, chord.cell);
+            const int r = chord.cell / cols, c = chord.cell % cols;
+            if (std::abs(r - row) > 1 || std::abs(c - col) > 1) continue;
+            int secondGain = -(digit != 0);
+            forEachAdjacent(row, col, rows, cols, [&](int y, int x) {
+                if (std::abs(r - y) <= 1 && std::abs(c - x) <= 1) return;
+                const CellId next = y * cols + x;
+                if (digits[0][next] == Cell::ForcedMine) secondGain -= !flags.test(next);
+                else secondGain += covered(next);
+            });
+            const long double combined = chord.gain * total + secondGain * matching;
+            if (combined > gain || (combined == gain && (prior == chordCount || chord.preferred(chords[prior])))) {
+                prior = j;
                 gain = combined;
             }
         }
         if (gain > best) {
             best = gain;
-            selected = candidate;
-            selectedScored = true;
+            selected = prior != chordCount ? chords[prior].move() : thrp::Move{thrp::Move::Kind::Open, cell};
         }
     }
-    return selectedScored ? selected : Move(Move::Kind::Open, neutral);
+    return selected.kind != thrp::Move::Kind::None ? selected : thrp::Move{thrp::Move::Kind::Open, neutral};
 }
 
-JavaSafeEff::Move JavaSafeEff::chord(const ObservedBoard::Result &board, const DynamicBitset &flags, CellId cell) {
-    const auto [row, col] = board.pos(cell);
-    unsigned char addFlags = 0;
-    int index = 0;
-    forEachAdjacent(row, col, board.cells.rows(), board.cells.cols(), [&](int y, int x) {
-        const CellId neighbor = board.id(y, x);
-        if (board.cells[y][x] == ObservedBoard::CellState::ForcedMine && !flags.test(neighbor)) addFlags |= 1 << index;
-        ++index;
-    });
-    return Move(Move::Kind::Chord, cell, addFlags);
-}
-
-JavaSafeEff::Move JavaSafeEff::analyze(const Position::State &position, const Position::Pool &positions,
+thrp::Move JavaSafeEff::analyze(const Position::State &position, const Position::Pool &positions,
                               const Position::ProbabilityResult &probability, const DynamicBitset &flags) {
-    using Cell = ObservedBoard::CellState;
+    using Cell = Workspace::Cell;
+    using CellId = Workspace::CellId;
+    using Chord = Workspace::Chord;
     Workspace &workspace = getWorkspace();
     vector<CellId> &clears = workspace.clears;
-    clears.resize(0);
-    auto addClear = [&](CellId cell) {
-        if (!flags.test(cell)) clears.push_back(cell);
-    };
-    position.basic.safeCells(addClear);
-    probability.boxes.frontierCells(positions.probabilities, position.structure, [&](CellId cell, long double mine) {
-        if (mine == 0.0L) addClear(cell);
-    });
-    if (position.basic.unknownSum != 0 && probability.boxes.tCellProbability == 0.0L)
-        position.basic.tCells(addClear);
-    if (clears.size == 0) return {};
-
-    const ObservedBoard::Result &board = position.board;
-    const int rows = board.cells.rows(), cols = board.cells.cols(), size = rows * cols;
-    ObservedBoard::Result &marked = workspace.marked;
-    marked.totalMines = board.totalMines;
-    marked.cells.resize(rows, cols, Cell::Hidden);
-    std::copy_n(board.cells[0], size, marked.cells[0]);
-
-    vector<CellId> &witnesses = workspace.witnesses;
-    witnesses.resize(0);
-    int extra = 0;
-    for (int cell = 0; cell < size; ++cell) {
-        const Cell visible = marked.cells[0][cell];
-        if (visible != Cell::Num0 && ObservedBoard().isNumber(visible)) witnesses.push_back(cell);
-        if (visible == Cell::Hidden && position.basic.marks[0][cell] == Basic::Mark::F) {
-            marked.cells[0][cell] = Cell::ForcedMine;
-            ++extra;
-        }
-    }
-    probability.boxes.frontierCells(positions.probabilities, position.structure, [&](CellId cell, long double mine) {
-        if (mine == 1.0L && marked.cells[0][cell] == Cell::Hidden) {
-            marked.cells[0][cell] = Cell::ForcedMine;
-            ++extra;
-        }
-    });
-    if (position.basic.unknownSum != 0 && probability.boxes.tCellProbability == 1.0L) {
-        position.basic.tCells([&](CellId cell) {
-            if (marked.cells[0][cell] == Cell::Hidden) {
-                marked.cells[0][cell] = Cell::ForcedMine;
-                ++extra;
-            }
-        });
-    }
-
-    vector<Chord> &chords = workspace.chords;
     vector<char> &nonzero = workspace.nonzero;
-    vector<CellId> &candidates = workspace.candidates;
-    findChords(marked, flags, witnesses, chords);
-    orderClears(marked, position, positions, probability, flags, clears, nonzero, candidates);
+    vector<int> &exposure = workspace.exposure;
+    vector<Chord> &chords = workspace.chords;
+    clears.size = 0;
+    struct Unflagged {
+        const DynamicBitset &flags;
+        vector<CellId> &clears;
+        void operator()(CellId cell) const {
+            if (!flags.test(cell)) clears.push_back(cell);
+        }
+    } unflagged{flags, clears};
+    position.basic.safeCells(unflagged);
+    determined(position, probability.boxes, positions, 0.0L, unflagged);
+    if (!clears.size) return {};
 
-    Move move(Move::Kind::Open, clears[0]);
-    if (extra > 0) {
-        // 原版确认新雷后，余雷数立刻减少，未揭格数到下次扫描才减少。
-        // 试算时补同样数量的独立自由格，保证整盘摆法数与原版同口径。
-        Position::Pool &storage = workspace.adjusted;
-        storage.clear();
-        ObservedBoard::Result &counted = workspace.counted;
-        counted.totalMines = marked.totalMines;
-        counted.cells.resize(rows + 1 + (extra + cols - 1) / cols, cols, Cell::ForcedSafe);
-        std::copy_n(marked.cells[0], size, counted.cells[0]);
-        std::fill_n(counted.cells[rows + 1], extra, Cell::Hidden);
-        Position::State padded = Position().analyze(counted, storage, position.config());
-        const Position::ProbabilityResult adjusted = Position().analyzeProbability(padded, storage);
-        move = score(marked, flags, padded, storage, adjusted, clears[0], chords, nonzero, candidates);
-        storage.clear();
-    } else {
-        move = score(marked, flags, position, positions, probability, clears[0], chords, nonzero, candidates);
-    }
-    if (move.kind == Move::Kind::Chord) move = chord(marked, flags, move.cell);
+    ObservedBoard::Result &marked = workspace.marked;
+    vector<CellId> &witnesses = workspace.witnesses;
+    const int extra = mark(position, positions, probability.boxes, marked, witnesses);
+    const int rows = marked.cells.rows(), cols = marked.cells.cols();
+    const Selection select{marked.cells, flags, rows, cols};
+    select.findChords(witnesses, exposure, chords);
+    vector<Workspace::Candidate> &nearMines = workspace.nearMines;
+    select.nearbyClears(position, positions, probability.boxes, nonzero, nearMines);
+    if (!extra) return select.score(position, positions, probability, chords, clears, nonzero, nearMines);
+
+    // 原版确认新雷时立即更新余雷数，盖格数在下次扫描才更新。补足独立自由格复现试算。
+    Position::Pool &storage = workspace.adjusted;
+    storage.clear();
+    ObservedBoard::Result &counted = workspace.counted;
+    counted.totalMines = marked.totalMines;
+    counted.cells.resize(rows + 1 + (extra + cols - 1) / cols, cols, Cell::ForcedSafe);
+    std::copy_n(marked.cells[0], rows * cols, counted.cells[0]);
+    std::fill_n(counted.cells[rows + 1], extra, Cell::Hidden);
+    Position::State padded = Position().analyze(counted, storage, position.config());
+    const Position::ProbabilityResult adjusted = Position().analyzeProbability(padded, storage);
+    const thrp::Move move = select.score(padded, storage, adjusted, chords, clears, nonzero, nearMines);
+    storage.clear();
     return move;
 }
 

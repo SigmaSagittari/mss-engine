@@ -82,13 +82,7 @@
     <ClCompile Include="..\code\algo\thrp_engine\basic\java_safeeff.cpp">
       <Filter>algo\thrp_engine\basic</Filter>
     </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\layout_filter\constraints.cpp">
-      <Filter>algo\thrp_engine\bruteforce\layout_filter</Filter>
-    </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\dom\dom.cpp">
-      <Filter>algo\thrp_engine\dom</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\dom\frontier_solver.cpp">
       <Filter>algo\thrp_engine\dom</Filter>
     </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\effboard_finder\eff_opening.cpp">
@@ -103,16 +97,13 @@
     <ClCompile Include="..\code\algo\thrp_engine\thrp_type.cpp">
       <Filter>algo\thrp_engine</Filter>
     </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\layout_filter\joint_filter.cpp">
-      <Filter>algo\thrp_engine\bruteforce\layout_filter</Filter>
+    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\click_plans.cpp">
+      <Filter>algo\thrp_engine\bruteforce</Filter>
     </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\bruteforce\layout_filter\layout_filter.cpp">
       <Filter>algo\thrp_engine\bruteforce\layout_filter</Filter>
     </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\click_plans.cpp">
-      <Filter>algo\thrp_engine\bruteforce</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\click_query.cpp">
+    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\moves.cpp">
       <Filter>algo\thrp_engine\bruteforce</Filter>
     </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\bruteforce\scoring.cpp">
@@ -121,22 +112,10 @@
     <ClCompile Include="..\code\algo\thrp_engine\bruteforce\strategy.cpp">
       <Filter>algo\thrp_engine\bruteforce</Filter>
     </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\moves.cpp">
-      <Filter>algo\thrp_engine\bruteforce</Filter>
-    </ClCompile>
     <ClInclude Include="..\code\algo\thrp_engine\basic\java_safeeff.h">
       <Filter>algo\thrp_engine\basic</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\layout_filter\constraints.h">
-      <Filter>algo\thrp_engine\bruteforce\layout_filter</Filter>
-    </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\dom\dom.h">
-      <Filter>algo\thrp_engine\dom</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\dom\frontier_solver.h">
-      <Filter>algo\thrp_engine\dom</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\dom\click_graph.h">
       <Filter>algo\thrp_engine\dom</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\effboard_finder\eff_opening.h">
@@ -145,37 +124,25 @@
     <ClInclude Include="..\code\algo\thrp_engine\move_proof\move_proof.h">
       <Filter>algo\thrp_engine\move_proof</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\strategy_type.h">
-      <Filter>algo\thrp_engine\bruteforce</Filter>
-    </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\thrp.h">
       <Filter>algo\thrp_engine</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\thrp_type.h">
       <Filter>algo\thrp_engine</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\layout_filter\joint_filter.h">
-      <Filter>algo\thrp_engine\bruteforce\layout_filter</Filter>
+    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\click_plans.h">
+      <Filter>algo\thrp_engine\bruteforce</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\layout_filter\layout_filter.h">
       <Filter>algo\thrp_engine\bruteforce\layout_filter</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\click_plans.h">
-      <Filter>algo\thrp_engine\bruteforce</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\click_query.h">
-      <Filter>algo\thrp_engine\bruteforce</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\ceff.h">
+    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\moves.h">
       <Filter>algo\thrp_engine\bruteforce</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\scoring.h">
       <Filter>algo\thrp_engine\bruteforce</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\strategy.h">
-      <Filter>algo\thrp_engine\bruteforce</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\moves.h">
       <Filter>algo\thrp_engine\bruteforce</Filter>
     </ClInclude>
     <ClCompile Include="..\code\algo\probability_engine\basic\basic.cpp">

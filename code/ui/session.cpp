@@ -34,8 +34,7 @@ struct Session::FormField {
 
 struct Session::Workspace {
     Grid<char> layout;
-    EffOpening::Geometry effGeometry;
-    vector<int> effOpening;
+    EffOpening::Result effBoard;
 };
 
 MSS_NOINLINE Session::Workspace &Session::getWorkspace() {
@@ -499,11 +498,11 @@ std::string Session::analyzeThrP(const std::string &body, const std::function<vo
     vector<int> candidates;
     if (!parseCandidates(fields, cells, candidates))
         return error(Error::CellIndex);
-    const bool canBrute = rows * cols <= ThrPBoard::maxCells;
+    const bool canBrute = rows * cols <= thrp::Board::maxCells;
     Position::Config positionConfig = config_.position;
     if (!parsePositionConfig(fields, positionConfig))
         return error(Error::SolverOrder);
-    int clicks;
+    int clicks = 0;
     const std::string clicksText = formFieldText(fields, "clicks");
     if (canBrute || !clicksText.empty()) {
         if (!parseInteger(clicksText, clicks) || clicks < 0)
@@ -515,9 +514,9 @@ std::string Session::analyzeThrP(const std::string &body, const std::function<vo
     if (mask.size() != cells.size() || mask.find_first_not_of("01") != std::string::npos)
         return error(Error::PlayerFlags);
     int candidateLimit = 10'000'000;
-    int rootMemoryMiB = ThrP::defaultJointMemory / (1024 * 1024);
+    int rootMemoryMiB = 2560;
     int domLimit = 1'000'000;
-    int minThrPPercent = ThrP::defaultMinThrPPercent;
+    int minThrPPercent = 200;
     const std::string candidateLimitText = formFieldText(fields, "candidateLimit");
     const std::string rootMemoryText = formFieldText(fields, "rootMemoryMiB");
     const std::string domLimitText = formFieldText(fields, "domLimit");
@@ -534,28 +533,16 @@ std::string Session::analyzeThrP(const std::string &body, const std::function<vo
         if (mask[cell] == '1' && cells[cell] >= '0' && cells[cell] <= '8')
             return error(Error::ThrPFlagOnOpen);
     std::chrono::steady_clock::time_point nextUpdate = std::chrono::steady_clock::now();
-    auto report = [&](const ThrP::Progress &state) {
-        const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
-        if (now < nextUpdate) return;
-        nextUpdate = now + std::chrono::milliseconds(100);
-        std::ostringstream update;
-        update << "{\"progress\":{\"phase\":" << (int)state.phase
-               << ",\"candidateCount\":" << state.legal << ",\"enumerated\":" << state.filtered.analyzed
-               << ",\"rootAnalyzed\":" << state.filtered.analyzed << ",\"rootEligible\":" << state.filtered.eligible
-               << ",\"rootDomCalls\":" << state.filtered.domCalls << ",\"rootNodes\":" << state.filtered.nodes
-               << ",\"searchDomCalls\":" << state.searchQueries
-               << ",\"domLimit\":" << domLimit << ",\"minThrPPercent\":" << minThrPPercent << "}}";
-        publish(update.str());
-    };
-    const std::uint64_t frontierBytes = rootMemoryMiB * std::uint64_t{1024} * 1024;
+    const unsigned long long frontierBytes = rootMemoryMiB * 1024ULL * 1024;
     const bool stopAfterProof = formFieldText(fields, "stopAfterProof") == "true";
     const std::string scoreTable = formFieldText(fields, "scoreTable");
-    using ScoreMode = ThrPScoring::Config::Mode;
+    using ScoreMode = thrp::Scoring::Config::Mode;
     ScoreMode scoring = ScoreMode::Exponential;
     if (scoreTable == "goal-eff") scoring = ScoreMode::GoalEff;
     else if (scoreTable == "ceff" || (scoreTable.empty() && formFieldText(fields, "useCeff") == "true")) scoring = ScoreMode::Ceff;
     else if (!scoreTable.empty() && scoreTable != "exponential") return error(Error::ThrPScoreTable);
-    const ThrP::Config config{{(size_t)candidateLimit, frontierBytes}, stopAfterProof, {{scoring, minThrPPercent}, (size_t)domLimit}, ThrP::Fallback::JavaSafeEff};
+    const ThrP::Config config{(unsigned long long)candidateLimit, stopAfterProof,
+        {{scoring, minThrPPercent}, frontierBytes, (unsigned long long)domLimit}, ThrP::Config::Fallback::JavaSafeEff};
     const ObservedBoard::Result board = decodeBoardCells(rows, cols, mines, cells);
     Analysis *root = analysis_.get();
     if (!root || !root->matches(board, positionConfig)) {
@@ -569,86 +556,107 @@ std::string Session::analyzeThrP(const std::string &body, const std::function<vo
     playerFlags.resize(rows * cols);
     for (int cell = 0; cell < rows * cols; ++cell)
         if (mask[cell] == '1') playerFlags.set(cell);
-    const ThrP::Result analysis = canBrute
-        ? ThrP().analyze(root->checked.state, root->positions, playerFlags, clicks, config,
-                         publish ? ThrPObserver<ThrP::Progress>(report) : ThrPObserver<ThrP::Progress>{},
-                         {candidates.data, (int)candidates.size})
-        : ThrP().analyzeUnsupported(root->checked.state, root->positions, playerFlags, candidates.size ? ThrP::Fallback::None : config.fallback);
+    Position::State &state = root->checked.state;
+    Position::Pool &positions = root->positions;
+    const ThrP::Result analysis = publish ?
+        ThrP().analyze(state, positions, playerFlags, clicks, candidates, config, [&](const ThrP::Progress &progress) {
+            const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+            if (now < nextUpdate) return;
+            nextUpdate = now + std::chrono::milliseconds(100);
+            std::ostringstream update;
+            update << "{\"progress\":{\"phase\":" << (int)progress.phase
+                   << ",\"candidateCount\":" << progress.legal << ",\"enumerated\":" << progress.filtered.analyzed
+                   << ",\"rootAnalyzed\":" << progress.filtered.analyzed << ",\"rootEligible\":" << progress.filtered.eligible
+                   << ",\"rootDomCalls\":" << progress.filtered.domCalls << ",\"rootNodes\":" << progress.filtered.nodes
+                   << ",\"searchDomCalls\":" << progress.searchQueries
+                   << ",\"domLimit\":" << domLimit << ",\"minThrPPercent\":" << minThrPPercent << "}}";
+            publish(update.str());
+        }) :
+        ThrP().analyze(state, positions, playerFlags, clicks, candidates, config);
     std::ostringstream result;
-    result << std::setprecision(18) << "{\"ok\":true,\"status\":" << (int)analysis.status
+    result << std::setprecision(18) << "{\"ok\":true,\"status\":" << (int)analysis.completion
            << ",\"reason\":" << (int)analysis.reason << ",\"engine\":" << (int)analysis.engine
            << ",\"minThrPPercent\":" << minThrPPercent;
-    if (analysis.status == ThrP::Status::UnsupportedBoard) result << ",\"candidateCount\":" << candidateCountJson(analysis.legal);
-    else if (analysis.status != ThrP::Status::ProofOnly) result << ",\"candidateCount\":" << analysis.legal;
-    const bool scored = analysis.status == ThrP::Status::Exact || analysis.status == ThrP::Status::QueryLimit;
-    const ThrPStrategy::Result &strategy = analysis.strategy;
-    auto writeScore = [&](long double score) {
-        if (std::isfinite(score)) result << score;
-        else result << "null";
-    };
-    auto writeDistribution = [&](vectorPool<ThrPStrategy::Result::Ratio>::vector distribution) {
-        result << '[';
-        for (int i = 0; i < (int)distribution.count; ++i) {
-            if (i) result << ',';
-            const ThrPStrategy::Result::Ratio &entry = strategy.distributions.data[distribution.offset + i];
-            result << '[' << entry.numerator << ',' << entry.denominator << ",[";
-            for (int j = 0; j < (int)entry.won.count; ++j) {
-                if (j) result << ',';
-                result << strategy.winsByExtraClicks.data[entry.won.offset + j];
+    if (analysis.completion == ThrP::Result::Completion::UnsupportedBoard) result << ",\"candidateCount\":" << candidateCountJson(analysis.legal);
+    else if (analysis.completion != ThrP::Result::Completion::ProofOnly) result << ",\"candidateCount\":" << analysis.legal;
+    const bool scored = analysis.completion == ThrP::Result::Completion::Exact || analysis.completion == ThrP::Result::Completion::QueryLimit;
+    const thrp::Strategy::Result &strategy = analysis.strategy;
+    const struct Writer {
+        std::ostringstream &result;
+        const thrp::Strategy::Result &strategy;
+        int rows, cols;
+
+        void score(long double score) const {
+            if (std::isfinite(score)) result << score;
+            else result << "null";
+        }
+
+        void distribution(vectorPool<thrp::Strategy::Result::Ratio>::vector distribution) const {
+            result << '[';
+            for (int i = 0; i < (int)distribution.count; ++i) {
+                if (i) result << ',';
+                const thrp::Strategy::Result::Ratio &entry = strategy.distributions.data[distribution.offset + i];
+                result << '[' << entry.numerator << ',' << entry.denominator << ",[";
+                for (int j = 0; j < (int)entry.won.count; ++j) {
+                    if (j) result << ',';
+                    result << strategy.winsByExtraClicks.data[entry.won.offset + j];
+                }
+                result << "]," << entry.discarded << ',' << entry.unsearched << ']';
             }
-            result << "]," << entry.discarded << ',' << entry.unsearched << ']';
+            result << ']';
         }
-        result << ']';
-    };
-    auto writeMove = [&](const ThrPMove &move) {
-        if (move.kind == ThrPMove::Kind::None) {
-            result << "null";
-            return;
-        }
-        auto writeFlags = [&](std::uint8_t changes) {
+
+        void flags(int cell, std::uint8_t changes) const {
             if (!changes) return;
             bool first = true;
             int index = 0;
-            forEachAdjacent(move.cell / cols, move.cell % cols, rows, cols, [&](int y, int x) {
+            forEachAdjacent(cell / cols, cell % cols, rows, cols, [&](int y, int x) {
                 if (!(changes & (1U << index++))) return;
                 if (!first) result << ',';
                 first = false;
                 result << y * cols + x;
             });
-        };
-        result << "{\"kind\":" << (int)move.kind << ",\"cell\":" << move.cell << ",\"addFlags\":[";
-        writeFlags(move.addFlags);
-        result << "],\"removeFlags\":[";
-        writeFlags(move.removeFlags);
-        result << "]}";
-    };
+        }
+
+        void move(const thrp::Move &move) const {
+            if (move.kind == thrp::Move::Kind::None) {
+                result << "null";
+                return;
+            }
+            result << "{\"kind\":" << (int)move.kind << ",\"cell\":" << move.cell << ",\"addFlags\":[";
+            flags(move.cell, move.addFlags);
+            result << "],\"removeFlags\":[";
+            flags(move.cell, move.removeFlags);
+            result << "]}";
+        }
+    } writer{result, strategy, rows, cols};
     if (scored) {
-        const ThrPStrategy::Result::Evaluation noMove{ThrPMove{}};
-        const ThrPStrategy::Result::Evaluation &best = strategy.evaluations.size ? strategy.evaluations[0] : noMove;
-        result << ",\"rootEligible\":" << analysis.eligible << ",\"wins\":" << best.won
+        const thrp::Strategy::Result::Evaluation noMove{thrp::Move{}};
+        const thrp::Strategy::Result::Evaluation &best = strategy.evaluations.size ? strategy.evaluations[0] : noMove;
+        result << ",\"rootEligible\":" << strategy.eligible << ",\"wins\":" << best.won
                << ",\"completedLayouts\":" << best.completed
-               << ",\"rootDomCalls\":" << analysis.rootDomCalls << ",\"rootNodes\":" << analysis.rootNodes
+               << ",\"rootDomCalls\":" << strategy.domCalls << ",\"rootNodes\":" << strategy.nodes
                << ",\"searchDomCalls\":" << strategy.queries << ",\"expectedScore\":";
-        writeScore(best.scoreSum / analysis.legal);
+        writer.score(best.scoreSum / analysis.legal);
         result << ",\"winningThrP\":";
-        writeDistribution(best.distribution);
+        writer.distribution(best.distribution);
     }
     result << ",\"move\":";
-    writeMove(analysis.move());
+    writer.move(analysis.move());
     result << ",\"moves\":[";
     bool firstMove = true;
     for (int i = 0; i < (int)strategy.evaluations.size; ++i) {
-        const ThrPStrategy::Result::Evaluation &entry = strategy.evaluations[i];
-        if (entry.move.kind == ThrPMove::Kind::None) continue;
+        const thrp::Strategy::Result::Evaluation &entry = strategy.evaluations[i];
+        if (entry.move.kind == thrp::Move::Kind::None) continue;
         if (!firstMove) result << ',';
         firstMove = false;
         result << "{\"move\":";
-        writeMove(entry.move);
+        writer.move(entry.move);
         result << ",\"wins\":" << entry.won << ",\"completedLayouts\":" << entry.completed << ",\"score\":";
-        if (scored && analysis.engine != ThrP::Engine::JavaSafeEff) writeScore(entry.scoreSum / analysis.legal);
+        if (scored && analysis.engine != ThrP::Result::Engine::JavaSafeEff) writer.score(entry.scoreSum / analysis.legal);
         else result << "null";
         result << ",\"distribution\":";
-        writeDistribution(entry.distribution);
+        writer.distribution(entry.distribution);
         result << '}';
     }
     result << ']';
@@ -730,43 +738,22 @@ std::string Session::generateEffBoard(const std::vector<FormField> &fields) {
     U128 seed;
     if (!parseSeed(formFieldText(fields, "seed"), seed)) return error(Error::Seed);
 
-    Workspace &workspace = getWorkspace();
-    Grid<char> &layout = workspace.layout;
-    vector<int> &opening = workspace.effOpening;
-    layout.resize(rows, cols, 0);
-    EffOpening::Geometry &geometry = workspace.effGeometry;
-    EffOpening().prepare(rows, cols, geometry);
-    const EffOpening::Config config{threshold, domExtraClicks};
-    Minefield minefield;
-    const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(60);
-    int attempts = 0, domCalls = 0;
-    U128 boardSeed = seed;
-    EffOpening::Result status;
-    for (;;) {
-        Random random(boardSeed.lo, boardSeed.hi);
-        minefield.generate(layout, mines, random);
-        seed.lo = random.next();
-        seed.hi = random.next();
-        status = EffOpening().select(layout, geometry, config, opening);
-        ++attempts;
-        domCalls += status.checkedMinimum;
-        if (status.accepted || std::chrono::steady_clock::now() >= deadline) break;
-        layout.fill(0);
-        boardSeed = seed;
-    }
+    EffOpening::Result &search = getWorkspace().effBoard;
+    EffOpening().find(rows, cols, mines, seed, {threshold, domExtraClicks}, search,
+        [](int, std::chrono::steady_clock::duration elapsed) { return elapsed >= std::chrono::milliseconds(60); });
 
     std::ostringstream result;
-    result << "{\"ok\":true,\"attempts\":" << attempts << ",\"domCalls\":" << domCalls << ",\"nextSeed\":";
-    writeSeedJson(result, seed);
-    if (status.accepted) {
+    result << "{\"ok\":true,\"attempts\":" << search.attempts << ",\"domCalls\":" << search.domCalls << ",\"nextSeed\":";
+    writeSeedJson(result, search.nextSeed);
+    if (search.found) {
         result << ",\"seed\":";
-        writeSeedJson(result, boardSeed);
+        writeSeedJson(result, search.seed);
         result << ",\"minefield\":";
-        writeMinefieldJson(result, layout);
+        writeMinefieldJson(result, search.minefield);
         result << ",\"opening\":[";
-        for (std::size_t index = 0; index < opening.size; ++index) {
+        for (int index = 0; index < (int)search.opening.size; ++index) {
             if (index != 0) result << ',';
-            result << opening[index];
+            result << search.opening[index];
         }
         result << ']';
     }
@@ -793,8 +780,9 @@ std::string Session::zini(const std::vector<FormField> &fields) {
     Grid<char> &grid = getWorkspace().layout;
     const Error minefield = decodeMinefield(formFieldText(fields, "minefield"), rows, cols, mines, grid);
     if (minefield != Error::None) return error(minefield);
-    if (rows * cols > ThrPBoard::maxCells) return "{\"ok\":true,\"zini\":null}";
-    const int clicks = ThrPDom().minimum(grid, rows * cols - mines);
+    if (rows * cols > thrp::Board::maxCells) return "{\"ok\":true,\"zini\":null}";
+    const ThrPDom::Result minimum = ThrPDom().minimum(grid, rows * cols - mines);
+    const int clicks = minimum.found() ? minimum.clicks : -1; // 网页协议用 -1 表示超预算。
     return "{\"ok\":true,\"zini\":" + std::to_string(clicks) + '}';
 }
 
