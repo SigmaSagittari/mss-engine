@@ -239,7 +239,7 @@ kbd { font: 11px Consolas, monospace; color: var(--muted); }
 .candidate-rows button:not(.cell) + button:not(.cell) { border-top: 1px solid var(--line); }
 .candidate-rows button > span:first-child { font-weight: 650; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .candidate-rows button > span:nth-child(2) { overflow-wrap: anywhere; }
-.candidate-rows.winrate button > span:last-child { color: #435875; overflow-wrap: anywhere; }
+.candidate-rows.winrate button > span:last-child { color: #435875; text-align: end; overflow-wrap: anywhere; }
 .candidate-rows button:not(.cell)[aria-pressed="true"] { background: #e4efff; }
 .candidate-rows button:focus-visible { outline-offset: -2px; }
 .thrp-distribution { --thrp-plot-height: 8rem; --thrp-label-space: 1.2em; --thrp-won-color: #287a57; --thrp-extra-color: #d28a28; --thrp-discarded-color: #bd4747; --thrp-unsearched-color: #8b96a5; margin: 10px 0 0; font-size: 13px; font-variant-numeric: tabular-nums; }
