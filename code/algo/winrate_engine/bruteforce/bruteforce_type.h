@@ -1,76 +1,77 @@
 #pragma once
 
-#include <cstdint>
+#include <algorithm>
 
 #include "algo/probability_engine/observed_board/observed_board.h"
-#include "core/datastructure/grid.h"
-#include "core/datastructure/hash.h"
-#include "core/datastructure/vector.h"
+#include "core/algorithm/rng.h"
+#include "core/datastructure/flat_hashtable.h"
+#include "core/datastructure/span.h"
 
-namespace mss {
+namespace mss::winrate {
 
-// bruteforce 各文件共用的根类型；后端直接读写这些类型，不做翻译。
 struct BruteForceType {
-    using ConfigId = std::uint32_t; // 一张完整雷盘的编号，与算法 Config 参数无关。
-    using CandidateId = std::uint32_t; // Session::candidates 下标，与棋盘 CellId 不同。
-
-    struct Config {
-        // true：返回每个 H/T 候选的第一步结果；false：只返回最佳一步。
-        bool checkAllMoves;
-        // 仅根节点并行；false 时串行。
-        // 并行线程总数（含调用线程），必须为正；串行时忽略。
-        int threadCount;
-
-        void hash(U128Hasher &hasher) const {
-            hasher.mix(checkAllMoves, threadCount);
-        }
-    };
-
     struct Result {
         struct Move {
-            // -1 表示没有需要点击的候选格。
             ObservedBoard::CellId cell;
-            // 该首步之后、最优后续能赢的完整布局数。
-            int wins;
-
-            Move(ObservedBoard::CellId cell, int wins) : cell(cell), wins(wins) {}
+            int wins; // 此首招下按最优后续可赢的布局数。
         };
 
-        // 递归访问节点数；并行时为所有线程之和，只用于诊断。
-        long long nodes;
-        // 单步模式固定一条（无候选时 cell = -1，wins 为总胜线数）；
-        // 全候选模式按候选顺序，每候选一条；没有候选时为空。
+        int layouts; // 胜率分母。
+        long long nodes; // 含已结束的工作线程。
         vector<Move> moves;
 
-        Result() : nodes(0) {}
+        Result() : layouts(0), nodes(0) {}
     };
 
-    // 一次 solve 的候选集合和完整布局表；数组借用 BruteForce 的临时存储，仅在本次 solve 内有效。
-    struct Session {
+    struct Cache {
+        FlatHashTable<U128, int, U128Hash> values; // 正数是胜线数，负数的绝对值是胜线数上界。
+        void tightenUpper(U128 key, int upper, int layouts);
+    };
+
+    // 布局和候选的公共存储，由枚举阶段持有，两后端按相同编号读取。
+    struct Layouts {
         struct Candidate {
             ObservedBoard::CellId cell;
-            // links 中该候选邻居区间的起点和数量。
-            std::uint32_t linksOffset;
-            std::uint8_t linksCount;
-            // 不在候选集合里的 F 邻居数，预先并入揭示数字。
-            std::uint8_t fixedMines;
+            int neighborFirst; // neighbors 中本格相邻候选编号的起点。
+            unsigned char neighborCount, fixedMines; // 0 至 8。fixedMines 已知且不属候选。
         };
 
-        int candidateCount;
-        // 完整雷位方案数量；每个方案对应一个 ConfigId。
-        int possibilityCount;
-        vector<Candidate> &candidates;
-        // 候选邻居的 CandidateId 连续存储，由 linksOffset/linksCount 定位。
-        vector<CandidateId> &links;
-        // 每行恰有这么多项。
-        int minesPerConfig;
-        // [ConfigId][雷序号] 的候选下标表。
-        Grid<CandidateId> &mineCandidateIds;
-        // 每个 ConfigId 的 splitmix64；所有后端共用，避免逐节点现算。
-        vector<std::uint64_t> &configHashes;
+        vector<Candidate> candidates;
+        vector<int> neighbors;
+        vector<int> mineCandidates; // 按布局编号连续拼接，每段恰有 minesPerLayout 个候选雷编号。
+        int minesPerLayout;
+        vector<unsigned long long> hashes; // 与布局行对齐。
 
-        Session(vector<Candidate> &candidates, vector<CandidateId> &links, Grid<CandidateId> &mineCandidateIds, vector<std::uint64_t> &configHashes, int minesPerConfig) : candidateCount(0), possibilityCount(0), candidates(candidates), links(links), minesPerConfig(minesPerConfig), mineCandidateIds(mineCandidateIds), configHashes(configHashes) {}
+        Layouts() : minesPerLayout(0) {}
+
+        int count() const { return hashes.size; }
+        int candidateCount() const { return candidates.size; }
+        span<const int> mines(int layout) const {
+            if (minesPerLayout == 0) return {};
+            return {mineCandidates.data + (long long)layout * minesPerLayout, minesPerLayout};
+        }
+
+        // ids 是当前子局面的布局行号。顺序变化不影响键。
+        U128 key(span<const int> ids) const;
     };
 };
 
-} // 命名空间 mss
+inline U128 BruteForceType::Layouts::key(span<const int> ids) const {
+    const unsigned long long count = ids.size;
+    U128 value{count, count};
+    for (int id : ids) {
+        value.lo += hashes[id];
+        value.hi ^= hashes[id];
+    }
+    value.lo = splitmix64(value.lo);
+    return value;
+}
+
+inline void BruteForceType::Cache::tightenUpper(U128 key, int upper, int layouts) {
+    if (upper <= 0 || upper >= layouts) return;
+    if (int *old = values.find(key)) {
+        if (*old < 0) *old = std::max(*old, -upper);
+    } else values[key] = -upper;
+}
+
+} // 命名空间 mss::winrate

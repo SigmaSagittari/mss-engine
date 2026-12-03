@@ -13,7 +13,7 @@ struct Performance {
     using Config = test::Config;
 
     template <typename Callback>
-    void run(const Config &config, const mss::MovePolicy::Config &policyConfig, Callback &&callback) {
+    void run(const Config &config, const mss::WinRate::Config &policyConfig, Callback &&callback) {
         int games = 0, wins = 0;
         long long callbacks = 0;
         const long double elapsed = runGames(config, policyConfig, [&](const mss::Game &game) {
@@ -28,7 +28,7 @@ struct Performance {
         const long long suggestions = callbacks - 2LL * games;
         mss::assert_(games > 0, "整局测试没有完成对局");
         std::cout << std::fixed << std::setprecision(6)
-                  << (policyConfig.algorithm == mss::MovePolicy::Algorithm::LowRisk ? "LowRisk" : "Anytime")
+                  << (policyConfig.anytime.hasValue() ? "Anytime" : "LowRisk")
                   << " version=" << mss::version << " threads=1 " << config.cols << 'x' << config.rows << " mines=" << config.mines
                   << " seed=" << config.seed.lo << ',' << config.seed.hi << " time_limit=" << config.seconds << " games_limit=" << config.maxGames
                   << " stop=" << (games == config.maxGames ? "games_limit" : "time_limit")
@@ -50,12 +50,8 @@ inline void lowRiskPerformance() {
         .seed = {0x123456789abcdef0ULL, 0xfedcba9876543210ULL},
         .position = {shapeConfig}
     };
-    const mss::MovePolicy::Config lowRiskConfig{
-        .algorithm = mss::MovePolicy::Algorithm::LowRisk,
-        .guess = nullptr,
-        .brute = nullptr
-    };
-    Performance().run(benchmarkConfig, lowRiskConfig, [](const mss::Game &) {});
+    const mss::WinRate::Config policy;
+    Performance().run(benchmarkConfig, policy, [](const mss::Game &) {});
 }
 
 } // 命名空间 test::benchmark

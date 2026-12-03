@@ -41,13 +41,13 @@
     <Filter Include="algo\winrate_engine\selection">
       <UniqueIdentifier>{E82AD98B-A1E7-4D12-B162-68A584985953}</UniqueIdentifier>
     </Filter>
-    <Filter Include="algo\winrate_engine\basic\anytime_search">
+    <Filter Include="algo\winrate_engine\strategy\anytime_search">
       <UniqueIdentifier>{8A8749E8-2BDB-416A-B0EA-00E7BEF1A7D8}</UniqueIdentifier>
     </Filter>
     <Filter Include="algo\winrate_engine\bruteforce">
       <UniqueIdentifier>{FE59AFAE-2F67-4789-8C47-2B3CD5060C58}</UniqueIdentifier>
     </Filter>
-    <Filter Include="algo\winrate_engine\fifty_fifty\templates">
+    <Filter Include="algo\winrate_engine\long_term_risk\fifty_fifty">
       <UniqueIdentifier>{5E450DAB-52B3-4D60-AED8-8879728FA55E}</UniqueIdentifier>
     </Filter>
     <Filter Include="core">
@@ -211,11 +211,11 @@
     <ClInclude Include="..\code\algo\probability_engine\structure\structure.h">
       <Filter>algo\probability_engine\structure</Filter>
     </ClInclude>
-    <ClCompile Include="..\code\algo\winrate_engine\basic\anytime_search\anytime_search.cpp">
-      <Filter>algo\winrate_engine\basic\anytime_search</Filter>
+    <ClCompile Include="..\code\algo\winrate_engine\strategy\anytime_search\anytime_search.cpp">
+      <Filter>algo\winrate_engine\strategy\anytime_search</Filter>
     </ClCompile>
-    <ClInclude Include="..\code\algo\winrate_engine\basic\anytime_search\anytime_search.h">
-      <Filter>algo\winrate_engine\basic\anytime_search</Filter>
+    <ClInclude Include="..\code\algo\winrate_engine\strategy\anytime_search\anytime_search.h">
+      <Filter>algo\winrate_engine\strategy\anytime_search</Filter>
     </ClInclude>
     <ClCompile Include="..\code\algo\winrate_engine\bruteforce\bruteforce_multimask.cpp">
       <Filter>algo\winrate_engine\bruteforce</Filter>
@@ -238,10 +238,13 @@
     <ClInclude Include="..\code\algo\winrate_engine\bruteforce\bruteforce.h">
       <Filter>algo\winrate_engine\bruteforce</Filter>
     </ClInclude>
-    <ClCompile Include="..\code\algo\winrate_engine\move_policy.cpp">
+    <ClCompile Include="..\code\algo\winrate_engine\winrate.cpp">
       <Filter>algo\winrate_engine</Filter>
     </ClCompile>
-    <ClInclude Include="..\code\algo\winrate_engine\move_policy.h">
+    <ClInclude Include="..\code\algo\winrate_engine\winrate.h">
+      <Filter>algo\winrate_engine</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\winrate_engine\winrate_result.h">
       <Filter>algo\winrate_engine</Filter>
     </ClInclude>
     <ClCompile Include="..\code\algo\winrate_engine\selection\selection.cpp">
@@ -376,47 +379,50 @@
     </None>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="..\code\algo\winrate_engine\basic\lowrisk\lowrisk.cpp">
-      <Filter>algo\winrate_engine\basic\lowrisk</Filter>
+    <ClCompile Include="..\code\algo\winrate_engine\strategy\lowrisk\lowrisk.cpp">
+      <Filter>algo\winrate_engine\strategy\lowrisk</Filter>
     </ClCompile>
-    <ClCompile Include="..\code\algo\winrate_engine\fifty_fifty\fifty_fifty.cpp">
-      <Filter>algo\winrate_engine\fifty_fifty</Filter>
+    <ClCompile Include="..\code\algo\winrate_engine\long_term_risk\fifty_fifty\fifty_fifty.cpp">
+      <Filter>algo\winrate_engine\long_term_risk\fifty_fifty</Filter>
     </ClCompile>
-    <ClCompile Include="..\code\algo\winrate_engine\fifty_fifty\templates\long_term_risk.cpp">
-      <Filter>algo\winrate_engine\fifty_fifty\templates</Filter>
+    <ClCompile Include="..\code\algo\winrate_engine\long_term_risk\long_term_risk.cpp">
+      <Filter>algo\winrate_engine\long_term_risk</Filter>
     </ClCompile>
-    <ClCompile Include="..\code\algo\winrate_engine\fifty_fifty\templates\template_data.cpp">
-      <Filter>algo\winrate_engine\fifty_fifty\templates</Filter>
+    <ClCompile Include="..\code\algo\winrate_engine\long_term_risk\fifty_fifty\template_data.cpp">
+      <Filter>algo\winrate_engine\long_term_risk\fifty_fifty</Filter>
     </ClCompile>
-    <ClInclude Include="..\code\algo\winrate_engine\basic\lowrisk\lowrisk.h">
-      <Filter>algo\winrate_engine\basic\lowrisk</Filter>
+    <ClCompile Include="..\code\algo\winrate_engine\long_term_risk\fifty_fifty\template_risk.cpp">
+      <Filter>algo\winrate_engine\long_term_risk\fifty_fifty</Filter>
+    </ClCompile>
+    <ClInclude Include="..\code\algo\winrate_engine\strategy\lowrisk\lowrisk.h">
+      <Filter>algo\winrate_engine\strategy\lowrisk</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\algo\winrate_engine\fifty_fifty\fifty_fifty.h">
-      <Filter>algo\winrate_engine\fifty_fifty</Filter>
+    <ClInclude Include="..\code\algo\winrate_engine\long_term_risk\fifty_fifty\fifty_fifty.h">
+      <Filter>algo\winrate_engine\long_term_risk\fifty_fifty</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\algo\winrate_engine\fifty_fifty\templates\template_catalog.h">
-      <Filter>algo\winrate_engine\fifty_fifty\templates</Filter>
+    <ClInclude Include="..\code\algo\winrate_engine\long_term_risk\fifty_fifty\template_catalog.h">
+      <Filter>algo\winrate_engine\long_term_risk\fifty_fifty</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\algo\winrate_engine\fifty_fifty\templates\template_data.h">
-      <Filter>algo\winrate_engine\fifty_fifty\templates</Filter>
+    <ClInclude Include="..\code\algo\winrate_engine\long_term_risk\fifty_fifty\template_data.h">
+      <Filter>algo\winrate_engine\long_term_risk\fifty_fifty</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\algo\winrate_engine\fifty_fifty\templates\long_term_risk.h">
-      <Filter>algo\winrate_engine\fifty_fifty\templates</Filter>
+    <ClInclude Include="..\code\algo\winrate_engine\long_term_risk\long_term_risk.h">
+      <Filter>algo\winrate_engine\long_term_risk</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\algo\winrate_engine\result_type.h">
-      <Filter>algo\winrate_engine</Filter>
+    <ClInclude Include="..\code\algo\winrate_engine\long_term_risk\fifty_fifty\template_risk.h">
+      <Filter>algo\winrate_engine\long_term_risk\fifty_fifty</Filter>
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
-    <Filter Include="algo\winrate_engine\basic\lowrisk">
+    <Filter Include="algo\winrate_engine\strategy\lowrisk">
       <UniqueIdentifier>{03C7205C-FC02-59C2-8EC2-1E2111A12247}</UniqueIdentifier>
     </Filter>
-    <Filter Include="algo\winrate_engine\fifty_fifty">
+    <Filter Include="algo\winrate_engine\long_term_risk">
       <UniqueIdentifier>{CA626093-6A0F-54E3-B606-9603957927F8}</UniqueIdentifier>
     </Filter>
   </ItemGroup>
   <ItemGroup>
-    <Filter Include="algo\winrate_engine\basic">
+    <Filter Include="algo\winrate_engine\strategy">
       <UniqueIdentifier>{44EBEC9E-94AB-5A04-86C1-04F26EA406A9}</UniqueIdentifier>
     </Filter>
   </ItemGroup>
@@ -450,9 +456,5 @@
     <Filter Include="test\correctness">
       <UniqueIdentifier>{6F0A4C1E-2D3E-4CBF-9A32-3C8BDB9DB64C}</UniqueIdentifier>
     </Filter>
-  </ItemGroup>
-  <ItemGroup>
-    <ClCompile Include="..\code\algo\winrate_engine\fifty_fifty\templates\semi.cpp"><Filter>algo\winrate_engine\fifty_fifty\templates</Filter></ClCompile>
-    <ClInclude Include="..\code\algo\winrate_engine\fifty_fifty\templates\semi.h"><Filter>algo\winrate_engine\fifty_fifty\templates</Filter></ClInclude>
   </ItemGroup>
 </Project>

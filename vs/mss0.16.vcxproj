@@ -103,11 +103,11 @@
     <ClCompile Include="..\code\algo\probability_engine\shape_solver\graph_solver\graph_solver.cpp" />
     <ClCompile Include="..\code\algo\probability_engine\shape_solver\graph_solver\graph_step.cpp" />
     <ClCompile Include="..\code\algo\probability_engine\structure\structure.cpp" />
-    <ClCompile Include="..\code\algo\winrate_engine\basic\anytime_search\anytime_search.cpp" />
+    <ClCompile Include="..\code\algo\winrate_engine\strategy\anytime_search\anytime_search.cpp" />
     <ClCompile Include="..\code\algo\winrate_engine\bruteforce\bruteforce.cpp" />
     <ClCompile Include="..\code\algo\winrate_engine\bruteforce\bruteforce_multimask.cpp" />
     <ClCompile Include="..\code\algo\winrate_engine\bruteforce\bruteforce_normal.cpp" />
-    <ClCompile Include="..\code\algo\winrate_engine\move_policy.cpp" />
+    <ClCompile Include="..\code\algo\winrate_engine\winrate.cpp" />
     <ClCompile Include="..\code\algo\winrate_engine\selection\selection.cpp" />
     <ClCompile Include="..\code\game\game.cpp" />
     <ClCompile Include="..\code\core\algorithm\combination.cpp" />
@@ -140,12 +140,13 @@
     <ClInclude Include="..\code\algo\probability_engine\shape_solver\shape_solver_type.h" />
     <ClInclude Include="..\code\algo\probability_engine\shape_solver\shape_solver.h" />
     <ClInclude Include="..\code\algo\probability_engine\structure\structure.h" />
-    <ClInclude Include="..\code\algo\winrate_engine\basic\anytime_search\anytime_search.h" />
+    <ClInclude Include="..\code\algo\winrate_engine\strategy\anytime_search\anytime_search.h" />
     <ClInclude Include="..\code\algo\winrate_engine\bruteforce\bruteforce_multimask.h" />
     <ClInclude Include="..\code\algo\winrate_engine\bruteforce\bruteforce_normal.h" />
     <ClInclude Include="..\code\algo\winrate_engine\bruteforce\bruteforce_type.h" />
     <ClInclude Include="..\code\algo\winrate_engine\bruteforce\bruteforce.h" />
-    <ClInclude Include="..\code\algo\winrate_engine\move_policy.h" />
+    <ClInclude Include="..\code\algo\winrate_engine\winrate.h" />
+    <ClInclude Include="..\code\algo\winrate_engine\winrate_result.h" />
     <ClInclude Include="..\code\algo\winrate_engine\selection\selection.h" />
     <ClInclude Include="..\code\core\algorithm\combination.h" />
     <ClInclude Include="..\code\core\algorithm\neighbors.h" />
@@ -198,25 +199,22 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets" />
   <ItemGroup>
-    <ClCompile Include="..\code\algo\winrate_engine\basic\lowrisk\lowrisk.cpp" />
-    <ClCompile Include="..\code\algo\winrate_engine\fifty_fifty\fifty_fifty.cpp" />
-    <ClCompile Include="..\code\algo\winrate_engine\fifty_fifty\templates\long_term_risk.cpp" />
-    <ClCompile Include="..\code\algo\winrate_engine\fifty_fifty\templates\template_data.cpp" />
-    <ClInclude Include="..\code\algo\winrate_engine\basic\lowrisk\lowrisk.h" />
-    <ClInclude Include="..\code\algo\winrate_engine\fifty_fifty\fifty_fifty.h" />
-    <ClInclude Include="..\code\algo\winrate_engine\fifty_fifty\templates\template_catalog.h" />
-    <ClInclude Include="..\code\algo\winrate_engine\fifty_fifty\templates\template_data.h" />
-    <ClInclude Include="..\code\algo\winrate_engine\fifty_fifty\templates\long_term_risk.h" />
-    <ClInclude Include="..\code\algo\winrate_engine\result_type.h" />
+    <ClCompile Include="..\code\algo\winrate_engine\strategy\lowrisk\lowrisk.cpp" />
+    <ClCompile Include="..\code\algo\winrate_engine\long_term_risk\fifty_fifty\fifty_fifty.cpp" />
+    <ClCompile Include="..\code\algo\winrate_engine\long_term_risk\long_term_risk.cpp" />
+    <ClCompile Include="..\code\algo\winrate_engine\long_term_risk\fifty_fifty\template_data.cpp" />
+    <ClCompile Include="..\code\algo\winrate_engine\long_term_risk\fifty_fifty\template_risk.cpp" />
+    <ClInclude Include="..\code\algo\winrate_engine\strategy\lowrisk\lowrisk.h" />
+    <ClInclude Include="..\code\algo\winrate_engine\long_term_risk\fifty_fifty\fifty_fifty.h" />
+    <ClInclude Include="..\code\algo\winrate_engine\long_term_risk\fifty_fifty\template_catalog.h" />
+    <ClInclude Include="..\code\algo\winrate_engine\long_term_risk\fifty_fifty\template_data.h" />
+    <ClInclude Include="..\code\algo\winrate_engine\long_term_risk\long_term_risk.h" />
+    <ClInclude Include="..\code\algo\winrate_engine\long_term_risk\fifty_fifty\template_risk.h" />
     <ClInclude Include="..\code\test\common.h" />
     <ClInclude Include="..\code\test\cases.h" />
     <ClInclude Include="..\code\test\harness.h" />
     <ClInclude Include="..\code\test\benchmark\thrp_root.h" />
     <ClInclude Include="..\code\test\benchmark\performance.h" />
     <ClInclude Include="..\code\test\correctness\README.h" />
-  </ItemGroup>
-  <ItemGroup>
-    <ClCompile Include="..\code\algo\winrate_engine\fifty_fifty\templates\semi.cpp" />
-    <ClInclude Include="..\code\algo\winrate_engine\fifty_fifty\templates\semi.h" />
   </ItemGroup>
 </Project>

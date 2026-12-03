@@ -1,17 +1,14 @@
 #pragma once
 
-#include "algo/winrate_engine/basic/anytime_search/anytime_search.h"
-#include "algo/winrate_engine/fifty_fifty/fifty_fifty.h"
-#include "algo/winrate_engine/move_policy.h"
+#include "algo/winrate_engine/winrate.h"
 
 namespace mss::UI {
 
 // UI 持有搜索参数。
 struct Config {
     Position::Config position;
-    AnytimeSearch::Config anytime;
-    FiftyFifty::Config fiftyFifty;
-    MovePolicy::Config::Brute brute;
+    WinRate::Config winRate;
+    long long searchNodeLimit;
 
     Config(bool parallel);
 };

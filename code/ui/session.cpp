@@ -18,7 +18,7 @@
 #include "algo/thrp_engine/thrp.h"
 #include "algo/thrp_engine/dom/dom.h"
 #include "algo/thrp_engine/effboard_finder/eff_opening.h"
-#include "algo/winrate_engine/fifty_fifty/templates/long_term_risk.h"
+#include "algo/winrate_engine/long_term_risk/long_term_risk.h"
 #include "core/algorithm/neighbors.h"
 #include "core/algorithm/rng.h"
 #include "core/compiler.h"
@@ -45,14 +45,11 @@ MSS_NOINLINE Session::Workspace &Session::getWorkspace() {
 // 一次计算拥有固定盘面及其结果、缓存；后续查询只引用 id，不接受盘面修改。
 struct Session::Analysis {
     int id;
-    Suggest::Pool suggestions;
     Position::Pool positions;
     Position::CheckedResult checked;
 
     Analysis(int id, const Position::Config &config, const ObservedBoard::Result &board)
         : id(id), checked(Position().analyzeChecked(board, positions, config, positions.probabilities)) {}
-    ~Analysis() { suggestions.clear(positions); }
-
     bool matches(const ObservedBoard::Result &board, const Position::Config &config) const {
         const ShapeSolver::Config &cachedConfig = checked.state.config().shapeSolver;
         const ShapeSolver::Config &requested = config.shapeSolver;
@@ -72,35 +69,26 @@ struct Session::Analysis {
 
 struct Session::SearchTask {
     std::unique_ptr<Analysis> analysis;
-    AnytimeSearch::Config config;
+    WinRate::Pool pool;
+    WinRate::Result result;
     const long long nodeLimit;
-    long double layouts;
-    AnytimeSearch::Result result;
-    SuggestResult::Details details;
-    SuggestResult initialized;
+    const long double layouts;
 
     SearchTask(std::unique_ptr<Analysis> &source, const Config &settings, const vector<ObservedBoard::CellId> &targets)
-        : analysis(source.release()), config(settings.anytime), nodeLimit(settings.anytime.nodeLimit),
-          layouts(analysis->checked.totalWays), result(analysis->checked.state.remainingSafe()),
-          initialized(initialize(settings, targets)) {
-        if (initialized.engine == SuggestResult::Engine::BruteForce) result.nodes = initialized.nodes;
-    }
-
-    SuggestResult initialize(const Config &settings, const vector<ObservedBoard::CellId> &targets) {
-        config.nodeLimit = 0;
-        const MovePolicy::Config::Guess guess{settings.fiftyFifty, config};
-        const MovePolicy::Config policy{MovePolicy::Algorithm::Anytime, &guess, settings.brute.limit != 0 ? &settings.brute : nullptr};
-        return MovePolicy().suggest(analysis->checked.state, analysis->positions, policy, analysis->suggestions, targets, result, details);
+        : analysis(source.release()), nodeLimit(settings.searchNodeLimit), layouts(analysis->checked.totalWays) {
+        WinRate().start(analysis->checked.state, analysis->positions, settings.winRate, targets, pool, result);
     }
 
     bool limitReached() const {
-        return !result.finished && nodeLimit != -1 && result.nodes >= nodeLimit;
+        return result.completion == WinRate::Result::Completion::Searching && nodeLimit != -1 && result.nodes >= nodeLimit;
     }
 
     void step(long long batch) {
-        config.nodeLimit = nodeLimit == -1 ? batch : (std::min)(nodeLimit - result.nodes, batch);
-        AnytimeSearch().update(result, analysis->checked.state, analysis->positions, config, analysis->suggestions.anytime, details);
+        const long long budget = nodeLimit == -1 ? batch : (std::min)(nodeLimit - result.nodes, batch);
+        WinRate().advance(analysis->checked.state, analysis->positions, budget, pool, result);
     }
+
+    void clear() { pool.clear(analysis->positions); }
 };
 
 Session::Session()
@@ -110,7 +98,9 @@ Session::Session()
     : nextAnalysis_(1), stopped_(false), token_(generateSessionToken()), config_(true), searchRunning_(false) {}
 #endif
 
-Session::~Session() = default;
+Session::~Session() {
+    stopAnalysis();
+}
 
 std::string Session::index(std::string content) const {
     const Config &config = config_;
@@ -118,16 +108,19 @@ std::string Session::index(std::string content) const {
         content.replace(content.find(marker), marker.size(), replacement);
     };
     replace("__MSS_TOKEN__", token_);
-    constexpr const char *widths[] = {"__MSS_SEARCH_ROOT_WIDTH__", "__MSS_SEARCH_MIDDLE_WIDTH__", "__MSS_SEARCH_DEEP_WIDTH__"};
-    for (int i = 0; i < 3; ++i) replace(widths[i], std::to_string(config.anytime.width[i]));
-    replace("__MSS_TEMPLATE_PREFIX__", std::to_string(config.fiftyFifty.prefix));
-    replace("__MSS_TEMPLATE_COUNT__", std::to_string(FiftyFiftyData().count()));
-    replace("__MSS_LTR_EVENT_LIMIT__", std::to_string(config.fiftyFifty.eventLimit));
-    replace("__MSS_BRUTE_FORCE_THRESHOLD__", std::to_string(config.brute.limit));
-    replace("__MSS_THREAD_LIMIT__", std::to_string(config.brute.config.threadCount));
-    replace("__MSS_BRUTE_FORCE_CHECK_ALL__", config.brute.config.checkAllMoves ? "checked" : "");
-    replace("__MSS_BRUTE_FORCE_MULTITHREAD__", config.brute.config.threadCount > 1 ? "checked" : "");
-    replace("__MSS_POLICY_NODES__", std::to_string(config.anytime.nodeLimit));
+    const winrate::AnytimeSearch::Config &anytime = *config.winRate.anytime;
+    const winrate::BruteForce::Config &exact = *config.winRate.exact;
+    replace("__MSS_SEARCH_ROOT_WIDTH__", std::to_string(anytime.rootWidth));
+    replace("__MSS_SEARCH_MIDDLE_WIDTH__", std::to_string(anytime.secondWidth));
+    replace("__MSS_SEARCH_DEEP_WIDTH__", std::to_string(anytime.deeperWidth));
+    replace("__MSS_TEMPLATE_PREFIX__", std::to_string(anytime.templatePrefix));
+    replace("__MSS_TEMPLATE_COUNT__", std::to_string(LongTermRisk().templateCount()));
+    replace("__MSS_LTR_EVENT_LIMIT__", std::to_string(anytime.risk->eventLimit));
+    replace("__MSS_BRUTE_FORCE_THRESHOLD__", std::to_string(exact.layoutLimit));
+    replace("__MSS_THREAD_LIMIT__", std::to_string(exact.threads));
+    replace("__MSS_BRUTE_FORCE_CHECK_ALL__", exact.rootMode == winrate::BruteForce::Config::RootMode::All ? "checked" : "");
+    replace("__MSS_BRUTE_FORCE_MULTITHREAD__", exact.threads > 1 ? "checked" : "");
+    replace("__MSS_POLICY_NODES__", std::to_string(config.searchNodeLimit));
     const std::string buildTimeMarker = "__MSS_BUILD_TIME__";
     if (content.find(buildTimeMarker) != std::string::npos) replace(buildTimeMarker, __DATE__ " " __TIME__);
     const std::string versionMarker = "__MSS_VERSION__";
@@ -269,35 +262,45 @@ bool Session::parsePositionConfig(const std::vector<FormField> &fields, Position
     return true;
 }
 
-bool Session::parseFiftyFifty(const std::vector<FormField> &fields, Config &config, std::string &response) {
-    int prefix;
-    if (!parseInteger(formFieldText(fields, "templatePrefix"), prefix) || prefix < 1 || prefix > FiftyFiftyData().count()) { response = error(Error::TemplatePrefix); return false; }
-    if (!parseInteger(formFieldText(fields, "ltrEventLimit"), config.fiftyFifty.eventLimit) || config.fiftyFifty.eventLimit < 1) {
+bool Session::parseRisk(const std::vector<FormField> &fields, int &prefix, int &eventLimit, std::string &response) {
+    if (!parseInteger(formFieldText(fields, "templatePrefix"), prefix) || prefix < 1 || prefix > LongTermRisk().templateCount()) {
+        response = error(Error::TemplatePrefix);
+        return false;
+    }
+    if (!parseInteger(formFieldText(fields, "ltrEventLimit"), eventLimit) || eventLimit < 1) {
         response = error(Error::LtrEventLimit);
         return false;
     }
-    config.fiftyFifty.prefix = prefix;
     return true;
 }
 
 bool Session::parseConfig(const std::vector<FormField> &fields, Config &config, std::string &response) {
-    if (!parseInteger(formFieldText(fields, "limit"), config.brute.limit) || config.brute.limit < 0) { response = error(Error::BruteLimit); return false; }
-    if (config.brute.limit != 0) {
+    winrate::BruteForce::Config &exact = *config.winRate.exact;
+    if (!parseInteger(formFieldText(fields, "limit"), exact.layoutLimit) || exact.layoutLimit < 0) {
+        response = error(Error::BruteLimit);
+        return false;
+    }
+    if (exact.layoutLimit != 0) {
 #ifndef __EMSCRIPTEN__
-        if (formFieldText(fields, "multiThread") != "true") config.brute.config.threadCount = 1;
-        else if (!parseInteger(formFieldText(fields, "maxThreads"), config.brute.config.threadCount) || config.brute.config.threadCount < 1) {
+        if (formFieldText(fields, "multiThread") != "true") exact.threads = 1;
+        else if (!parseInteger(formFieldText(fields, "maxThreads"), exact.threads) || exact.threads < 1) {
             response = error(Error::ThreadLimit);
             return false;
         }
 #endif
-        config.brute.config.checkAllMoves = formFieldText(fields, "checkAllMoves") == "true";
-    }
+        exact.rootMode = formFieldText(fields, "checkAllMoves") == "true" ? winrate::BruteForce::Config::RootMode::All : winrate::BruteForce::Config::RootMode::Best;
+    } else config.winRate.exact.clear();
     int nodes;
     if (!parseInteger(formFieldText(fields, "nodeBudget"), nodes) || (nodes != -1 && nodes < 1)) { response = error(Error::NodeLimit); return false; }
-    config.anytime.nodeLimit = nodes;
-    const char *names[] = {"rootWidth", "middleWidth", "deepWidth"};
-    for (int i = 0; i < 3; ++i) if (!parseInteger(formFieldText(fields, names[i]), config.anytime.width[i]) || config.anytime.width[i] < 1) { response = error(Error::SearchWidth); return false; }
-    return parseFiftyFifty(fields, config, response);
+    config.searchNodeLimit = nodes;
+    winrate::AnytimeSearch::Config &anytime = *config.winRate.anytime;
+    if (!parseInteger(formFieldText(fields, "rootWidth"), anytime.rootWidth) || anytime.rootWidth < 1 ||
+        !parseInteger(formFieldText(fields, "middleWidth"), anytime.secondWidth) || anytime.secondWidth < 1 ||
+        !parseInteger(formFieldText(fields, "deepWidth"), anytime.deeperWidth) || anytime.deeperWidth < 1) {
+        response = error(Error::SearchWidth);
+        return false;
+    }
+    return parseRisk(fields, anytime.templatePrefix, anytime.risk->eventLimit, response);
 }
 
 Session::Error Session::parseBoardParameters(const std::vector<FormField> &fields, int &rows, int &cols, int &mines) const {
@@ -400,21 +403,19 @@ void Session::writeProbabilitiesJson(std::ostream &responseJson, const Position:
     responseJson << ']';
 }
 
-void Session::writeMoveDetailsJson(std::ostream &responseJson, const SuggestResult::Details &details, ObservedBoard::CellId cell) const {
+void Session::writeMoveDetailsJson(std::ostream &responseJson, const WinRate::Result &result, int moveIndex) const {
+    const WinRate::Result::Move &move = result.moves[moveIndex];
     responseJson << ",\"branches\":[";
     bool first = true;
-    for (int i = 0; i < (int)details.outcomes.size; ++i) {
-        const SuggestResult::Details::Outcome &branch = details.outcomes.data[i];
-        if (branch.cell != cell) continue;
+    for (const WinRate::Result::Outcome &branch : result.outcomes.span(move.outcomes)) {
         if (!first) responseJson << ',';
         first = false;
         responseJson << "{\"digit\":" << branch.digit << ",\"value\":" << branch.value << '}';
     }
     responseJson << "],\"history\":[";
     first = true;
-    for (int i = 0; i < (int)details.history.size; ++i) {
-        const SuggestResult::Details::Layer &layer = details.history.data[i];
-        if (layer.cell != cell) continue;
+    for (int i = move.firstLayer; i != -1; i = result.history[i].next) {
+        const WinRate::Result::Layer &layer = result.history[i];
         if (!first) responseJson << ',';
         first = false;
         responseJson << "{\"depth\":" << layer.depth << ",\"value\":" << layer.value << '}';
@@ -469,12 +470,10 @@ std::string Session::analyze(const std::vector<FormField> &fields) {
         if (formFieldText(fields, "risk") == "true") {
             if (state != ObservedBoard::CellState::Hidden || mine == 0.0L) result << ",\"longTermRisk\":null";
             else {
-                Config config = config_;
-                if (!parseFiftyFifty(fields, config, response)) return response;
-                TemplateLongTermRisk::Result risk;
-                FiftyFifty().prepareRisk(risk, position, positions, probability, positions.probabilities, config.fiftyFifty);
-                const TemplateLongTermRisk::Details details = TemplateLongTermRisk().influence<TemplateLongTermRisk::DetailRequest::Details>(
-                    cell, risk, position, positions, probability, positions.probabilities);
+                int prefix, eventLimit;
+                if (!parseRisk(fields, prefix, eventLimit, response)) return response;
+                LongTermRisk::Result details;
+                LongTermRisk().analyze(position, positions, cell, LongTermRisk::Config{prefix, eventLimit}, details);
                 result << ",\"longTermRisk\":{\"algorithm\":\"templates\",\"bodyUnion\":" << details.body << ",\"restrictionCounts\":[";
                 for (int k = 0; k < (int)details.restrictions.size; ++k) {
                     if (k != 0) result << ',';
@@ -828,7 +827,9 @@ std::string Session::playUntilNoSafe(const std::vector<FormField> &fields) {
 }
 
 bool Session::startSearch(const std::string &body, std::string &response) {
-#ifndef __EMSCRIPTEN__
+#ifdef __EMSCRIPTEN__
+    stopAnalysis();
+#else
     searchWorker_.request_stop();
     if (searchWorker_.joinable()) searchWorker_.join();
 #endif
@@ -849,11 +850,10 @@ bool Session::startSearch(const std::string &body, std::string &response) {
     targets.size = kept;
     Config config = config_;
     if (!parseConfig(fields, config, response)) return false;
-    if (targets.size != 0) config.anytime.width[0] = 0;
 #ifdef __EMSCRIPTEN__
     searchTask_.reset(new SearchTask(analysis, config, targets));
-    if (searchTask_->initialized.reason == SuggestResult::Reason::TargetMine) {
-        searchTask_.reset();
+    if (searchTask_->result.completion == WinRate::Result::Completion::TargetMine) {
+        stopAnalysis();
         response = error(Error::SearchTargetMine);
         return false;
     }
@@ -862,8 +862,9 @@ bool Session::startSearch(const std::string &body, std::string &response) {
     // 有必雷目标时只可能直接返回全部必安或报错，须在发送事件流响应前完成。
     for (int i = 0; i < (int)targets.size; ++i) {
         if (analysis->mineProbability(targets[i]) != 1.0L) continue;
-        const SearchTask task(analysis, config, targets);
-        if (task.initialized.reason == SuggestResult::Reason::TargetMine) {
+        SearchTask task(analysis, config, targets);
+        task.clear();
+        if (task.result.completion == WinRate::Result::Completion::TargetMine) {
             response = error(Error::SearchTargetMine);
             return false;
         }
@@ -877,10 +878,8 @@ bool Session::startSearch(const std::string &body, std::string &response) {
         searchRunning_ = true;
         searchUpdate_ = "{\"ok\":true,\"nodes\":0,\"completedDepth\":0,\"finished\":false,\"safe\":false,\"recommended\":-1,\"moves\":[]";
     }
-    Analysis *source = analysis.release();
-    searchWorker_ = std::jthread([this, source, config, targets](std::stop_token stop) {
+    searchWorker_ = std::jthread([this, analysis = std::unique_ptr<Analysis>(analysis.release()), config, targets](std::stop_token stop) mutable {
         FloatingPoint().initializeThread();
-        std::unique_ptr<Analysis> analysis(source);
         SearchTask task(analysis, config, targets);
         auto publish = [&]() {
             const std::string update = searchUpdateJsonPrefix(task);
@@ -889,7 +888,7 @@ bool Session::startSearch(const std::string &body, std::string &response) {
         };
         publish();
         constexpr long long nodesPerUpdate = 5000;
-        while (!task.result.finished && !task.limitReached() && !stop.stop_requested()) {
+        while (task.result.completion == WinRate::Result::Completion::Searching && !task.limitReached() && !stop.stop_requested()) {
             {
                 std::unique_lock<std::mutex> lock(searchMutex_);
                 if (!searchWake_.wait(lock, stop, [&]() { return searchRunning_; })) break;
@@ -897,34 +896,29 @@ bool Session::startSearch(const std::string &body, std::string &response) {
             task.step(nodesPerUpdate);
             publish();
         }
+        task.clear();
     });
 #endif
     return true;
 }
 
 std::string Session::searchUpdateJsonPrefix(const SearchTask &task) const {
-    const AnytimeSearch::Pool &pool = task.analysis->suggestions.anytime;
-    const AnytimeSearch::Result &result = task.result;
-    const SuggestResult &initialized = task.initialized;
-    const bool safe = initialized.engine == SuggestResult::Engine::Safe;
-    const bool exact = initialized.engine == SuggestResult::Engine::BruteForce;
-    const bool initial = safe || exact;
-    const SuggestResult snapshot = result.snapshot(pool);
-    const ObservedBoard::CellId recommended = initial ? (initialized.suggest.size != 0 ? initialized.suggest.data[0] : -1) : result.recommended(pool);
+    const WinRate::Result &result = task.result;
+    const bool safe = result.engine == WinRate::Result::Engine::Safe;
+    const bool detailed = result.engine == WinRate::Result::Engine::Anytime;
+    const vector<WinRate::Result::Move> &moves = result.moves;
+    const bool finished = result.completion != WinRate::Result::Completion::Searching;
     std::ostringstream json;
-    const SuggestResult::Engine engine = initial ? initialized.engine : SuggestResult::Engine::Anytime;
-    json << std::setprecision(18) << "{\"ok\":true,\"engine\":" << (int)engine << ",\"candidateCount\":" << candidateCountJson(task.layouts) << ",\"nodes\":" << result.nodes << ",\"completedDepth\":" << result.completedDepth << ",\"finished\":" << (result.finished ? "true" : "false") << ",\"limitReached\":" << (task.limitReached() ? "true" : "false") << ",\"safe\":" << (safe ? "true" : "false") << ",\"recommended\":" << recommended << ",\"moves\":[";
-    const int count = initial ? (int)initialized.candidates.size : (int)result.roots.count;
-    for (int i = 0; i < count; ++i) {
+    // 网页协议把空盘面结果也标为 Anytime。
+    const WinRate::Result::Engine engine = result.engine == WinRate::Result::Engine::None ? WinRate::Result::Engine::Anytime : result.engine;
+    const int recommended = result.recommendedCount != 0 ? moves[result.recommendedFirst].cell : -1;
+    json << std::setprecision(18) << "{\"ok\":true,\"engine\":" << (int)engine << ",\"candidateCount\":" << candidateCountJson(task.layouts) << ",\"nodes\":" << result.nodes << ",\"completedDepth\":" << result.completedDepth << ",\"finished\":" << (finished ? "true" : "false") << ",\"limitReached\":" << (task.limitReached() ? "true" : "false") << ",\"safe\":" << (safe ? "true" : "false") << ",\"recommended\":" << recommended << ",\"moves\":[";
+    for (int i = 0; i < (int)moves.size; ++i) {
         if (i != 0) json << ',';
-        if (initial) {
-            const SuggestResult::Candidate &move = initialized.candidates.data[i];
-            json << "{\"cell\":" << move.cell << ",\"depth\":0,\"value\":" << move.value << ",\"history\":[]}";
-            continue;
-        }
-        const AnytimeSearch::Pool::Move &candidate = pool.moves.data[result.roots.offset + i];
-        json << "{\"cell\":" << candidate.cell << ",\"depth\":" << candidate.expandedDepth << ",\"value\":" << snapshot.candidates[i].value;
-        writeMoveDetailsJson(json, task.details, candidate.cell);
+        const WinRate::Result::Move &move = moves[i];
+        json << "{\"cell\":" << move.cell << ",\"depth\":" << move.depth << ",\"value\":" << move.value;
+        if (detailed) writeMoveDetailsJson(json, result, i);
+        else json << ",\"history\":[]";
         json << '}';
     }
     json << ']';
@@ -936,7 +930,7 @@ std::string Session::advanceSearch() {
     SearchTask &task = *searchTask_;
     constexpr long long batch = 256;
     const std::chrono::steady_clock::time_point end = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
-    while (!task.result.finished && !task.limitReached() && searchRunning_) {
+    while (task.result.completion == WinRate::Result::Completion::Searching && !task.limitReached() && searchRunning_) {
         task.step(batch);
         if (std::chrono::steady_clock::now() >= end) break;
     }
@@ -960,6 +954,7 @@ std::string Session::controlSearch(const std::vector<FormField> &fields) {
 
 void Session::stopAnalysis() {
 #ifdef __EMSCRIPTEN__
+    if (searchTask_) searchTask_->clear();
     searchTask_.reset();
 #else
     searchWorker_.request_stop();
@@ -981,7 +976,6 @@ std::string Session::handle(const std::string &path, const std::string &body) {
 #ifdef __EMSCRIPTEN__
     if (path == "/api/anytime-search/update") return advanceSearch();
     if (path == "/api/anytime-search/start") {
-        stopAnalysis();
         std::string response;
         const bool started = startSearch(body, response);
         return started ? "{\"ok\":true}" : response;

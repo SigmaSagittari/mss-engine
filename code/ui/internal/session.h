@@ -110,12 +110,12 @@ struct Session {
     // 生成搜索进度 JSON，写到 moves 数组结束。发布时再补 paused 字段和最后的右花括号。
     std::string searchUpdateJsonPrefix(const SearchTask &task) const;
     // 向该招法的 JSON 对象追加各数字结局的估值（branches）和各搜索深度的估值（history）。
-    void writeMoveDetailsJson(std::ostream &responseJson, const SuggestResult::Details &details, ObservedBoard::CellId cell) const;
+    void writeMoveDetailsJson(std::ostream &responseJson, const WinRate::Result &result, int moveIndex) const;
 
     // 读取概率求解器的计算顺序。algo 字段接受 auto 或 autoSA。
     bool parsePositionConfig(const std::vector<FormField> &fields, Position::Config &config);
     // 读取从模板目录开头取多少个模板，以及启用长期风险时计入多少个事件。失败时把错误 JSON 写入 response。
-    bool parseFiftyFifty(const std::vector<FormField> &fields, Config &config, std::string &response);
+    bool parseRisk(const std::vector<FormField> &fields, int &prefix, int &eventLimit, std::string &response);
     // 从表单读取暴力接管、Anytime 和 50-50 设置。失败时把错误 JSON 写入 response。
     bool parseConfig(const std::vector<FormField> &fields, Config &config, std::string &response);
     // 读取行数、列数和总雷数，区分整数格式错误和数值超范围。
