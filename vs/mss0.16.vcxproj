@@ -159,6 +159,7 @@
     <ClInclude Include="..\code\core\datastructure\flat_hashtable.h" />
     <ClInclude Include="..\code\core\datastructure\grid.h" />
     <ClInclude Include="..\code\core\datastructure\hash.h" />
+    <ClInclude Include="..\code\core\datastructure\optional.h" />
     <ClInclude Include="..\code\core\datastructure\span.h" />
     <ClInclude Include="..\code\core\datastructure\vector_pool.h" />
     <ClInclude Include="..\code\core\datastructure\vector.h" />
