@@ -7,7 +7,7 @@
 #include "core/assert.h"
 #include "core/compiler.h"
 
-namespace mss {
+namespace mss::probability {
 
 struct ShapeSolverGraphStep::Workspace {
     struct Adjacency {
@@ -40,11 +40,6 @@ MSS_NOINLINE ShapeSolverGraphStep::Workspace &ShapeSolverGraphStep::getWorkspace
     static thread_local Workspace workspace;
     return workspace;
 }
-
-using StepGenerator = ShapeSolverGraphStep;
-
-const Structure::Shape::Constraint *ShapeSolverGraphStep::shapeConstraints(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes) { return shapes.constraints.data.data + shape.constraints.offset; }
-const Structure::BoxId *ShapeSolverGraphStep::constraintMembers(const Structure::Shape::Constraint &constraint, const Structure::Pool::Shapes &shapes) { return shapes.boxIds.data.data + constraint.boxIds.offset; }
 
 // Box b 的邻居视图；空邻居返回空 span，不对空存储做指针偏移。
 span<const Structure::BoxId> ShapeSolverGraphStep::neighbors(const vector<int> &offsets, const vector<Structure::BoxId> &adjacent, Structure::BoxId box) {
@@ -79,7 +74,7 @@ std::pair<int, int> ShapeSolverGraphStep::orderScore(const vector<int> &offsets,
         selected.data[box] = 1;
         for (int i = 0; i < adjacent.size; ++i)
             remaining.data[adjacent[i]] -= 1;
-        peak = (std::max)(peak, frontier);
+        peak = std::max(peak, frontier);
         area += frontier;
     }
     return {peak, area};
@@ -142,7 +137,7 @@ void ShapeSolverGraphStep::makeGreedyOrder(const vector<int> &offsets, const vec
                 }
             }
         }
-        assert_(best >= 0, "ShapeSolverGraph::makeGreedyOrder: 没有可选 Box");
+        assert_(best >= 0, "ShapeSolverGraphStep::makeGreedyOrder: 没有可选 Box");
         selected.data[best] = 1;
         order.push_back(best);
         const span<const Structure::BoxId> adjacent = neighbors(offsets, adjacentBoxes, best);
@@ -154,7 +149,7 @@ void ShapeSolverGraphStep::makeGreedyOrder(const vector<int> &offsets, const vec
 void ShapeSolverGraphStep::makeWindow3Order(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, vector<Structure::BoxId> &order) {
     const int boxCount = (int)order.size;
     for (int start = 0; start < boxCount; start += 3) {
-        const int length = (std::min)(3, boxCount - start);
+        const int length = std::min(3, boxCount - start);
         Structure::BoxId candidate[3];
         Structure::BoxId best[3];
         for (int i = 0; i < length; ++i) {
@@ -195,12 +190,12 @@ void ShapeSolverGraphStep::makeWindow3Order(const vector<int> &offsets, const ve
 void ShapeSolverGraphStep::makeSAOrder(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, const vector<Structure::BoxId> &seed, vector<Structure::BoxId> &best) {
     Workspace &workspace = getWorkspace();
     const int boxCount = seed.size;
-    auto nextRandom = [](std::uint64_t &state) {
-        const std::uint64_t value = splitmix64(state);
+    auto nextRandom = [](unsigned long long &state) {
+        const unsigned long long value = splitmix64(state);
         state += 0x9e3779b97f4a7c15ULL;
         return value;
     };
-    auto unitRandom = [&](std::uint64_t &state) { return (nextRandom(state) >> 11) * (1.0 / 9007199254740992.0); };
+    auto unitRandom = [&](unsigned long long &state) { return (nextRandom(state) >> 11) * (1.0 / 9007199254740992.0); };
     auto energy = [](std::pair<int, int> score) { return score.first * 20000 + score.second; };
 
     vector<Structure::BoxId> &current = workspace.order.current;
@@ -211,11 +206,11 @@ void ShapeSolverGraphStep::makeSAOrder(const vector<int> &offsets, const vector<
     std::pair<int, int> bestScore = orderScore(offsets, adjacentBoxes, best);
     const double cooling = std::pow(saEndTemperature / saStartTemperature, 1.0 / (saIterations - 1));
     for (int round = 0; round < saRounds; ++round) {
-        std::uint64_t state = 0x9e3779b97f4a7c15ULL + (std::uint64_t)round * 0x6a09e667f3bcc909ULL;
+        unsigned long long state = 0x9e3779b97f4a7c15ULL + (unsigned long long)round * 0x6a09e667f3bcc909ULL;
         current = seed;
         for (int perturb = 0; perturb < round; ++perturb) {
-            const int left = (int)(nextRandom(state) % (std::uint64_t)boxCount);
-            const int right = (int)(nextRandom(state) % (std::uint64_t)boxCount);
+            const int left = (int)(nextRandom(state) % (unsigned long long)boxCount);
+            const int right = (int)(nextRandom(state) % (unsigned long long)boxCount);
             std::swap(current.data[left], current.data[right]);
         }
         std::pair<int, int> currentScore = orderScore(offsets, adjacentBoxes, current);
@@ -223,8 +218,8 @@ void ShapeSolverGraphStep::makeSAOrder(const vector<int> &offsets, const vector<
         double temperature = saStartTemperature;
         for (int iteration = 0; iteration < saIterations; ++iteration) {
             candidate = current;
-            const int left = (int)(nextRandom(state) % (std::uint64_t)boxCount);
-            const int right = (int)(nextRandom(state) % (std::uint64_t)boxCount);
+            const int left = (int)(nextRandom(state) % (unsigned long long)boxCount);
+            const int right = (int)(nextRandom(state) % (unsigned long long)boxCount);
             const bool swap = nextRandom(state) % 2 == 0;
             if (swap) {
                 std::swap(candidate.data[left], candidate.data[right]);
@@ -288,7 +283,7 @@ void ShapeSolverGraphStep::makeAutoSAOrder(const vector<int> &offsets, const vec
 void ShapeSolverGraphStep::buildAdjacency(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes, int boxCount, vector<int> &offsets, vector<Structure::BoxId> &adjacent) {
     Workspace &workspace = getWorkspace();
     Workspace::Adjacency::Build &build = workspace.adjacency.build;
-    const Structure::Shape::Constraint *records = shapeConstraints(shape, shapes);
+    const Structure::Shape::Constraint *records = shapes.constraints.span(shape.constraints).begin();
     offsets.resize(boxCount + 1);
     std::fill(offsets.data, offsets.data + boxCount + 1, 0);
     build.head.resize(boxCount);
@@ -298,7 +293,7 @@ void ShapeSolverGraphStep::buildAdjacency(const Structure::Shape &shape, const S
     build.marked.resize(boxCount);
     std::fill(build.marked.data, build.marked.data + boxCount, 0);
     for (int constraint = 0; constraint < (int)shape.constraints.count; ++constraint) {
-        const Structure::BoxId *members = constraintMembers(records[constraint], shapes);
+        const Structure::BoxId *members = shapes.boxIds.span(records[constraint].boxIds).begin();
         const int memberCount = (int)records[constraint].boxIds.count;
         for (int i = 0; i < memberCount; ++i)
             for (int j = i + 1; j < memberCount; ++j) {
@@ -373,7 +368,7 @@ void ShapeSolverGraphStep::prepareSteps(const Structure::Shape &shape, const Str
     Sequence::Frontier &frontier = sequence.frontier;
     const int boxCount = order.size;
     const int constraintCount = (int)shape.constraints.count;
-    const Structure::Shape::Constraint *records = shapeConstraints(shape, shapes);
+    const Structure::Shape::Constraint *records = shapes.constraints.span(shape.constraints).begin();
 
     sequence.position.resize(boxCount);
     for (int step = 0; step < boxCount; ++step)
@@ -385,10 +380,10 @@ void ShapeSolverGraphStep::prepareSteps(const Structure::Shape &shape, const Str
     constraints.nextLink.resize(0);
     constraints.constraintIds.resize(0);
     for (int constraint = 0; constraint < constraintCount; ++constraint) {
-        const Structure::BoxId *members = constraintMembers(records[constraint], shapes);
+        const Structure::BoxId *members = shapes.boxIds.span(records[constraint].boxIds).begin();
         const int memberCount = (int)records[constraint].boxIds.count;
         for (int i = 0; i < memberCount; ++i)
-            constraints.constraintLast.data[constraint] = (std::max)(constraints.constraintLast.data[constraint], sequence.position.data[members[i]]);
+            constraints.constraintLast.data[constraint] = std::max(constraints.constraintLast.data[constraint], sequence.position.data[members[i]]);
         for (int i = 0; i < memberCount; ++i) {
             constraints.nextLink.push_back(constraints.boxHead.data[members[i]]);
             constraints.constraintIds.push_back(constraint);
@@ -399,10 +394,10 @@ void ShapeSolverGraphStep::prepareSteps(const Structure::Shape &shape, const Str
     for (int box = 0; box < boxCount; ++box)
         close.closeStep.data[box] = sequence.position.data[box];
     for (int constraint = 0; constraint < constraintCount; ++constraint) {
-        const Structure::BoxId *members = constraintMembers(records[constraint], shapes);
+        const Structure::BoxId *members = shapes.boxIds.span(records[constraint].boxIds).begin();
         const int memberCount = (int)records[constraint].boxIds.count;
         for (int i = 0; i < memberCount; ++i)
-            close.closeStep.data[members[i]] = (std::max)(close.closeStep.data[members[i]], constraints.constraintLast.data[constraint]);
+            close.closeStep.data[members[i]] = std::max(close.closeStep.data[members[i]], constraints.constraintLast.data[constraint]);
     }
     close.closeHead.resize(boxCount);
     std::fill(close.closeHead.data, close.closeHead.data + boxCount, -1);
@@ -424,7 +419,7 @@ ShapeSolverGraphStep::StepPlan ShapeSolverGraphStep::makeStep(const Structure::S
     const Sequence::Close &close = sequence.close;
     Sequence::Frontier &frontier = sequence.frontier;
     Sequence::Plan &buffer = sequence.plan;
-    const Structure::Shape::Constraint *records = shapeConstraints(shape, shapes);
+    const Structure::Shape::Constraint *records = shapes.constraints.span(shape.constraints).begin();
     const Structure::BoxId currentBox = order[step];
     const int boxSize = (int)boxes[currentBox].count;
     buffer.checks.resize(0);
@@ -434,11 +429,11 @@ ShapeSolverGraphStep::StepPlan ShapeSolverGraphStep::makeStep(const Structure::S
         const Structure::Shape::Constraint &constraint = records[constraints.constraintIds.data[link]];
         const int index = (int)buffer.checks.size;
         buffer.checks.resize(index + 1);
-        StepGenerator::Check &check = buffer.checks.data[index];
+        Check &check = buffer.checks.data[index];
         check.sum = constraint.sum;
         check.remainingSize = 0;
         check.readCount = 0;
-        const Structure::BoxId *members = constraintMembers(constraint, shapes);
+        const Structure::BoxId *members = shapes.boxIds.span(constraint.boxIds).begin();
         const int memberCount = (int)constraint.boxIds.count;
         for (int i = 0; i < memberCount; ++i) {
             const Structure::BoxId member = members[i];
@@ -463,7 +458,7 @@ ShapeSolverGraphStep::StepPlan ShapeSolverGraphStep::makeStep(const Structure::S
     for (Structure::BoxId box = close.closeHead.data[step]; box >= 0; box = close.closeNext.data[box])
         buffer.closings.push_back({box, box == currentBox ? -1 : frontier.slotOf.data[box]});
 
-    const StepGenerator::StepPlan plan{currentBox, boxSize, buffer.checks, buffer.gather, buffer.closings};
+    const StepPlan plan{currentBox, boxSize, buffer.checks, buffer.gather, buffer.closings};
 
     for (int i = 0; i < (int)frontier.layout.size; ++i)
         frontier.slotOf.data[frontier.layout.data[i]] = -1;
@@ -473,4 +468,4 @@ ShapeSolverGraphStep::StepPlan ShapeSolverGraphStep::makeStep(const Structure::S
     return plan;
 }
 
-} // 命名空间 mss
+} // 命名空间 mss::probability

@@ -4,65 +4,66 @@
 #include <limits>
 #include <utility>
 
+#include "algo/probability_engine/shape_solver/graph_solver/graph_step.h"
 #include "core/algorithm/combination.h"
 #include "core/compiler.h"
+#include "core/datastructure/flat_hashtable.h"
+#include "core/datastructure/hash.h"
 
-namespace mss {
-
-// 每个 frontier 状态的 Count 用 next 串成一条链，存在全局 counts 数组里。
-// 试过按状态单独分配数组和哈希表，链的局部性和零额外分配最快；警告后人不要随手替换。
-struct ShapeSolverGraph::State {
-    int wordOffset;
-    int firstCount;
-    int lastCount;
-};
-
-struct ShapeSolverGraph::Count {
-    long double ways;
-    int mineCount;
-    // 本组矩在 momentValues 里的起点。
-    int momentOffset;
-    int next;
-};
-
-// 分布 DP 的一层 frontier；相邻两步在 current/next 之间轮换。
-struct ShapeSolverGraph::Layer {
-    vector<State> states;
-    vector<Count> counts;
-    vector<Structure::BoxId> momentBoxes;
-    vector<long double> momentValues;
-    // 每个 frontier slot 用 4 位存 Box 雷数；一个 Box 最多 8 格。
-    vector<std::uint64_t> frontierWords;
-    FlatHashTable<U128, int, U128Hash> index;
-
-    int frontierValue(const State &state, int slot) const;
-    void reset();
-    void advance(const StepGenerator::StepPlan &plan, Layer &next) const;
-};
-
-struct ShapeSolverGraph::ObservedCount {
-    long double ways;
-    int componentMines;
-    int neighborMines;
-    int next;
-};
-
-// 观测 DP 的一层 frontier，同一 frontier 下按组件雷数和邻居雷数累计。
-struct ShapeSolverGraph::ObservedLayer {
-    vector<State> states;
-    vector<ObservedCount> counts;
-    vector<char> frontierValues;
-    FlatHashTable<U128, int, U128Hash> index;
-
-    void reset();
-    void advance(const StepGenerator::StepPlan &plan, ObservedLayer &next, int adjacent, Structure::BoxId xBox) const;
-    ObservedCount &findOrAddCount(State &state, int componentMines, int neighborMines);
-};
+namespace mss::probability {
 
 struct ShapeSolverGraph::Workspace {
+    // 每个 frontier 状态的 Count 用 next 串成一条链，存在全局 counts 数组里。
+    // 试过按状态单独分配数组和哈希表，链的局部性和零额外分配最快；警告后人不要随手替换。
+    struct State {
+        int wordOffset;
+        int firstCount;
+        int lastCount;
+    };
+
+    struct Count {
+        long double ways;
+        int mineCount;
+        // 本组矩在 momentValues 里的起点。
+        int momentOffset;
+        int next;
+    };
+
+    // 分布 DP 的一层 frontier；相邻两步在 current/next 之间轮换。
+    struct Layer {
+        vector<State> states;
+        vector<Count> counts;
+        vector<Structure::BoxId> momentBoxes;
+        vector<long double> momentValues;
+        // 每个 frontier slot 用 4 位存 Box 雷数；一个 Box 最多 8 格。
+        vector<unsigned long long> frontierWords;
+        FlatHashTable<U128, int, U128Hash> index;
+
+        int frontierValue(const State &state, int slot) const;
+        void reset();
+    };
+
+    struct ObservedCount {
+        long double ways;
+        int componentMines;
+        int neighborMines;
+        int next;
+    };
+
+    // 观测 DP 的一层 frontier，同一 frontier 下按组件雷数和邻居雷数累计。
+    struct ObservedLayer {
+        vector<State> states;
+        vector<ObservedCount> counts;
+        vector<char> frontierValues;
+        FlatHashTable<U128, int, U128Hash> index;
+
+        void reset();
+        ObservedCount &findOrAddCount(State &state, int componentMines, int neighborMines);
+    };
+
     vector<int> offsets;
     vector<Structure::BoxId> adjacent, order;
-    StepGenerator::Sequence sequence;
+    ShapeSolverGraphStep::Sequence sequence;
     Layer current, next;
     // 归一化前的各 Box 加权雷数。
     vector<int> momentSlot;
@@ -75,12 +76,12 @@ MSS_NOINLINE ShapeSolverGraph::Workspace &ShapeSolverGraph::getWorkspace() {
     return workspace;
 }
 
-int ShapeSolverGraph::Layer::frontierValue(const State &state, int slot) const {
-    const std::uint64_t word = frontierWords.data[state.wordOffset + slot / 16];
+int ShapeSolverGraph::Workspace::Layer::frontierValue(const State &state, int slot) const {
+    const unsigned long long word = frontierWords.data[state.wordOffset + slot / 16];
     return (int)((word >> ((slot & 15) * 4)) & 0xf);
 }
 
-void ShapeSolverGraph::Layer::reset() {
+void ShapeSolverGraph::Workspace::Layer::reset() {
     states.resize(0);
     counts.resize(0);
     momentBoxes.resize(0);
@@ -91,7 +92,13 @@ void ShapeSolverGraph::Layer::reset() {
     counts.push_back({1.0L, 0, 0, -1});
 }
 
-void ShapeSolverGraph::Layer::advance(const StepGenerator::StepPlan &plan, Layer &next) const {
+template <typename Layer, typename Step>
+void ShapeSolverGraph::advanceDistribution(const Layer &current, const Step &plan, Layer &next) {
+    const vector<Workspace::State> &states = current.states;
+    const vector<Workspace::Count> &counts = current.counts;
+    const vector<Structure::BoxId> &momentBoxes = current.momentBoxes;
+    const vector<long double> &momentValues = current.momentValues;
+
     // 按 StepPlan 限定当前 Box 的雷数；合并相同 frontier 与组件总雷数，并传播已闭合 Box 的加权雷数。
     next.states.resize(0);
     next.counts.resize(0);
@@ -103,16 +110,16 @@ void ShapeSolverGraph::Layer::advance(const StepGenerator::StepPlan &plan, Layer
         next.momentBoxes.push_back(plan.closings[i].box);
 
     for (int stateIndex = 0; stateIndex < (int)states.size; ++stateIndex) {
-        const State &state = states.data[stateIndex];
+        const Workspace::State &state = states.data[stateIndex];
         int minMine = 0;
         int maxMine = plan.boxSize;
         for (int checkIndex = 0; checkIndex < (int)plan.checks.size; ++checkIndex) {
-            const StepGenerator::Check &check = plan.checks[checkIndex];
+            const ShapeSolverGraphStep::Check &check = plan.checks[checkIndex];
             int partial = 0;
             for (int i = 0; i < check.readCount; ++i)
-                partial += frontierValue(state, check.readSlots[i]);
-            minMine = (std::max)(minMine, check.sum - partial - check.remainingSize);
-            maxMine = (std::min)(maxMine, check.sum - partial);
+                partial += current.frontierValue(state, check.readSlots[i]);
+            minMine = std::max(minMine, check.sum - partial - check.remainingSize);
+            maxMine = std::min(maxMine, check.sum - partial);
         }
         for (int mine = minMine; mine <= maxMine; ++mine) {
             const int packedOffset = (int)next.frontierWords.size;
@@ -120,16 +127,16 @@ void ShapeSolverGraph::Layer::advance(const StepGenerator::StepPlan &plan, Layer
                 if ((slot & 15) == 0)
                     next.frontierWords.push_back(0);
                 const int source = plan.gather[slot];
-                const std::uint64_t value = source < 0 ? (std::uint64_t)mine : (std::uint64_t)frontierValue(state, source);
+                const unsigned long long value = source < 0 ? (unsigned long long)mine : (unsigned long long)current.frontierValue(state, source);
                 next.frontierWords.data[next.frontierWords.size - 1] |= value << ((slot & 15) * 4);
             }
             U128Hasher hasher;
             for (int i = packedOffset; i < (int)next.frontierWords.size; ++i)
                 hasher.mix(next.frontierWords.data[i]);
             const U128 hash = hasher.finalize();
-            State *target;
+            Workspace::State *target;
             if (const int *found = next.index.find(hash)) {
-                next.frontierWords.size = (std::size_t)packedOffset;
+                next.frontierWords.size = packedOffset;
                 target = &next.states.data[*found];
             } else {
                 const int id = (int)next.states.size;
@@ -140,7 +147,7 @@ void ShapeSolverGraph::Layer::advance(const StepGenerator::StepPlan &plan, Layer
             const long double factor = Combination().chooseSmall(plan.boxSize, mine);
             const bool factorIsOne = factor == 1.0L;
             for (int sourceIndex = state.firstCount; sourceIndex >= 0; sourceIndex = counts.data[sourceIndex].next) {
-                const Count &source = counts.data[sourceIndex];
+                const Workspace::Count &source = counts.data[sourceIndex];
                 const int mineCount = source.mineCount + mine;
                 int targetIndex = target->firstCount;
                 while (targetIndex >= 0 && next.counts.data[targetIndex].mineCount != mineCount)
@@ -154,9 +161,9 @@ void ShapeSolverGraph::Layer::advance(const StepGenerator::StepPlan &plan, Layer
                     else
                         target->firstCount = targetIndex;
                     target->lastCount = targetIndex;
-                    next.momentValues.resize((std::size_t)(next.momentValues.size + next.momentBoxes.size));
+                    next.momentValues.resize(next.momentValues.size + next.momentBoxes.size);
                 }
-                Count &targetCount = next.counts.data[targetIndex];
+                Workspace::Count &targetCount = next.counts.data[targetIndex];
                 const long double ways = factorIsOne ? source.ways : source.ways * factor;
                 targetCount.ways += ways;
                 for (int slot = 0; slot < (int)momentBoxes.size; ++slot) {
@@ -165,8 +172,8 @@ void ShapeSolverGraph::Layer::advance(const StepGenerator::StepPlan &plan, Layer
                     targetValue = firstContribution ? contribution : targetValue + contribution;
                 }
                 for (int i = 0; i < (int)plan.closings.size; ++i) {
-                    const StepGenerator::Closing &closing = plan.closings[i];
-                    const long double boxMine = closing.oldSlot < 0 ? (long double)mine : (long double)frontierValue(state, closing.oldSlot);
+                    const ShapeSolverGraphStep::Closing &closing = plan.closings[i];
+                    const long double boxMine = closing.oldSlot < 0 ? (long double)mine : (long double)current.frontierValue(state, closing.oldSlot);
                     const long double contribution = boxMine * ways;
                     long double &targetValue = next.momentValues.data[targetCount.momentOffset + momentBoxes.size + i];
                     targetValue = firstContribution ? contribution : targetValue + contribution;
@@ -176,7 +183,7 @@ void ShapeSolverGraph::Layer::advance(const StepGenerator::StepPlan &plan, Layer
     }
 }
 
-void ShapeSolverGraph::ObservedLayer::reset() {
+void ShapeSolverGraph::Workspace::ObservedLayer::reset() {
     states.resize(0);
     counts.resize(0);
     frontierValues.resize(0);
@@ -185,7 +192,7 @@ void ShapeSolverGraph::ObservedLayer::reset() {
     counts.push_back({1.0L, 0, 0, -1});
 }
 
-ShapeSolverGraph::ObservedCount &ShapeSolverGraph::ObservedLayer::findOrAddCount(State &state, int componentMines, int neighborMines) {
+ShapeSolverGraph::Workspace::ObservedCount &ShapeSolverGraph::Workspace::ObservedLayer::findOrAddCount(State &state, int componentMines, int neighborMines) {
     for (int index = state.firstCount; index >= 0; index = counts.data[index].next)
         if (counts.data[index].componentMines == componentMines && counts.data[index].neighborMines == neighborMines)
             return counts.data[index];
@@ -199,7 +206,12 @@ ShapeSolverGraph::ObservedCount &ShapeSolverGraph::ObservedLayer::findOrAddCount
     return counts.data[index];
 }
 
-void ShapeSolverGraph::ObservedLayer::advance(const StepGenerator::StepPlan &plan, ObservedLayer &next, int adjacent, Structure::BoxId xBox) const {
+template <typename Layer, typename Step>
+void ShapeSolverGraph::advanceObservation(const Layer &current, const Step &plan, Layer &next, int adjacent, Structure::BoxId xBox) {
+    const vector<Workspace::State> &states = current.states;
+    const vector<Workspace::ObservedCount> &counts = current.counts;
+    const vector<char> &frontierValues = current.frontierValues;
+
     // 推进同一 frontier 转移，同时把当前 Box 的雷分到点击格邻居和其余格中。
     next.states.resize(0);
     next.counts.resize(0);
@@ -209,26 +221,26 @@ void ShapeSolverGraph::ObservedLayer::advance(const StepGenerator::StepPlan &pla
     const int size = plan.boxSize;
     const int pool = isXBox ? size - 1 : size;
     for (int stateIndex = 0; stateIndex < (int)states.size; ++stateIndex) {
-        const State &state = states.data[stateIndex];
+        const Workspace::State &state = states.data[stateIndex];
         int minMine = 0;
         int maxMine = plan.boxSize;
         for (int checkIndex = 0; checkIndex < (int)plan.checks.size; ++checkIndex) {
-            const StepGenerator::Check &check = plan.checks[checkIndex];
+            const ShapeSolverGraphStep::Check &check = plan.checks[checkIndex];
             int partial = 0;
             for (int i = 0; i < check.readCount; ++i)
                 partial += frontierValues.data[state.wordOffset + check.readSlots[i]];
-            minMine = (std::max)(minMine, check.sum - partial - check.remainingSize);
-            maxMine = (std::min)(maxMine, check.sum - partial);
+            minMine = std::max(minMine, check.sum - partial - check.remainingSize);
+            maxMine = std::min(maxMine, check.sum - partial);
         }
         for (int mine = minMine; mine <= maxMine; ++mine) {
             U128Hasher hasher;
             for (int slot = 0; slot < (int)plan.gather.size; ++slot) {
                 const int source = plan.gather[slot];
                 const char value = source < 0 ? (char)mine : frontierValues.data[state.wordOffset + source];
-                hasher.mix((std::uint64_t)(unsigned char)value);
+                hasher.mix((unsigned long long)(unsigned char)value);
             }
             const U128 hash = hasher.finalize();
-            State *target;
+            Workspace::State *target;
             if (const int *found = next.index.find(hash)) {
                 target = &next.states.data[*found];
             } else {
@@ -245,21 +257,21 @@ void ShapeSolverGraph::ObservedLayer::advance(const StepGenerator::StepPlan &pla
             if (!isXBox && adjacent == 0) {
                 const long double factor = Combination().chooseSmall(size, mine);
                 for (int sourceIndex = state.firstCount; sourceIndex >= 0; sourceIndex = counts.data[sourceIndex].next) {
-                    const ObservedCount &source = counts.data[sourceIndex];
-                    ObservedCount &destination = next.findOrAddCount(*target, source.componentMines + mine, source.neighborMines);
+                    const Workspace::ObservedCount &source = counts.data[sourceIndex];
+                    Workspace::ObservedCount &destination = next.findOrAddCount(*target, source.componentMines + mine, source.neighborMines);
                     destination.ways += source.ways * factor;
                 }
                 continue;
             }
-            const int maxAdjacent = (std::min)(adjacent, mine);
+            const int maxAdjacent = std::min(adjacent, mine);
             for (int neighborMines = 0; neighborMines <= maxAdjacent; ++neighborMines) {
                 const int remaining = mine - neighborMines;
                 if (remaining > pool - adjacent)
                     continue;
                 const long double factor = Combination().chooseSmall(adjacent, neighborMines) * Combination().chooseSmall(pool - adjacent, remaining);
                 for (int sourceIndex = state.firstCount; sourceIndex >= 0; sourceIndex = counts.data[sourceIndex].next) {
-                    const ObservedCount &source = counts.data[sourceIndex];
-                    ObservedCount &destination = next.findOrAddCount(*target, source.componentMines + mine, source.neighborMines + neighborMines);
+                    const Workspace::ObservedCount &source = counts.data[sourceIndex];
+                    Workspace::ObservedCount &destination = next.findOrAddCount(*target, source.componentMines + mine, source.neighborMines + neighborMines);
                     destination.ways += source.ways * factor;
                 }
             }
@@ -273,18 +285,20 @@ ShapeSolverType::Distribution ShapeSolverGraph::analyze(const Structure::Shape &
     vector<int> &offsets = workspace.offsets;
     vector<Structure::BoxId> &adjacent = workspace.adjacent;
     vector<Structure::BoxId> &order = workspace.order;
-    StepGenerator().buildAdjacency(shape, shapes, boxCount, offsets, adjacent);
-    StepGenerator().makeOrder(offsets, adjacent, config, order);
+    ShapeSolverGraphStep().buildAdjacency(shape, shapes, boxCount, offsets, adjacent);
+    ShapeSolverGraphStep().makeOrder(offsets, adjacent, config, order);
 
-    Layer *current = &workspace.current;
-    Layer *next = &workspace.next;
+    Workspace::Layer &initial = workspace.current;
+    Workspace::Layer &alternate = workspace.next;
+    Workspace::Layer *current = &initial;
+    Workspace::Layer *next = &alternate;
     current->reset();
     next->reset();
-    StepGenerator::Sequence &sequence = workspace.sequence;
-    StepGenerator().prepareSteps(shape, shapes, order, sequence);
+    ShapeSolverGraphStep::Sequence &sequence = workspace.sequence;
+    ShapeSolverGraphStep().prepareSteps(shape, shapes, order, sequence);
     for (int step = 0; step < (int)order.size; ++step) {
-        const StepGenerator::StepPlan plan = StepGenerator().makeStep(shape, shapes, boxes, order, step, sequence);
-        current->advance(plan, *next);
+        const ShapeSolverGraphStep::StepPlan plan = ShapeSolverGraphStep().makeStep(shape, shapes, boxes, order, step, sequence);
+        advanceDistribution(*current, plan, *next);
         std::swap(current, next);
     }
     ShapeSolverType::Distribution result;
@@ -296,13 +310,13 @@ ShapeSolverType::Distribution ShapeSolverGraph::analyze(const Structure::Shape &
         result.start = 0;
         return result;
     }
-    int start = (std::numeric_limits<int>::max)();
+    int start = std::numeric_limits<int>::max();
     int end = -1;
     for (int stateIndex = 0; stateIndex < (int)current->states.size; ++stateIndex) {
-        const State &layerState = current->states.data[stateIndex];
+        const Workspace::State &layerState = current->states.data[stateIndex];
         for (int index = layerState.firstCount; index >= 0; index = current->counts.data[index].next) {
-            start = (std::min)(start, current->counts.data[index].mineCount);
-            end = (std::max)(end, current->counts.data[index].mineCount);
+            start = std::min(start, current->counts.data[index].mineCount);
+            end = std::max(end, current->counts.data[index].mineCount);
         }
     }
 
@@ -316,23 +330,26 @@ ShapeSolverType::Distribution ShapeSolverGraph::analyze(const Structure::Shape &
     for (int i = 0; i < distributionSize; ++i)
         values.push_back(result.ways, 0.0L);
     vector<long double> &moments = workspace.moments;
-    moments.resize((std::size_t)distributionSize * boxCount);
+    moments.resize((long long)distributionSize * boxCount);
     std::fill(moments.data, moments.data + moments.size, 0.0L);
     for (int stateIndex = 0; stateIndex < (int)current->states.size; ++stateIndex) {
-        const State &layerState = current->states.data[stateIndex];
+        const Workspace::State &layerState = current->states.data[stateIndex];
         for (int index = layerState.firstCount; index >= 0; index = current->counts.data[index].next) {
-            const Count &count = current->counts.data[index];
+            const Workspace::Count &count = current->counts.data[index];
             const int mineIndex = count.mineCount - start;
             values.data.data[result.ways.offset + mineIndex] += count.ways;
+            long double *row = moments.data + (long long)mineIndex * boxCount;
+            const long double *frontierMoments = current->momentValues.data + count.momentOffset;
             for (int box = 0; box < boxCount; ++box)
-                moments.data[(std::size_t)mineIndex * boxCount + box] += current->momentValues.data[count.momentOffset + momentSlot.data[box]];
+                row[box] += frontierMoments[momentSlot[box]];
         }
     }
     result.expectations = values.push_back();
     for (int mineIndex = 0; mineIndex < distributionSize; ++mineIndex) {
         const long double weight = values.data.data[result.ways.offset + mineIndex];
+        const long double *row = moments.data + (long long)mineIndex * boxCount;
         for (int box = 0; box < boxCount; ++box)
-            values.push_back(result.expectations, weight == 0.0L ? 0.0L : moments.data[(std::size_t)mineIndex * boxCount + box] / weight);
+            values.push_back(result.expectations, weight == 0.0L ? 0.0L : row[box] / weight);
     }
     result.start = start;
     return result;
@@ -343,33 +360,35 @@ void ShapeSolverGraph::observe(const Structure::Shape &shape, const Structure::P
     vector<int> &offsets = workspace.offsets;
     vector<Structure::BoxId> &adjacent = workspace.adjacent;
     vector<Structure::BoxId> &order = workspace.order;
-    StepGenerator().buildAdjacency(shape, shapes, boxes.size, offsets, adjacent);
-    StepGenerator().makeOrder(offsets, adjacent, config, order);
+    ShapeSolverGraphStep().buildAdjacency(shape, shapes, boxes.size, offsets, adjacent);
+    ShapeSolverGraphStep().makeOrder(offsets, adjacent, config, order);
 
     result.values.data.resize(0);
-    ObservedLayer *current = &workspace.observedCurrent;
-    ObservedLayer *next = &workspace.observedNext;
+    Workspace::ObservedLayer &initial = workspace.observedCurrent;
+    Workspace::ObservedLayer &alternate = workspace.observedNext;
+    Workspace::ObservedLayer *current = &initial;
+    Workspace::ObservedLayer *next = &alternate;
     current->reset();
     next->reset();
-    StepGenerator::Sequence &sequence = workspace.sequence;
-    StepGenerator().prepareSteps(shape, shapes, order, sequence);
+    ShapeSolverGraphStep::Sequence &sequence = workspace.sequence;
+    ShapeSolverGraphStep().prepareSteps(shape, shapes, order, sequence);
     for (int step = 0; step < (int)order.size; ++step) {
-        const StepGenerator::StepPlan plan = StepGenerator().makeStep(shape, shapes, boxes, order, step, sequence);
-        current->advance(plan, *next, adjacentBoxCells[plan.box], xBox);
+        const ShapeSolverGraphStep::StepPlan plan = ShapeSolverGraphStep().makeStep(shape, shapes, boxes, order, step, sequence);
+        advanceObservation(*current, plan, *next, adjacentBoxCells[plan.box], xBox);
         std::swap(current, next);
     }
     int starts[9];
     int ends[9];
     for (int neighborMines = 0; neighborMines <= 8; ++neighborMines) {
-        starts[neighborMines] = (std::numeric_limits<int>::max)();
+        starts[neighborMines] = std::numeric_limits<int>::max();
         ends[neighborMines] = -1;
     }
     for (int stateIndex = 0; stateIndex < (int)current->states.size; ++stateIndex) {
-        const State &layerState = current->states.data[stateIndex];
+        const Workspace::State &layerState = current->states.data[stateIndex];
         for (int index = layerState.firstCount; index >= 0; index = current->counts.data[index].next) {
-            const ObservedCount &count = current->counts.data[index];
-            starts[count.neighborMines] = (std::min)(starts[count.neighborMines], count.componentMines);
-            ends[count.neighborMines] = (std::max)(ends[count.neighborMines], count.componentMines);
+            const Workspace::ObservedCount &count = current->counts.data[index];
+            starts[count.neighborMines] = std::min(starts[count.neighborMines], count.componentMines);
+            ends[count.neighborMines] = std::max(ends[count.neighborMines], count.componentMines);
         }
     }
     for (int neighborMines = 0; neighborMines <= 8; ++neighborMines) {
@@ -379,12 +398,12 @@ void ShapeSolverGraph::observe(const Structure::Shape &shape, const Structure::P
             result.values.push_back(result.ways[neighborMines], 0.0L);
     }
     for (int stateIndex = 0; stateIndex < (int)current->states.size; ++stateIndex) {
-        const State &layerState = current->states.data[stateIndex];
+        const Workspace::State &layerState = current->states.data[stateIndex];
         for (int index = layerState.firstCount; index >= 0; index = current->counts.data[index].next) {
-            const ObservedCount &count = current->counts.data[index];
+            const Workspace::ObservedCount &count = current->counts.data[index];
             result.values.data.data[result.ways[count.neighborMines].offset + count.componentMines - result.start[count.neighborMines]] += count.ways;
         }
     }
 }
 
-} // 命名空间 mss
+} // 命名空间 mss::probability

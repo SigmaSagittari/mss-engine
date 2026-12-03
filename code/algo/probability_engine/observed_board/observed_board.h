@@ -1,18 +1,17 @@
 #pragma once
 
-#include <cstdint>
 #include <utility>
 
 #include "core/datastructure/grid.h"
 #include "core/datastructure/vector_pool.h"
 
-namespace mss {
+namespace mss::probability {
 
 struct ObservedBoard {
     using CellId = int;
 
     // 数字格的编码与揭示数字一致。
-    enum class CellState : std::uint8_t {
+    enum class CellState : unsigned char {
         Num0 = 0,
         Num1,
         Num2,
@@ -56,8 +55,8 @@ struct ObservedBoard {
 
     void applyDelta(Result &result, const Delta &delta, const Pool &pool, bool reverse = false);
 
-    bool isNumber(CellState state) const { return (int)state <= (int)CellState::Num8; }
-    int numberValue(CellState state) const { return (int)state; }
+    bool isNumber(CellState state) { return (int)state <= (int)CellState::Num8; }
+    int numberValue(CellState state) { return (int)state; }
 };
 
-} // 命名空间 mss
+} // 命名空间 mss::probability

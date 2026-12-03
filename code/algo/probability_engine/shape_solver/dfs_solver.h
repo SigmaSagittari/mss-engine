@@ -4,11 +4,10 @@
 
 #include "algo/probability_engine/shape_solver/shape_solver_type.h"
 #include "algo/probability_engine/structure/structure.h"
-#include "core/datastructure/grid.h"
 #include "core/datastructure/vector.h"
 #include "core/datastructure/vector_pool.h"
 
-namespace mss {
+namespace mss::probability {
 
 // 小 Shape 的完整枚举后端。结果直接使用 ShapeSolverType 的共享类型。
 struct ShapeSolverDfs {
@@ -55,10 +54,8 @@ struct ShapeSolverDfs {
   private:
     struct Workspace;
     Workspace &getWorkspace();
-    const Structure::Shape::Constraint *shapeConstraints(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes);
-    const Structure::BoxId *constraintMembers(const Structure::Shape::Constraint &constraint, const Structure::Pool::Shapes &shapes);
     // 枚举循环只在 .cpp 内定义，回调借用 workspace.assignment。
     template <typename Callback> void enumerateAssignments(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes, ShapeSolverType::Boxes boxes, Callback &&callback);
 };
 
-} // 命名空间 mss
+} // 命名空间 mss::probability

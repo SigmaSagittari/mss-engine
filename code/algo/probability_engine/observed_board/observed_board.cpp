@@ -1,6 +1,6 @@
 #include "algo/probability_engine/observed_board/observed_board.h"
 
-namespace mss {
+namespace mss::probability {
 
 void ObservedBoard::Pool::clear() {
     changes.data.resize(0);
@@ -16,4 +16,4 @@ void ObservedBoard::applyDelta(Result &result, const Delta &delta, const Pool &p
             result.cells[0][change.cell] = change.next;
 }
 
-} // 命名空间 mss
+} // 命名空间 mss::probability

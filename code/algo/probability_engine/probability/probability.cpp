@@ -5,12 +5,11 @@
 #include <utility>
 
 #include "core/algorithm/combination.h"
-#include "core/algorithm/poly.h"
 #include "core/algorithm/rng.h"
 #include "core/assert.h"
 #include "core/compiler.h"
 
-namespace mss {
+namespace mss::probability {
 
 // 组件分布、多项式组合与抽样所需的临时存储。
 struct Probability::Workspace {
@@ -20,6 +19,11 @@ struct Probability::Workspace {
         struct Node {
             int start;
             vectorPool<long double>::vector coefficients; // 来自 Products::values，第 i 项对应 start + i 个前沿雷。
+
+            Poly view(const vectorPool<long double> &values) const {
+                if (coefficients.count == 0) return {start, {}};
+                return {start, {values.span(coefficients).begin(), (int)coefficients.count}};
+            }
         };
         // 叶子补到 2 的幂，按二叉树下标存放。
         vector<Node> nodes;
@@ -38,93 +42,86 @@ struct Probability::Workspace {
     } sample;
 };
 
-// 多项式乘积树；临时节点和系数使用本文件工作区的 frontierProducts。
-struct PolyProductTree {
-    using Node = Probability::Workspace::Products::Node;
+template <typename Node>
+Poly Probability::productAt(int index, const vector<Poly> &factors, const vector<Node> &nodes,
+                            const vectorPool<long double> &values) {
+    const int leafBase = nodes.size;
+    if (index < leafBase) return nodes[index].view(values);
+    const int factor = index - leafBase;
+    return factor < (int)factors.size ? factors[factor] : nodes[0].view(values);
+}
 
-    // 返回全乘积，视图借用 factors 或 values，改写相应存储前使用。
-    Poly multiplyAll(const vector<Poly> &factors, vector<Node> &nodes, vectorPool<long double> &values) {
-        int leafBase = 1;
-        while (leafBase < (int)factors.size) leafBase *= 2;
-        nodes.resize(leafBase);
-        values.data.resize(0);
-        Node &unit = nodes[0];
-        unit = {0, values.push_back()};
-        values.push_back(unit.coefficients, 1.0L);
-        // 叶数补到 2 的幂；越界叶子由 unit 作为乘法单位元提供。
-        for (int index = leafBase - 1; index > 0; --index) {
-            const int left = index << 1;
-            const int right = left | 1;
-            Node &product = nodes.data[index];
-            product = allocateProduct(nodeOf(left, factors, leafBase, unit, nodes, values), nodeOf(right, factors, leafBase, unit, nodes, values), values);
-            multiply(nodeOf(left, factors, leafBase, unit, nodes, values), nodeOf(right, factors, leafBase, unit, nodes, values), product, values);
-        }
-        if (leafBase > 1) return polyOf(nodes.data[1], values);
-        return factors.size == 1 ? factors[0] : polyOf(unit, values);
+template <typename Node, typename Factors>
+void Probability::multiplyProduct(Node &product, vectorPool<long double> &values, const Factors &factors) {
+    const auto [left, right] = factors();
+    const int start = left.start + right.start;
+    if (left.size() == 0 || right.size() == 0) {
+        product = {start, {}};
+        return;
     }
+    const int count = left.size() + right.size() - 1;
+    product = {start, values.push_back()};
+    for (int i = 0; i < count; ++i)
+        values.push_back(product.coefficients, 0.0L);
+    // 分配可能搬动系数池，分配完毕后重新取得输入视图。
+    const auto [a, b] = factors();
+    long double *output = values.span(product.coefficients).begin();
+    for (int i = 0; i < a.size(); ++i)
+        for (int j = 0; j < b.size(); ++j)
+            output[i + j] += a.data()[i] * b.data()[j];
+}
 
-    // 使用 multiplyAll 构建的树。每次回调的视图在该次回调内有效。
-    template <typename Callback> void forEachOutside(const vector<Poly> &factors, const vector<Node> &nodes, vectorPool<long double> &values, vector<Node> &outside, const Callback &callback) {
-        if (factors.size == 0) return;
-        const int leafBase = nodes.size;
-        const Node &unit = nodes[0];
-        outside.resize(std::bit_width(nodes.size));
-        outside.data[0] = unit;
-        visitOutside(1, 0, factors, leafBase, unit, nodes, outside, values, callback);
+// 返回全乘积，视图借用 factors 或 values，改写相应存储前使用。
+template <typename Node>
+Poly Probability::multiplyFrontiers(const vector<Poly> &factors, vector<Node> &nodes, vectorPool<long double> &values) {
+    int leafBase = 1;
+    while (leafBase < (int)factors.size) leafBase *= 2;
+    nodes.resize(leafBase);
+    values.data.resize(0);
+    Node &unit = nodes[0];
+    unit = {0, values.push_back()};
+    values.push_back(unit.coefficients, 1.0L);
+    // 叶数补到 2 的幂，越界叶子使用乘法单位元。
+    for (int index = leafBase - 1; index > 0; --index) {
+        const int left = index << 1;
+        const int right = left | 1;
+        multiplyProduct(nodes[index], values, [&] {
+            return std::pair{productAt(left, factors, nodes, values), productAt(right, factors, nodes, values)};
+        });
     }
+    if (leafBase > 1) return nodes[1].view(values);
+    return factors.size == 1 ? factors[0] : unit.view(values);
+}
 
-  private:
-    Poly polyOf(const Node &node, const vectorPool<long double> &values) {
-        if (node.coefficients.count == 0)
-            return Poly{node.start, {}};
-        return Poly{node.start, span<const long double>(values.data.data + node.coefficients.offset, (int)node.coefficients.count)};
-    }
-
-    Poly nodeOf(int index, const vector<Poly> &factors, int leafBase, const Node &unit, const vector<Node> &nodes, const vectorPool<long double> &values) {
+// 每次回调接收除本因子外的乘积，视图只在该次回调内有效。
+template <typename Node, typename Callback>
+void Probability::forEachOutside(const vector<Poly> &factors, const vector<Node> &nodes, vectorPool<long double> &values,
+                                 vector<Node> &outside, const Callback &callback) {
+    if (factors.size == 0) return;
+    const int leafBase = nodes.size;
+    outside.resize(std::bit_width(nodes.size));
+    outside[0] = nodes[0];
+    auto visit = [&]<typename Visit>(const Visit &self, int index, int depth) -> void {
+        const Node &current = outside[depth];
         if (index >= leafBase) {
-            const int factorIndex = index - leafBase;
-            return factorIndex < (int)factors.size ? factors[factorIndex] : polyOf(unit, values);
-        }
-        return polyOf(nodes.data[index], values);
-    }
-
-    // 分配可能搬动池；调用方随后重新按节点编号取得输入视图。
-    Node allocateProduct(const Poly &left, const Poly &right, vectorPool<long double> &values) {
-        if (left.size() == 0 || right.size() == 0)
-            return {left.start + right.start, {}};
-        const int size = left.size() + right.size() - 1;
-        Node result{left.start + right.start, values.push_back()};
-        for (int i = 0; i < size; ++i)
-            values.push_back(result.coefficients, 0.0L);
-        return result;
-    }
-
-    void multiply(const Poly &left, const Poly &right, const Node &result, vectorPool<long double> &values) {
-        if (result.coefficients.count == 0)
-            return;
-        long double *output = values.data.data + result.coefficients.offset;
-        for (int i = 0; i < left.size(); ++i)
-            for (int j = 0; j < right.size(); ++j)
-                output[i + j] += left.data()[i] * right.data()[j];
-    }
-
-    template <typename Callback> void visitOutside(int index, int depth, const vector<Poly> &factors, int leafBase, const Node &unit, const vector<Node> &nodes, vector<Node> &outside, vectorPool<long double> &values, const Callback &callback) {
-        const Node &currentOutside = outside.data[depth];
-        if (index >= leafBase) {
-            const int factorIndex = index - leafBase;
-            if (factorIndex < (int)factors.size)
-                callback(factorIndex, polyOf(currentOutside, values));
+            const int factor = index - leafBase;
+            if (factor < (int)factors.size) callback(factor, current.view(values));
             return;
         }
-        Node &nextOutside = outside.data[depth + 1];
-        nextOutside = allocateProduct(polyOf(currentOutside, values), nodeOf(index << 1 | 1, factors, leafBase, unit, nodes, values), values);
-        multiply(polyOf(currentOutside, values), nodeOf(index << 1 | 1, factors, leafBase, unit, nodes, values), nextOutside, values);
-        visitOutside(index << 1, depth + 1, factors, leafBase, unit, nodes, outside, values, callback);
-        nextOutside = allocateProduct(polyOf(currentOutside, values), nodeOf(index << 1, factors, leafBase, unit, nodes, values), values);
-        multiply(polyOf(currentOutside, values), nodeOf(index << 1, factors, leafBase, unit, nodes, values), nextOutside, values);
-        visitOutside(index << 1 | 1, depth + 1, factors, leafBase, unit, nodes, outside, values, callback);
-    }
-};
+        const int left = index << 1;
+        const int right = left | 1;
+        Node &next = outside[depth + 1];
+        multiplyProduct(next, values, [&] {
+            return std::pair{current.view(values), productAt(right, factors, nodes, values)};
+        });
+        self(self, left, depth + 1);
+        multiplyProduct(next, values, [&] {
+            return std::pair{current.view(values), productAt(left, factors, nodes, values)};
+        });
+        self(self, right, depth + 1);
+    };
+    visit(visit, 1, 0);
+}
 
 MSS_NOINLINE Probability::Workspace &Probability::getWorkspace() {
     static thread_local Workspace workspace;
@@ -134,8 +131,8 @@ MSS_NOINLINE Probability::Workspace &Probability::getWorkspace() {
 long double Probability::countWeightedWays(const Poly &polynomial, int totalMines, int freeCells) {
     // 每项前沿方案数再乘上恰好填入 freeMines 个自由格的组合数。
     const int excess = totalMines - polynomial.start;
-    const int first = (std::max)(0, excess - freeCells);
-    const int last = (std::min)(excess, polynomial.size() - 1);
+    const int first = std::max(0, excess - freeCells);
+    const int last = std::min(excess, polynomial.size() - 1);
     long double result = 0.0L;
     const long double *coefficients = polynomial.data();
     for (int i = first; i <= last; ++i)
@@ -153,12 +150,12 @@ void Probability::BoxResult::lowestProbabilities(const Pool &probabilities, cons
     output.resize(0);
     if (count == 0) return;
     const Structure::Pool::Instances &instances = probabilities.distributions.shapes.instances;
-    for (std::size_t component = 0; component < instanceBoxes.count; ++component) {
+    for (int component = 0; component < (int)instanceBoxes.count; ++component) {
         const vectorPool<long double>::vector boxes = probabilities.instanceBoxes.span(instanceBoxes)[component];
         const Structure::Instance &instance = instances.list[structure.instanceIds[component]];
-        for (std::size_t box = 0; box < boxes.count; ++box) {
+        for (int box = 0; box < (int)boxes.count; ++box) {
             const int size = (int)instances.boxes.span(instance.boxes)[box].count;
-            const int copies = (std::min)(count, size);
+            const int copies = std::min(count, size);
             const long double probability = Probability().limitProbability(probabilities.boxProbabilities.span(boxes)[box]);
             for (int i = 0; i < copies; ++i) {
                 if ((int)output.size == count && probability >= output[output.size - 1]) break;
@@ -198,11 +195,11 @@ bool Probability::collectFrontiers(const vector<ShapeSolver::DistributionId> &di
 long double Probability::countWays(const vector<ShapeSolver::DistributionId> &distributionIds, int totalMines, Pool &results) {
     Workspace &workspace = getWorkspace();
     vector<Poly> &frontiers = workspace.frontiers;
-    vector<PolyProductTree::Node> &nodes = workspace.frontierProducts.nodes;
+    vector<Workspace::Products::Node> &nodes = workspace.frontierProducts.nodes;
     vectorPool<long double> &values = workspace.frontierProducts.values;
     int tSum;
     if (!collectFrontiers(distributionIds, results.distributions, frontiers, tSum)) return 0.0L;
-    const Poly all = PolyProductTree().multiplyAll(frontiers, nodes, values);
+    const Poly all = multiplyFrontiers(frontiers, nodes, values);
     return countWeightedWays(all, totalMines, tSum);
 }
 
@@ -210,24 +207,24 @@ Probability::Result Probability::analyze(const vector<ShapeSolver::DistributionI
     Workspace &workspace = getWorkspace();
     const ShapeSolver::DistributionPool &distributions = results.distributions;
     vector<Poly> &frontiers = workspace.frontiers;
-    vector<PolyProductTree::Node> &nodes = workspace.frontierProducts.nodes;
+    vector<Workspace::Products::Node> &nodes = workspace.frontierProducts.nodes;
     vectorPool<long double> &values = workspace.frontierProducts.values;
-    vector<PolyProductTree::Node> &outside = workspace.frontierProducts.outside;
+    vector<Workspace::Products::Node> &outside = workspace.frontierProducts.outside;
     Result result{results.blocks.push_back(), results.blockProbabilities.push_back(), 0.0L};
     int tSum;
     if (!collectFrontiers(distributionIds, distributions, frontiers, tSum)) return result;
-    const Poly all = PolyProductTree().multiplyAll(frontiers, nodes, values);
+    const Poly all = multiplyFrontiers(frontiers, nodes, values);
     result.totalWays = countWeightedWays(all, totalMines, tSum);
     if (result.totalWays == 0.0L) return result;
-    PolyProductTree().forEachOutside(frontiers, nodes, values, outside, [&](int component, const Poly &outside) {
+    forEachOutside(frontiers, nodes, values, outside, [&](int component, const Poly &outside) {
         const ShapeSolver::Distribution &distribution = distributions.list.data[distributionIds.data[component]];
         const Poly &frontier = frontiers.data[component];
         const int tCount = distribution.tCount;
         const int outsideTCount = tSum - tCount;
         const int maxLocalMines = frontier.start + frontier.size() - 1 + tCount;
         const int maxOutsideMines = outside.start + outside.size() - 1 + outsideTCount;
-        const int start = (std::max)(frontier.start, totalMines - maxOutsideMines);
-        const int end = (std::min)(maxLocalMines, totalMines - outside.start);
+        const int start = std::max(frontier.start, totalMines - maxOutsideMines);
+        const int end = std::min(maxLocalMines, totalMines - outside.start);
         vectorPool<long double>::vector probabilities = results.blockProbabilities.push_back();
         for (int mines = start; mines <= end; ++mines) {
             const long double localWays = countWeightedWays(frontier, mines, tCount);
@@ -263,7 +260,7 @@ Probability::BoxResult Probability::projectBoxes(const Result &result, const vec
             const int mineIndex = mines++ - dist.start;
             if (chance == 0.0L)
                 continue;
-            const std::size_t row = (std::size_t)mineIndex * boxCount;
+            const long long row = (long long)mineIndex * boxCount;
             for (int box = 0; box < boxCount; ++box)
                 results.boxProbabilities.span(boxProbabilities)[box] += chance * distributions.values.span(dist.expectations)[row + box];
         }
@@ -307,8 +304,8 @@ void Probability::sampleMineBoard(const ObservedBoard::Result &board, const Basi
     sampleValues.push_back(suffix.data[componentCount], 1.0L);
     for (int component = componentCount - 1; component >= 0; --component) {
         const Structure::Instance &instance = pool.instances.list.data[structure.instanceIds.data[component]];
-        const ShapeSolver::Assignments *assignment = assignments.find(instance.shape);
-        const int leftCount = (int)assignment->ways.count;
+        const ShapeSolver::Assignments &assignment = assignments.cached(instance.shape);
+        const int leftCount = (int)assignment.ways.count;
         const vectorPool<long double>::vector right = suffix.data[component + 1];
         const int rightCount = (int)right.count;
         suffixStart.data[component] = suffixStart.data[component + 1];
@@ -318,7 +315,7 @@ void Probability::sampleMineBoard(const ObservedBoard::Result &board, const Basi
         const int size = leftCount + rightCount - 1;
         for (int i = 0; i < size; ++i)
             sampleValues.push_back(suffix.data[component], 0.0L);
-        const long double *leftData = assignments.storage.ways.data.data + assignment->ways.offset;
+        const long double *leftData = assignments.storage.ways.data.data + assignment.ways.offset;
         const long double *rightData = sampleValues.data.data + right.offset;
         long double *output = sampleValues.data.data + suffix.data[component].offset;
         for (int i = 0; i < leftCount; ++i)
@@ -370,8 +367,8 @@ void Probability::sampleMineBoard(const ObservedBoard::Result &board, const Basi
     int remainingFrontier = frontierMines;
     for (int component = 0; component < componentCount; ++component) {
         const Structure::Instance &instance = pool.instances.list.data[structure.instanceIds.data[component]];
-        const ShapeSolver::Assignments *assignment = assignments.find(instance.shape);
-        const long double *ways = assignments.storage.ways.data.data + assignment->ways.offset;
+        const ShapeSolver::Assignments &assignment = assignments.cached(instance.shape);
+        const long double *ways = assignments.storage.ways.data.data + assignment.ways.offset;
         const vectorPool<long double>::vector &outside = suffix.data[component + 1];
         const int outsideStart = suffixStart.data[component + 1];
         const long double *outsideWays = sampleValues.data.data + outside.offset;
@@ -379,7 +376,7 @@ void Probability::sampleMineBoard(const ObservedBoard::Result &board, const Basi
         const long double draw = random.nextUnit();
         long double sum = 0.0L;
         int componentMines = -1;
-        for (int mines = 0; mines < (int)assignment->ways.count; ++mines) {
+        for (int mines = 0; mines < (int)assignment.ways.count; ++mines) {
             const int index = remainingFrontier - mines - outsideStart;
             if (index < 0 || index >= (int)outside.count)
                 continue;
@@ -391,9 +388,9 @@ void Probability::sampleMineBoard(const ObservedBoard::Result &board, const Basi
         }
         assert_(componentMines >= 0, "Probability::sampleMineBoard: 组件抽样未命中雷数档");
         remainingFrontier -= componentMines;
-        const span<const char> boxMines = ShapeSolver().sampleAssignment(assignments, *assignment, componentMines, random.nextUnit());
+        const span<const char> boxMines = ShapeSolver().sampleAssignment(assignments, assignment, componentMines, random.nextUnit());
         ObservedBoard::CellId choices[9];
-        for (int box = 0; box < assignment->boxCount; ++box) {
+        for (int box = 0; box < assignment.boxCount; ++box) {
             const vectorPool<Structure::CellId>::vector cells = pool.instances.boxes.data.data[instance.boxes.offset + box];
             const int size = (int)cells.count;
             for (int i = 0; i < size; ++i)
@@ -433,4 +430,4 @@ long double Probability::mineProbability(const BoxResult &result, const Pool &po
     return limitProbability(pool.boxProbabilities.span(boxes)[location.box]);
 }
 
-} // 命名空间 mss
+} // 命名空间 mss::probability

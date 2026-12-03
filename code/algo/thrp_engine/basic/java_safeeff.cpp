@@ -12,8 +12,8 @@
 namespace mss {
 
 struct JavaSafeEff::Workspace {
-    using Cell = ObservedBoard::CellState;
-    using CellId = ObservedBoard::CellId;
+    using Cell = probability::ObservedBoard::CellState;
+    using CellId = probability::ObservedBoard::CellId;
 
     struct Chord {
         CellId cell;
@@ -36,7 +36,7 @@ struct JavaSafeEff::Workspace {
     vector<char> nonzero;
     vector<int> exposure;
     vector<Candidate> nearMines;
-    ObservedBoard::Result marked, counted;
+    probability::ObservedBoard::Result marked, counted;
     Position::Pool adjusted;
 
     Workspace() : marked(0, 0, 0), counted(0, 0, 0) {}
@@ -48,9 +48,9 @@ MSS_NOINLINE JavaSafeEff::Workspace &JavaSafeEff::getWorkspace() {
 }
 
 template <typename Apply>
-void JavaSafeEff::determined(const Position::State &position, const Probability::BoxResult &boxes,
+void JavaSafeEff::determined(const Position::State &position, const probability::Probability::BoxResult &boxes,
                 const Position::Pool &positions, long double target, Apply apply) {
-    using CellId = ObservedBoard::CellId;
+    using CellId = probability::ObservedBoard::CellId;
     boxes.frontierCells(positions.probabilities, position.structure, [&](CellId cell, long double chance) {
         if (chance == target) apply(cell);
     });
@@ -58,10 +58,10 @@ void JavaSafeEff::determined(const Position::State &position, const Probability:
 }
 
 int JavaSafeEff::mark(const Position::State &position, const Position::Pool &positions,
-         const Probability::BoxResult &boxes, ObservedBoard::Result &marked, vector<ObservedBoard::CellId> &witnesses) {
+         const probability::Probability::BoxResult &boxes, probability::ObservedBoard::Result &marked, vector<probability::ObservedBoard::CellId> &witnesses) {
     using Cell = Workspace::Cell;
     using CellId = Workspace::CellId;
-    const ObservedBoard::Result &board = position.board;
+    const probability::ObservedBoard::Result &board = position.board;
     const int rows = board.cells.rows(), cols = board.cells.cols();
     marked.totalMines = board.totalMines;
     marked.cells.resize(rows, cols, Cell::Hidden);
@@ -69,11 +69,11 @@ int JavaSafeEff::mark(const Position::State &position, const Position::Pool &pos
     std::copy_n(board.cells[0], digits.size, digits.begin());
     int added = 0;
     witnesses.size = 0;
-    const span<const Basic::Mark> marks{position.basic.marks[0], digits.size};
+    const span<const probability::Basic::Mark> marks{position.basic.marks[0], digits.size};
     for (int cell = 0; cell < rows * cols; ++cell) {
         const Cell digit = digits[cell];
-        if (digit > Cell::Num0 && ObservedBoard().isNumber(digit)) witnesses.push_back(cell);
-        else if (digit == Cell::Hidden && marks[cell] == Basic::Mark::F) {
+        if (digit > Cell::Num0 && probability::ObservedBoard().isNumber(digit)) witnesses.push_back(cell);
+        else if (digit == Cell::Hidden && marks[cell] == probability::Basic::Mark::F) {
             digits[cell] = Cell::ForcedMine;
             ++added;
         }
@@ -102,7 +102,7 @@ struct JavaSafeEff::Selection {
     }
 
     void findChords(const vector<CellId> &witnesses, vector<int> &exposure, vector<Chord> &chords) const;
-    void nearbyClears(const Position::State &position, const Position::Pool &positions, const Probability::BoxResult &boxes,
+    void nearbyClears(const Position::State &position, const Position::Pool &positions, const probability::Probability::BoxResult &boxes,
                       vector<char> &nonzero, vector<Workspace::Candidate> &nearMines) const;
     thrp::Move score(const Position::State &position, const Position::Pool &positions, const Position::ProbabilityResult &probability,
                    const vector<Chord> &chords, const vector<CellId> &clears, const vector<char> &nonzero,
@@ -142,7 +142,7 @@ void JavaSafeEff::Selection::findChords(const vector<CellId> &witnesses, vector<
     }
 }
 
-void JavaSafeEff::Selection::nearbyClears(const Position::State &position, const Position::Pool &positions, const Probability::BoxResult &boxes,
+void JavaSafeEff::Selection::nearbyClears(const Position::State &position, const Position::Pool &positions, const probability::Probability::BoxResult &boxes,
                              vector<char> &nonzero, vector<Workspace::Candidate> &nearMines) const {
     nonzero.resize(rows * cols);
     std::fill_n(nonzero.data, nonzero.size, 0);
@@ -180,7 +180,7 @@ void JavaSafeEff::Selection::nearbyClears(const Position::State &position, const
     int kept = 0;
     for (int i = 0; i < (int)nearMines.size; ++i) {
         const CellId cell = nearMines[i].cell;
-        if (!flags.test(cell) && Probability().mineProbability(boxes, positions.probabilities, cell, position.board, position.basic, position.structure) == 0.0L)
+        if (!flags.test(cell) && probability::Probability().mineProbability(boxes, positions.probabilities, cell, position.board, position.basic, position.structure) == 0.0L)
             nearMines[kept++] = nearMines[i];
     }
     nearMines.size = kept;
@@ -224,7 +224,7 @@ thrp::Move JavaSafeEff::Selection::score(const Position::State &position, const 
         }
         reward -= digit != 0;
         if (reward <= firstGain) continue;
-        Observe::Result reading;
+        probability::Observe::Result reading;
         Position().observe(position, probability, positions.probabilities, cell, reading);
         if (!digit) {
             // 原版将开零概率四舍五入到小数点后十位，再与 0.375 比较。
@@ -282,7 +282,7 @@ thrp::Move JavaSafeEff::analyze(const Position::State &position, const Position:
     determined(position, probability.boxes, positions, 0.0L, unflagged);
     if (!clears.size) return {};
 
-    ObservedBoard::Result &marked = workspace.marked;
+    probability::ObservedBoard::Result &marked = workspace.marked;
     vector<CellId> &witnesses = workspace.witnesses;
     const int extra = mark(position, positions, probability.boxes, marked, witnesses);
     const int rows = marked.cells.rows(), cols = marked.cells.cols();
@@ -295,7 +295,7 @@ thrp::Move JavaSafeEff::analyze(const Position::State &position, const Position:
     // 原版确认新雷时立即更新余雷数，盖格数在下次扫描才更新。补足独立自由格复现试算。
     Position::Pool &storage = workspace.adjusted;
     storage.clear();
-    ObservedBoard::Result &counted = workspace.counted;
+    probability::ObservedBoard::Result &counted = workspace.counted;
     counted.totalMines = marked.totalMines;
     counted.cells.resize(rows + 1 + (extra + cols - 1) / cols, cols, Cell::ForcedSafe);
     std::copy_n(marked.cells[0], rows * cols, counted.cells[0]);

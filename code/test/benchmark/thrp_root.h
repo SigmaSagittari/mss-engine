@@ -20,7 +20,7 @@
 namespace test::benchmark {
 
 struct ThrPRoot {
-    using Cell = mss::ObservedBoard::CellState;
+    using Cell = mss::probability::ObservedBoard::CellState;
     using Bits = mss::bitMask<4>;
     struct Config {
         const char *directory;
@@ -61,25 +61,25 @@ struct ThrPRoot {
         mss::DynamicBitset flags;
         int paid, remainingSafe;
         State state;
-        Episode(const Bits &mines, const mss::ObservedBoard::Result &view, const mss::DynamicBitset &flags,
+        Episode(const Bits &mines, const mss::probability::ObservedBoard::Result &view, const mss::DynamicBitset &flags,
                 int paid, const Config &config)
             : mines(mines), position(mss::Position().analyze(view, positions, config.position)), flags(flags),
               paid(paid), remainingSafe(216), state(State::Running) {
-            for (int cell = 0; cell < 256; ++cell) remainingSafe -= mss::ObservedBoard().isNumber(view.cells[0][cell]);
+            for (int cell = 0; cell < 256; ++cell) remainingSafe -= mss::probability::ObservedBoard().isNumber(view.cells[0][cell]);
             if (remainingSafe == 0) state = State::Won;
         }
         Episode(const Bits &mines, const Config &config)
-            : mines(mines), position(mss::Position().analyze(mss::ObservedBoard::Result(16, 16, 40), positions, config.position)),
+            : mines(mines), position(mss::Position().analyze(mss::probability::ObservedBoard::Result(16, 16, 40), positions, config.position)),
               paid(0), remainingSafe(216), state(State::Running) { flags.resize(256); }
     };
     struct Workspace {
         mss::vector<int> queue;
         mss::vector<char> seen, covered;
-        mss::vector<mss::ObservedBoard::Delta::Change> changes;
+        mss::vector<mss::probability::ObservedBoard::Delta::Change> changes;
         mss::vector<long double> variances;
         mss::Grid<char> layout, digits;
         struct Enumeration {
-            mss::vector<mss::ShapeSolver::Assignments> assignments;
+            mss::vector<mss::probability::ShapeSolver::Assignments> assignments;
             mss::vector<int> freeCells, suffixMin, suffixMax;
         } enumeration;
     };
@@ -129,7 +129,7 @@ struct ThrPRoot {
         mss::forEachAdjacent(cell / 16, cell % 16, 16, 16, [&](int y, int x) { digit += episode.mines.test(y * 16 + x); });
         return digit;
     }
-    mss::thrp::Move suggest(Episode &episode, mss::vector<mss::ObservedBoard::CellId> &recommendations, const Config &config) {
+    mss::thrp::Move suggest(Episode &episode, mss::vector<mss::probability::ObservedBoard::CellId> &recommendations, const Config &config) {
         const mss::Position::ProbabilityResult probability = mss::Position().analyzeProbability(episode.position, episode.positions);
         const mss::thrp::Move safe = mss::JavaSafeEff().analyze(episode.position, episode.positions, probability, episode.flags);
         if (safe.kind != mss::thrp::Move::Kind::None) return safe;
@@ -143,7 +143,7 @@ struct ThrPRoot {
         mss::vector<char> &seen = workspace.seen;
         queue.resize(0); seen.resize(256); std::fill_n(seen.data, 256, 0);
         auto add = [&](int cell) {
-            if (seen[cell] || episode.flags.test(cell) || mss::ObservedBoard().isNumber(episode.position.board.cells[0][cell])) return;
+            if (seen[cell] || episode.flags.test(cell) || mss::probability::ObservedBoard().isNumber(episode.position.board.cells[0][cell])) return;
             seen[cell] = 1; queue.push_back(cell);
         };
         if (move.kind == mss::thrp::Move::Kind::Open) add(move.cell);
@@ -155,7 +155,7 @@ struct ThrPRoot {
             if (digit == 0)
                 mss::forEachAdjacent(cell / 16, cell % 16, 16, 16, [&](int y, int x) { add(y * 16 + x); });
         }
-        mss::vector<mss::ObservedBoard::Delta::Change> &changes = workspace.changes;
+        mss::vector<mss::probability::ObservedBoard::Delta::Change> &changes = workspace.changes;
         changes.resize(0);
         for (int at = 0; at < (int)queue.size; ++at) {
             const int cell = queue[at];
@@ -179,26 +179,26 @@ struct ThrPRoot {
     long double score(unsigned char code, int bv) {
         return code == 0 || code == 255 ? 0 : std::exp2(20.0L * (bv - code) / code);
     }
-    unsigned char rollout(const World &world, const mss::ObservedBoard::Result &view, const mss::DynamicBitset &flags,
-                          int paid, const mss::thrp::Move &move, mss::vector<mss::ObservedBoard::CellId> &recommendations, const Config &config) {
+    unsigned char rollout(const World &world, const mss::probability::ObservedBoard::Result &view, const mss::DynamicBitset &flags,
+                          int paid, const mss::thrp::Move &move, mss::vector<mss::probability::ObservedBoard::CellId> &recommendations, const Config &config) {
         Episode branch(world.mines, view, flags, paid, config);
         apply(branch, move);
         while (branch.state == Episode::State::Running) apply(branch, suggest(branch, recommendations, config));
         if (branch.state == Episode::State::Lost) return 0;
         return branch.paid > world.bv ? 255 : branch.paid;
     }
-    bool eligible(const mss::ObservedBoard::Result &view, int cell) {
+    bool eligible(const mss::probability::ObservedBoard::Result &view, int cell) {
         if (cell == 0 || cell == 15 || cell == 240 || cell == 255) return true;
         for (int number = 0; number < 256; ++number)
             if ((int)view.cells[0][number] >= 1 && (int)view.cells[0][number] <= 8 &&
                 std::abs(number / 16 - cell / 16) + std::abs(number % 16 - cell % 16) <= 3) return true;
         return false;
     }
-    void candidates(const mss::ObservedBoard::Result &view, const mss::DynamicBitset &flags, mss::vector<Arm> &arms) {
+    void candidates(const mss::probability::ObservedBoard::Result &view, const mss::DynamicBitset &flags, mss::vector<Arm> &arms) {
         arms.resize(0);
         for (int cell = 0; cell < 256; ++cell) {
             if (flags.test(cell)) continue;
-            if (!mss::ObservedBoard().isNumber(view.cells[0][cell])) {
+            if (!mss::probability::ObservedBoard().isNumber(view.cells[0][cell])) {
                 if (eligible(view, cell)) arms.push_back(Arm(mss::thrp::Move(mss::thrp::Move::Kind::Open, cell)));
                 continue;
             }
@@ -207,7 +207,7 @@ struct ThrPRoot {
             unsigned int available = 0; int index = 0, missing = digit;
             mss::forEachAdjacent(cell / 16, cell % 16, 16, 16, [&](int y, int x) {
                 if (flags.test(y * 16 + x)) --missing;
-                else if (!mss::ObservedBoard().isNumber(view.cells[y][x])) available |= 1 << index;
+                else if (!mss::probability::ObservedBoard().isNumber(view.cells[y][x])) available |= 1 << index;
                 ++index;
             });
             if (missing < 0 || missing >= std::popcount(available)) continue;
@@ -224,23 +224,23 @@ struct ThrPRoot {
     void enumerate(mss::Position::State &position, mss::Position::Pool &positions, Result &result, const Config &config) {
         // countWays 已同步求解结构；每个 Shape 只取一次完整 Box 雷数解，再展开格内组合。
         Workspace &workspace = getWorkspace();
-        mss::vector<mss::ShapeSolver::Assignments> &solutions = workspace.enumeration.assignments;
+        mss::vector<mss::probability::ShapeSolver::Assignments> &solutions = workspace.enumeration.assignments;
         mss::vector<int> &freeCells = workspace.enumeration.freeCells;
         mss::vector<int> &suffixMin = workspace.enumeration.suffixMin, &suffixMax = workspace.enumeration.suffixMax;
         mss::Grid<char> &layout = workspace.layout;
-        mss::ShapeSolver::AssignmentPool assignments(positions.structure);
-        const mss::Structure::Pool::Instances &instances = positions.structure.instances;
+        mss::probability::ShapeSolver::AssignmentPool assignments(positions.structure);
+        const mss::probability::Structure::Pool::Instances &instances = positions.structure.instances;
         const int count = (int)position.structure.instanceIds.size;
         solutions.resize(count); freeCells.resize(0); layout.resize(16, 16, 0);
         position.basic.tCells([&](int cell) { freeCells.push_back(cell); });
-        for (int cell = 0; cell < 256; ++cell) layout[0][cell] = position.basic.marks[0][cell] == mss::Basic::Mark::F;
+        for (int cell = 0; cell < 256; ++cell) layout[0][cell] = position.basic.marks[0][cell] == mss::probability::Basic::Mark::F;
         suffixMin.resize(count + 1); suffixMax.resize(count + 1);
         suffixMin[count] = 0; suffixMax[count] = (int)freeCells.size;
         for (int i = count - 1; i >= 0; --i) {
-            const mss::Structure::Instance &instance = instances.list[position.structure.instanceIds[i]];
-            solutions[i] = mss::ShapeSolver().assignments(instance, assignments);
+            const mss::probability::Structure::Instance &instance = instances.list[position.structure.instanceIds[i]];
+            solutions[i] = mss::probability::ShapeSolver().assignments(instance, assignments);
             int minimum = 256, maximum = 0;
-            for (const mss::ShapeSolver::Assignment &entry : assignments.storage.entries.span(solutions[i].entries)) {
+            for (const mss::probability::ShapeSolver::Assignment &entry : assignments.storage.entries.span(solutions[i].entries)) {
                 minimum = (std::min)(minimum, entry.mineCount); maximum = (std::max)(maximum, entry.mineCount);
             }
             suffixMin[i] = suffixMin[i + 1] + minimum; suffixMax[i] = suffixMax[i + 1] + maximum;
@@ -255,9 +255,9 @@ struct ThrPRoot {
         };
         auto enumerateInstances = [&]<typename Self>(Self &self, int index, int remaining) -> void {
             if (index == count) { enumerateFree(enumerateFree, 0, remaining); return; }
-            const mss::Structure::Instance &instance = instances.list[position.structure.instanceIds[index]];
-            const mss::ShapeSolver::Assignments &solution = solutions[index];
-            for (const mss::ShapeSolver::Assignment &entry : assignments.storage.entries.span(solution.entries)) {
+            const mss::probability::Structure::Instance &instance = instances.list[position.structure.instanceIds[index]];
+            const mss::probability::ShapeSolver::Assignments &solution = solutions[index];
+            for (const mss::probability::ShapeSolver::Assignment &entry : assignments.storage.entries.span(solution.entries)) {
                 const int left = remaining - entry.mineCount;
                 if (left < suffixMin[index + 1] || left > suffixMax[index + 1]) continue;
                 auto enumerateBoxes = [&]<typename BoxSelf>(BoxSelf &boxSelf, int box) -> void {
@@ -298,14 +298,14 @@ struct ThrPRoot {
         for (int i = (int)result.worlds.size - 1; i > 0; --i) std::swap(result.worlds[i], result.worlds[uniform(random, i + 1)]);
     }
     bool ensure(int at, Result &result, mss::Position::State &position,
-                mss::ShapeSolver::AssignmentPool &assignments, mss::Random &random, const Config &config,
+                mss::probability::ShapeSolver::AssignmentPool &assignments, mss::Random &random, const Config &config,
                 std::uint64_t gameId, int threadId, int paid) {
         if (result.enumerated) return at < (int)result.worlds.size;
         Workspace &workspace = getWorkspace();
         std::uint64_t draws = 0, rejected = 0;
         while (at >= (int)result.worlds.size) {
             const mss::U128 seed{random.next(), random.next()};
-            mss::Probability().sampleMineBoard(position.board, position.basic, position.structure, assignments, seed, workspace.layout);
+            mss::probability::Probability().sampleMineBoard(position.board, position.basic, position.structure, assignments, seed, workspace.layout);
             const std::size_t before = result.worlds.size;
             appendWorld(result, workspace.layout, config.highPotential);
             ++draws;
@@ -355,7 +355,7 @@ struct ThrPRoot {
         }
         return chosen;
     }
-    bool take(int arm, int at, Result &result, Episode &actual, mss::vector<mss::ObservedBoard::CellId> &recommendations, const Config &config) {
+    bool take(int arm, int at, Result &result, Episode &actual, mss::vector<mss::probability::ObservedBoard::CellId> &recommendations, const Config &config) {
         if (result.calls == config.rollouts) return false;
         ++result.calls;
         Arm &target = result.arms[arm];
@@ -388,7 +388,7 @@ struct ThrPRoot {
         integer(file, config.highPotential, 1); integer(file, result.enumerated, 1); integer(file, config.rollouts, 4); integer(file, actual.paid, 4);
         seed(file, gameSeed);
         for (int cell = 0; cell < 256; ++cell) integer(file, actual.flags.test(cell) ? 10 :
-            mss::ObservedBoard().isNumber(actual.position.board.cells[0][cell]) ? (int)actual.position.board.cells[0][cell] : 9, 1);
+            mss::probability::ObservedBoard().isNumber(actual.position.board.cells[0][cell]) ? (int)actual.position.board.cells[0][cell] : 9, 1);
         integer(file, maps, 4); integer(file, result.arms.size, 4);
         if (result.enumerated || !config.highPotential) seed(file, result.drawSeed);
         else for (int i = 0; i < (int)maps; ++i) seed(file, result.seeds[i]);
@@ -406,13 +406,13 @@ struct ThrPRoot {
         std::printf("%s：%zu 张图，%zu 招，%d 条记录\n", path, maps, result.arms.size, result.calls);
         std::fflush(stdout);
     }
-    mss::thrp::Move collect(Episode &actual, mss::U128 gameSeed, std::uint64_t id, int threadId, mss::vector<mss::ObservedBoard::CellId> &recommendations, const Config &config) {
+    mss::thrp::Move collect(Episode &actual, mss::U128 gameSeed, std::uint64_t id, int threadId, mss::vector<mss::probability::ObservedBoard::CellId> &recommendations, const Config &config) {
         mss::Position::Pool positions;
         mss::Position::State position = mss::Position().analyze(actual.position.board, positions, config.position);
         const long double total = mss::Position().countWays(position, positions);
         const mss::U128 drawSeed{mss::splitmix64(id), mss::splitmix64(actual.paid)};
         Result result(drawSeed, total < config.enumerationLimit);
-        mss::ShapeSolver::AssignmentPool assignments(positions.structure);
+        mss::probability::ShapeSolver::AssignmentPool assignments(positions.structure);
         mss::Random random(drawSeed.lo, drawSeed.hi);
         auto ensureWorld = [&](int at) { return ensure(at, result, position, assignments, random, config, id, threadId, actual.paid); };
         if (result.enumerated) { enumerate(position, positions, result, config); shuffle(result); }
@@ -454,7 +454,7 @@ struct ThrPRoot {
         save(config, id, threadId, gameSeed, actual, result);
         return chosen;
     }
-    void game(std::uint64_t id, int threadId, mss::vector<mss::ObservedBoard::CellId> &recommendations, const Config &config, const std::atomic<bool> *stop) {
+    void game(std::uint64_t id, int threadId, mss::vector<mss::probability::ObservedBoard::CellId> &recommendations, const Config &config, const std::atomic<bool> *stop) {
         mss::Random random(mss::splitmix64(id), mss::splitmix64(config.seed));
         mss::U128 actualSeed{random.next(), random.next()};
         Workspace &workspace = getWorkspace();
@@ -470,9 +470,9 @@ struct ThrPRoot {
         Episode episode(mask(layout), config);
         for (int corner : {0, 15, 240, 255}) {
             if (episode.state != Episode::State::Running) break;
-            if (mss::ObservedBoard().isNumber(episode.position.board.cells[0][corner])) continue;
+            if (mss::probability::ObservedBoard().isNumber(episode.position.board.cells[0][corner])) continue;
             const mss::Position::ProbabilityResult probability = mss::Position().analyzeProbability(episode.position, episode.positions);
-            if (mss::Probability().mineProbability(probability.boxes, episode.positions.probabilities, corner,
+            if (mss::probability::Probability().mineProbability(probability.boxes, episode.positions.probabilities, corner,
                 episode.position.board, episode.position.basic, episode.position.structure) == 1.0L) continue;
             apply(episode, mss::thrp::Move(mss::thrp::Move::Kind::Open, corner));
         }
@@ -484,7 +484,7 @@ struct ThrPRoot {
     }
     // 每个工作线程复用推荐格缓冲，采集完当前样本后才检查停机。
     void work(int threadId, std::atomic<std::uint64_t> &next, const Config &config, const std::atomic<bool> *stop) {
-        mss::vector<mss::ObservedBoard::CellId> recommendations;
+        mss::vector<mss::probability::ObservedBoard::CellId> recommendations;
         while (!stop || !stop->load(std::memory_order_relaxed)) game(next.fetch_add(1), threadId, recommendations, config, stop);
     }
     std::uint64_t timestamp() {
@@ -492,7 +492,7 @@ struct ThrPRoot {
     }
     void run() { run("ioe-40000", 1, true, nullptr); }
     void run(const char *directory, int workers, bool highPotential, const std::atomic<bool> *stop) {
-        Config config{directory, workers, highPotential, timestamp(), 40000, 40000, {{mss::ShapeSolverConfig::Order::Auto}}, {}};
+        Config config{directory, workers, highPotential, timestamp(), 40000, 40000, {{mss::probability::ShapeSolver::Config::Order::Auto}}, {}};
         config.policy.anytime = mss::winrate::AnytimeSearch::Config{6, 3, 1, 2, mss::winrate::AnytimeSearch::Config::Risk{2, 1}, 1024LL};
         run(config, stop);
     }

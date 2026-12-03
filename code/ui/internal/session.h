@@ -96,7 +96,7 @@ struct Session {
     std::string generateSessionToken() const;
     // 从上到下、每行从左到右生成 cells 字段的内容。0 至 8 是已揭数字，
     // M 是已知雷，S 是已知安全，? 是未揭开的格子。
-    std::string encodeBoardCells(const ObservedBoard::Result &board) const;
+    std::string encodeBoardCells(const probability::ObservedBoard::Result &board) const;
     // 加上双引号，并转义文本中的引号、反斜杠和控制字符，返回可放入 JSON 的字符串值。
     std::string quoteJsonString(const std::string &text) const;
     // 将已算出的可行摆法数按科学计数法格式化为 JSON 字符串，小数点后保留 6 位。
@@ -106,7 +106,7 @@ struct Session {
     // 向响应 JSON 流写入带引号的实际雷位，按行排列，0 表示安全，1 表示雷。字段名由调用方写。
     void writeMinefieldJson(std::ostream &responseJson, const Grid<char> &layout) const;
     // 向响应 JSON 对象追加 probabilities 字段，数组按行排列，每格一个雷率。
-    void writeProbabilitiesJson(std::ostream &responseJson, const Position::State &position, const Probability::BoxResult &boxes, const Probability::Pool &probabilities) const;
+    void writeProbabilitiesJson(std::ostream &responseJson, const Position::State &position, const probability::Probability::BoxResult &boxes, const probability::Probability::Pool &probabilities) const;
     // 生成搜索进度 JSON，写到 moves 数组结束。发布时再补 paused 字段和最后的右花括号。
     std::string searchUpdateJsonPrefix(const SearchTask &task) const;
     // 向该招法的 JSON 对象追加各数字结局的估值（branches）和各搜索深度的估值（history）。
@@ -124,7 +124,7 @@ struct Session {
     bool parseBoard(const std::vector<FormField> &fields, int &rows, int &cols, int &mines, std::string &cells, std::string &response);
     bool parseCandidates(const std::vector<FormField> &fields, const std::string &cells, vector<int> &candidates) const;
     // 用已校验的盘面字符构造已知盘面。? 和 G 都表示未揭开的格子，搜索目标由搜索入口另行读取。
-    ObservedBoard::Result decodeBoardCells(int rows, int cols, int mines, const std::string &encodedCells) const;
+    probability::ObservedBoard::Result decodeBoardCells(int rows, int cols, int mines, const std::string &encodedCells) const;
     // 为表单中的固定盘面创建带编号的分析，并检查是否存在可行摆法。失败时把错误 JSON 写入 response。
     bool createAnalysis(const std::vector<FormField> &fields, std::unique_ptr<Analysis> &analysis, std::string &response, bool reuseThrP = false);
 

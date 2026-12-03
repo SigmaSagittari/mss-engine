@@ -16,7 +16,7 @@ void ThrP::offerFallback(const thrp::Move &move, Result &result) {
 template <int Words>
 ThrP::Result ThrP::analyzeSized(Position::State &state, Position::Pool &positions, const DynamicBitset &flags, int spent,
                               const vector<int> &requested, const Config &config, const std::function<void(const Progress &)> &progress) {
-    const ObservedBoard::Result &board = state.board;
+    const probability::ObservedBoard::Result &board = state.board;
     const thrp::Board::Geometry<Words> geometry(board.cells.rows(), board.cells.cols(), board.totalMines);
     const thrp::Board &dimensions = geometry.board;
     const int cells = dimensions.cells;
@@ -27,10 +27,10 @@ ThrP::Result ThrP::analyzeSized(Position::State &state, Position::Pool &position
     // 危险：证优只读取已揭格的数字。
     std::uint8_t digits[Words * 64];
     for (int cell = 0; cell < cells; ++cell) {
-        const ObservedBoard::CellState value = board.cells[0][cell];
-        if (ObservedBoard().isNumber(value)) {
+        const probability::ObservedBoard::CellState value = board.cells[0][cell];
+        if (probability::ObservedBoard().isNumber(value)) {
             boardState.revealed.set(cell);
-            if (checkProof) digits[cell] = ObservedBoard().numberValue(value);
+            if (checkProof) digits[cell] = probability::ObservedBoard().numberValue(value);
         }
     }
     thrp::Move proven;
@@ -41,7 +41,7 @@ ThrP::Result ThrP::analyzeSized(Position::State &state, Position::Pool &position
         thrp::MoveProof::Facts<Words> facts{{}, {}, thrp::Cells<Words>(cells)};
         const thrp::Cells<Words> hidden = thrp::Cells<Words>(cells) & ~boardState.revealed;
         hidden.forEachSetBit([&](int cell) {
-            const long double mine = Probability().mineProbability(probability.boxes, positions.probabilities, cell, board, state.basic, state.structure);
+            const long double mine = probability::Probability().mineProbability(probability.boxes, positions.probabilities, cell, board, state.basic, state.structure);
             if (mine == 1.0L) facts.mines.set(cell);
             else if (mine == 0.0L) facts.safe.set(cell);
         });

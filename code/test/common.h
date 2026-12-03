@@ -24,9 +24,9 @@ template <typename Callback>
 long double runGames(const Config &config, const mss::WinRate::Config &policyConfig, Callback &&callback) {
     using Clock = std::chrono::steady_clock;
     mss::WinRate::Pool pool;
-    mss::vector<mss::ObservedBoard::CellId> recommendations;
+    mss::vector<mss::probability::ObservedBoard::CellId> recommendations;
     mss::Random random(config.seed.lo, config.seed.hi);
-    const mss::ObservedBoard::CellId first = config.cols - 1;
+    const mss::probability::ObservedBoard::CellId first = config.cols - 1;
     const Clock::time_point start = Clock::now();
     mss::Game game(config.rows, config.cols, config.mines, {random.next(), random.next()}, config.position);
     for (int games = 0; games < config.maxGames && std::chrono::duration<long double>(Clock::now() - start).count() < config.seconds; ++games) {

@@ -4,7 +4,7 @@
 #include "core/datastructure/span.h"
 #include "core/datastructure/vector_pool.h"
 
-namespace mss {
+namespace mss::probability {
 
 // ShapeSolver 的跨文件结果类型；后端直接返回这些类型，上层不再翻译。
 struct ShapeSolverType {
@@ -32,4 +32,4 @@ struct ShapeSolverType {
     };
 };
 
-} // 命名空间 mss
+} // 命名空间 mss::probability

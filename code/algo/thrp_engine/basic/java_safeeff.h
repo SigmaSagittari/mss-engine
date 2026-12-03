@@ -17,10 +17,10 @@ struct JavaSafeEff {
     struct Workspace;
     Workspace &getWorkspace();
     struct Selection;
-    template <typename Apply> void determined(const Position::State &position, const Probability::BoxResult &boxes,
+    template <typename Apply> void determined(const Position::State &position, const probability::Probability::BoxResult &boxes,
                                               const Position::Pool &positions, long double target, Apply apply);
-    int mark(const Position::State &position, const Position::Pool &positions, const Probability::BoxResult &boxes,
-             ObservedBoard::Result &marked, vector<ObservedBoard::CellId> &witnesses);
+    int mark(const Position::State &position, const Position::Pool &positions, const probability::Probability::BoxResult &boxes,
+             probability::ObservedBoard::Result &marked, vector<probability::ObservedBoard::CellId> &witnesses);
 };
 
 } // 命名空间 mss

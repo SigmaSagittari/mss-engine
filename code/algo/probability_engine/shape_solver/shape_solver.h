@@ -1,8 +1,9 @@
 #pragma once
 
+#include <functional>
+
 #include "algo/probability_engine/logic_component/logic_component.h"
 #include "algo/probability_engine/shape_solver/dfs_solver.h"
-#include "algo/probability_engine/shape_solver/graph_solver/graph_solver.h"
 #include "algo/probability_engine/shape_solver/shape_solver_config.h"
 #include "algo/probability_engine/shape_solver/shape_solver_type.h"
 #include "algo/probability_engine/structure/structure.h"
@@ -12,7 +13,7 @@
 #include "core/datastructure/vector.h"
 #include "core/datastructure/vector_pool.h"
 
-namespace mss {
+namespace mss::probability {
 
 // 求解实例分布和观测结果，并把实例分布组合成逻辑块分布。
 struct ShapeSolver {
@@ -48,8 +49,8 @@ struct ShapeSolver {
 
         AssignmentPool(const Structure::Pool &shapes) : shapes(shapes) {}
 
-        const Assignments *find(Structure::ShapeId shape) const;
-        const Assignments &insert(Structure::ShapeId shape, Assignments assignments);
+        // shape 须已缓存，返回的引用在添加赋值或清池后失效。
+        const Assignments &cached(Structure::ShapeId shape) const;
         void clear();
     };
 
@@ -69,8 +70,13 @@ struct ShapeSolver {
     // 多个组件各调一次，邻居雷数由调用方卷积；result 完整覆写。
     void observe(const Structure::Instance &instance, const Structure::Pool &shapes, const vector<int> &adjacentBoxCells, Structure::BoxId xBox, const Config &config, Observed &result);
 
-    // 按 ShapeId 缓存 DFS 枚举的全部赋值；返回的引用在下一次 insert 后失效。
+    // 按 ShapeId 缓存 DFS 枚举的全部赋值；返回的引用在添加赋值或清池后失效。
     const Assignments &assignments(const Structure::Instance &instance, AssignmentPool &pool);
+
+    // 按同一实例的 Box 顺序枚举雷数赋值。ways 是该赋值对应的具体布雷数。
+    // 赋值缓冲只在回调内有效，回调期间不可再次调用枚举赋值的接口。
+    void forEachAssignment(const Structure::Instance &instance, const Structure::Pool &shapes,
+                           const std::function<void(const vector<char> &assignment, long double ways)> &callback);
 
     // componentMines 必须是 ways 里的非零档；unit 必须在 [0, 1) 内。
     // 返回借用 pool.storage.boxMines 的 boxCount 个字节。缓冲区扩容、清空或对应段截断后失效。
@@ -85,4 +91,4 @@ struct ShapeSolver {
     DistributionId combine(const vector<DistributionId> &factors, int tCount, DistributionPool &pool);
 };
 
-} // 命名空间 mss
+} // 命名空间 mss::probability

@@ -53,24 +53,24 @@ struct TemplateRisk {
     // 按 config 评估 requested 中的格号，其余格的补偿为零。requested 为空时输出全零。
     // 两种批量评分对非隐藏格及已确定安雷的格写入零补偿，返回前均撤回临时假设。
     void score(Position::State &position, Position::Pool &positions, const Config &config,
-               span<const ObservedBoard::CellId> requested, Pool &pool, Grid<long double> &result);
+               span<const probability::ObservedBoard::CellId> requested, Pool &pool, Grid<long double> &result);
     // cell 为盘面内的行优先格号。覆写独立结果，返回前撤回临时假设。
     // 非隐藏格、必安格和必雷格的 compensation 与 body 均为 0，restrictions 仅含 1。
-    void analyze(Position::State &position, Position::Pool &positions, ObservedBoard::CellId cell,
+    void analyze(Position::State &position, Position::Pool &positions, probability::ObservedBoard::CellId cell,
                  const Config &config, Result &result);
 
   private:
     struct Workspace;
     Workspace &getWorkspace();
     void match(const Position::State &position, const Position::ProbabilityResult &probability,
-               const Probability::Pool &probabilities, int prefix, Pool &pool);
+               const probability::Probability::Pool &probabilities, int prefix, Pool &pool);
     template <bool Details, typename Events>
     long double influence(Position::State &position, Position::Pool &positions,
-                          const Position::ProbabilityResult &probability, ObservedBoard::CellId cell,
+                          const Position::ProbabilityResult &probability, probability::ObservedBoard::CellId cell,
                           Pool &pool, Events &events, Result &details);
     template <typename Force>
     long double count(Position::State &position, Position::Pool &positions, Pool &pool, span<const Force> assigned,
-                      vector<int> &signature, vector<ObservedBoard::Delta::Change> &changes);
+                      vector<int> &signature, vector<probability::ObservedBoard::Delta::Change> &changes);
     template <typename Events>
     bool prepareEvent(const TemplateData::Prefix &rules, const TemplateData::Match &match, int direction, bool restriction,
                       int rows, int cols, const vector<long double> &mine, Events &data, typename Events::Event &event);

@@ -1,18 +1,16 @@
 #pragma once
 
 #include <bit>
-#include <cstddef>
-#include <cstdint>
 
 #include "algo/probability_engine/observed_board/observed_board.h"
 #include "core/datastructure/grid.h"
 #include "core/datastructure/vector.h"
 #include "core/datastructure/vector_pool.h"
 
-namespace mss {
+namespace mss::probability {
 
 struct Basic {
-    enum class Mark : std::uint8_t {
+    enum class Mark : unsigned char {
         H, // 与已翻开数字相邻的隐藏候选格。
         T, // 不与已翻开数字相邻的隐藏候选格。
         S, // 已知安全。
@@ -35,14 +33,14 @@ struct Basic {
 
       private:
         friend struct Basic;
-        Grid<std::int8_t> mineAround;
-        Grid<std::int8_t> hideAround;
-        vector<std::uint64_t> tWords;
-        vector<std::uint64_t> safeWords;
+        Grid<signed char> mineAround;
+        Grid<signed char> hideAround;
+        vector<unsigned long long> tWords;
+        vector<unsigned long long> safeWords;
 
-        template <typename Callback> void forEachCell(const vector<std::uint64_t> &words, Callback &callback) const {
+        template <typename Callback> void forEachCell(const vector<unsigned long long> &words, Callback &callback) const {
             for (int word = 0; word < (int)words.size; ++word)
-                for (std::uint64_t bits = words[word]; bits != 0; bits &= bits - 1)
+                for (unsigned long long bits = words[word]; bits != 0; bits &= bits - 1)
                     callback(word * 64 + std::countr_zero(bits));
         }
     };
@@ -80,15 +78,15 @@ struct Basic {
     // 取当前线程复用的传播工作区。
     Workspace &getWorkspace();
     // 扩展入队标记，只清零新增槽位。
-    void growQueued(vector<std::uint8_t> &queued, std::size_t cellCount);
+    void growQueued(vector<unsigned char> &queued, int cellCount);
     // 判断格子是否仍待判定（H 或 T）。
     bool isCandidate(Mark mark);
     // 只将尚未入队的数字格加入传播队列。
-    void enqueue(const ObservedBoard::Result &board, int row, int col, vector<ObservedBoard::CellId> &pending, vector<std::uint8_t> &queued);
+    void enqueue(const ObservedBoard::Result &board, int row, int col, vector<ObservedBoard::CellId> &pending, vector<unsigned char> &queued);
     // 改标记及未揭必安状态，同步位图和计数，对计数变化的邻格调用 affected。
     template <typename Callback> Delta::Change changeMark(Result &result, int row, int col, Mark mark, bool safe, Callback &&affected);
     // 处理队列中的数字，反复推导必安和必雷，直到队列清空。
-    template <typename SetMark> void propagate(const ObservedBoard::Result &board, const Result &result, vector<ObservedBoard::CellId> &pending, vector<std::uint8_t> &queued, SetMark &&setMark);
+    template <typename SetMark> void propagate(const ObservedBoard::Result &board, const Result &result, vector<ObservedBoard::CellId> &pending, vector<unsigned char> &queued, SetMark &&setMark);
 };
 
-} // 命名空间 mss
+} // 命名空间 mss::probability

@@ -1,16 +1,14 @@
 #include "algo/probability_engine/logic_component/logic_component.h"
 
 #include <algorithm>
-#include <cstddef>
-#include <cstdint>
 
 #include "core/algorithm/neighbors.h"
 #include "core/compiler.h"
 
-namespace mss {
+namespace mss::probability {
 
 struct LogicComponent::Workspace {
-    vector<std::uint8_t> visited;
+    vector<unsigned char> visited;
     vector<ObservedBoard::CellId> pending;
 };
 
@@ -25,7 +23,7 @@ void LogicComponent::analyze(Result &result, const ObservedBoard::Result &board,
     using Mark = Basic::Mark;
 
     Workspace &workspace = getWorkspace();
-    vector<std::uint8_t> &visited = workspace.visited;
+    vector<unsigned char> &visited = workspace.visited;
     vector<CellId> &pending = workspace.pending;
     const int rows = board.cells.rows();
     const int cols = board.cells.cols();
@@ -33,7 +31,7 @@ void LogicComponent::analyze(Result &result, const ObservedBoard::Result &board,
     result.components.resize(0);
     pool.instanceIds.data.resize(0);
     pool.tCells.data.resize(0);
-    visited.resize((std::size_t) rows * cols);
+    visited.resize(rows * cols);
     std::fill_n(visited.data, visited.size, 0);
 
     auto visit = [&](int row, int col, Result::Component &component) {
@@ -66,7 +64,7 @@ void LogicComponent::analyze(Result &result, const ObservedBoard::Result &board,
                 continue;
             Result::Component component(pool.instanceIds.push_back(), pool.tCells.push_back());
             visit(row, col, component);
-            for (std::size_t i = 0; i < pending.size; ++i) {
+            for (int i = 0; i < (int)pending.size; ++i) {
                 const auto [r, c] = board.pos(pending.data[i]);
                 forEachAdjacent(r, c, rows, cols, [&](int nr, int nc) { visit(nr, nc, component); });
             }
@@ -75,4 +73,4 @@ void LogicComponent::analyze(Result &result, const ObservedBoard::Result &board,
         }
 }
 
-} // 命名空间 mss
+} // 命名空间 mss::probability

@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-#include "algo/probability_engine/shape_solver/dfs_solver.h"
+#include "algo/probability_engine/shape_solver/shape_solver.h"
 #include "core/algorithm/neighbors.h"
 #include "core/algorithm/rng.h"
 #include "core/compiler.h"
@@ -12,13 +12,13 @@ namespace mss::winrate {
 
 struct BruteForce::Workspace {
     struct Assignments {
-        vector<Structure::InstanceId> instances;
+        vector<probability::Structure::InstanceId> instances;
         vector<int> offsets, counts;
         vector<char> values;
     };
 
     Assignments assignments;
-    vector<ObservedBoard::CellId> candidateCells;
+    vector<probability::ObservedBoard::CellId> candidateCells;
     vector<int> candidateAt, tCells, placed;
     BruteForceType::Layouts layouts;
 };
@@ -29,7 +29,7 @@ MSS_NOINLINE BruteForce::Workspace &BruteForce::getWorkspace() {
 }
 
 template <typename Assignments>
-int BruteForce::enumerate(const Structure::Pool::Instances &instances, const Assignments &assignments,
+int BruteForce::enumerate(const probability::Structure::Pool::Instances &instances, const Assignments &assignments,
                           const vector<int> &candidateAt, const vector<int> &freeCells, vector<int> &placed, BruteForceType::Layouts &layouts) {
     const int mines = layouts.minesPerLayout;
     vector<int> &mineCandidates = layouts.mineCandidates;
@@ -54,13 +54,13 @@ int BruteForce::enumerate(const Structure::Pool::Instances &instances, const Ass
     };
     auto placeBox = [&]<typename Place, typename Visit>(const Place &self, const Visit &next, int index, int start,
                                                        int box, int first, int remaining, int usedMines) -> void {
-        const Structure::Instance &instance = instances.list[assignments.instances[index]];
+        const probability::Structure::Instance &instance = instances.list[assignments.instances[index]];
         if (remaining == 0) {
             if (box + 1 == (int)instance.boxes.count) next(next, index + 1, usedMines);
             else self(self, next, index, start, box + 1, 0, assignments.values[start + box + 1], usedMines);
             return;
         }
-        const vectorPool<Structure::CellId>::vector cells = instances.boxes.data[instance.boxes.offset + box];
+        const vectorPool<probability::Structure::CellId>::vector cells = instances.boxes.data[instance.boxes.offset + box];
         for (int i = first; i <= (int)cells.count - remaining; ++i) {
             placed.push_back(candidateAt[instances.cells.data[cells.offset + i]]);
             self(self, next, index, start, box, i + 1, remaining - 1, usedMines);
@@ -73,7 +73,7 @@ int BruteForce::enumerate(const Structure::Pool::Instances &instances, const Ass
             if (remaining >= 0 && remaining <= (int)freeCells.size) placeFree(placeFree, 0, remaining);
             return;
         }
-        const Structure::Instance &instance = instances.list[assignments.instances[index]];
+        const probability::Structure::Instance &instance = instances.list[assignments.instances[index]];
         const int boxCount = instance.boxes.count;
         for (int assignment = 0; assignment < assignments.counts[index]; ++assignment) {
             const int start = assignments.offsets[index] + assignment * boxCount;
@@ -87,7 +87,7 @@ int BruteForce::enumerate(const Structure::Pool::Instances &instances, const Ass
     return count;
 }
 
-bool BruteForce::solve(Position::State &position, Position::Pool &positions, span<const ObservedBoard::CellId> requested,
+bool BruteForce::solve(Position::State &position, Position::Pool &positions, span<const probability::ObservedBoard::CellId> requested,
                       const Config &config, BruteForceType::Result &result) {
     result.layouts = 0;
     result.nodes = 0;
@@ -96,14 +96,14 @@ bool BruteForce::solve(Position::State &position, Position::Pool &positions, spa
     if (ways >= config.layoutLimit) return false;
 
     const Position::LogicComponentResult &grouped = Position().analyzeLogicComponents(position, positions);
-    const ObservedBoard::Result &board = position.board;
-    const Basic::Result &basic = position.basic;
-    const Structure::Pool &shapes = positions.structure;
-    const Structure::Pool::Instances &instances = shapes.instances;
+    const probability::ObservedBoard::Result &board = position.board;
+    const probability::Basic::Result &basic = position.basic;
+    const probability::Structure::Pool &shapes = positions.structure;
+    const probability::Structure::Pool::Instances &instances = shapes.instances;
     Workspace &workspace = getWorkspace();
     Workspace::Assignments &assignments = workspace.assignments;
-    vector<Structure::InstanceId> &instanceIds = assignments.instances;
-    vector<ObservedBoard::CellId> &candidateCells = workspace.candidateCells;
+    vector<probability::Structure::InstanceId> &instanceIds = assignments.instances;
+    vector<probability::ObservedBoard::CellId> &candidateCells = workspace.candidateCells;
     vector<int> &candidateAt = workspace.candidateAt;
     vector<int> &tCells = workspace.tCells;
     vector<int> &placed = workspace.placed;
@@ -116,17 +116,17 @@ bool BruteForce::solve(Position::State &position, Position::Pool &positions, spa
 
     instanceIds.resize(0);
     candidateCells.resize(0);
-    const vector<LogicComponent::Result::Component> &components = grouped.result.components;
+    const vector<probability::LogicComponent::Result::Component> &components = grouped.result.components;
     for (int i = 0; i < (int)components.size; ++i) {
-        const LogicComponent::Result::Component &component = components[i];
-        for (Structure::InstanceId id : grouped.pool.instanceIds.span(component.instanceIds)) {
+        const probability::LogicComponent::Result::Component &component = components[i];
+        for (probability::Structure::InstanceId id : grouped.pool.instanceIds.span(component.instanceIds)) {
             instanceIds.push_back(id);
-            const Structure::Instance &instance = instances.list[id];
-            for (const vectorPool<Structure::CellId>::vector &box : instances.boxes.span(instance.boxes))
-                for (Structure::CellId cell : instances.cells.span(box))
+            const probability::Structure::Instance &instance = instances.list[id];
+            for (const vectorPool<probability::Structure::CellId>::vector &box : instances.boxes.span(instance.boxes))
+                for (probability::Structure::CellId cell : instances.cells.span(box))
                     candidateCells.push_back(cell);
         }
-        for (ObservedBoard::CellId cell : grouped.pool.tCells.span(component.tCells))
+        for (probability::ObservedBoard::CellId cell : grouped.pool.tCells.span(component.tCells))
             candidateCells.push_back(cell);
     }
     if (candidateCells.size > 1)
@@ -137,20 +137,20 @@ bool BruteForce::solve(Position::State &position, Position::Pool &positions, spa
     candidateAt.resize(board.cells.rows() * board.cells.cols());
     std::fill_n(candidateAt.data, candidateAt.size, -1);
     tCells.resize(0);
-    const Basic::Mark *marks = basic.marks[0];
+    const probability::Basic::Mark *marks = basic.marks[0];
     for (int candidate = 0; candidate < candidateCount; ++candidate) {
-        const ObservedBoard::CellId cell = candidateCells[candidate];
+        const probability::ObservedBoard::CellId cell = candidateCells[candidate];
         candidateAt[cell] = candidate;
-        if (marks[cell] == Basic::Mark::T)
+        if (marks[cell] == probability::Basic::Mark::T)
             tCells.push_back(candidate);
     }
     for (int candidate = 0; candidate < candidateCount; ++candidate) {
-        const ObservedBoard::CellId cell = candidateCells[candidate];
+        const probability::ObservedBoard::CellId cell = candidateCells[candidate];
         const int offset = neighbors.size;
         unsigned char fixedMines = 0;
         const auto [row, col] = board.pos(cell);
         forEachAdjacent(row, col, board.cells.rows(), board.cells.cols(), [&](int r, int c) {
-            fixedMines += basic.marks[r][c] == Basic::Mark::F;
+            fixedMines += basic.marks[r][c] == probability::Basic::Mark::F;
             const int linked = candidateAt[board.id(r, c)];
             if (linked >= 0) neighbors.push_back(linked);
         });
@@ -163,10 +163,8 @@ bool BruteForce::solve(Position::State &position, Position::Pool &positions, spa
     for (int i = 0; i < (int)instanceIds.size; ++i) {
         assignmentOffsets[i] = values.size;
         assignmentCounts[i] = 0;
-        const Structure::Instance &instance = instances.list[instanceIds[i]];
-        const Structure::Shape &shape = shapes.shapes.list[instance.shape];
-        const ShapeSolverType::Boxes boxes(instances.boxes.data.data + instance.boxes.offset, (int)instance.boxes.count);
-        ShapeSolverDfs().forEachAssignment(shape, shapes.shapes, boxes, [&](const vector<char> &assignment, long double) {
+        const probability::Structure::Instance &instance = instances.list[instanceIds[i]];
+        probability::ShapeSolver().forEachAssignment(instance, shapes, [&](const vector<char> &assignment, long double) {
             for (int box = 0; box < (int)assignment.size; ++box)
                 values.push_back(assignment[box]);
             ++assignmentCounts[i];

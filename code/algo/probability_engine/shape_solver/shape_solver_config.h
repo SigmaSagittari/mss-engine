@@ -1,8 +1,8 @@
 #pragma once
 
-namespace mss {
+#include "core/datastructure/hash.h"
 
-class U128Hasher;
+namespace mss::probability {
 
 // ShapeSolver 的调用方参数；GraphSolver 直接用这份配置，不反向依赖 ShapeSolver。
 struct ShapeSolverConfig {
@@ -20,4 +20,4 @@ struct ShapeSolverConfig {
     void hash(U128Hasher &hasher) const;
 };
 
-} // 命名空间 mss
+} // 命名空间 mss::probability

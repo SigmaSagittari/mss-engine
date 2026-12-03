@@ -18,14 +18,14 @@ struct BruteForce {
 
     // requested 为空按配置求解，否则交付指定格的分数，后续仍可全盘选招。
     // 返回是否接管。无论哪条路径都覆写 result。
-    bool solve(Position::State &position, Position::Pool &positions, span<const ObservedBoard::CellId> requested,
+    bool solve(Position::State &position, Position::Pool &positions, span<const probability::ObservedBoard::CellId> requested,
                const Config &config, BruteForceType::Result &result);
 
   private:
     struct Workspace;
     Workspace &getWorkspace();
     template <typename Assignments>
-    int enumerate(const Structure::Pool::Instances &instances, const Assignments &assignments,
+    int enumerate(const probability::Structure::Pool::Instances &instances, const Assignments &assignments,
                   const vector<int> &candidateAt, const vector<int> &freeCells, vector<int> &placed, BruteForceType::Layouts &layouts);
 };
 

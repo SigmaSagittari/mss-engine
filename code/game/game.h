@@ -23,7 +23,7 @@ struct Game {
     Game(int rows, int cols, int mines, U128 seed, const Position::Config &config);
     // 雷位为 0 或 1，须与可见盘面的尺寸、总雷数、已揭数字及强制标记一致。
     // 从所给盘面开始计击，初始无玩家旗。
-    Game(const Grid<char> &mines, const ObservedBoard::Result &board, const Position::Config &config);
+    Game(const Grid<char> &mines, const probability::ObservedBoard::Result &board, const Position::Config &config);
 
     // 按原尺寸和雷数重开空盘。
     void reset(U128 seed);
@@ -42,12 +42,12 @@ struct Game {
     int play(int x, int y);
     // 格号互异且在盘面内。依次尝试开未揭且无旗的格，每次尝试计一击，遇胜负即停止。
     // 揭出零格时，同一击展开无旗的相连零格及其无旗邻格。
-    void play(const ObservedBoard::CellId *cells, int count);
+    void play(const probability::ObservedBoard::CellId *cells, int count);
     // 格号须在盘面内。插旗、拔旗仅在变更玩家旗时各计一击。
-    bool flag(ObservedBoard::CellId cell);
-    bool unflag(ObservedBoard::CellId cell);
+    bool flag(probability::ObservedBoard::CellId cell);
+    bool unflag(probability::ObservedBoard::CellId cell);
     // 对已揭数字格双击。相邻旗数匹配且有格可开时，依次开相邻无旗格并展开零区，整次计一击。
-    bool chord(ObservedBoard::CellId cell);
+    bool chord(probability::ObservedBoard::CellId cell);
     // 当前局须已布雷，坐标须在盘面内。
     int number(int x, int y) const;
     // 连续揭开必安格，直到需要猜测或对局结束。
@@ -56,7 +56,7 @@ struct Game {
   private:
     struct Workspace;
     Workspace &getWorkspace();
-    void reveal(const ObservedBoard::CellId *cells, int count, bool chordClick);
+    void reveal(const probability::ObservedBoard::CellId *cells, int count, bool chordClick);
 
     Grid<char> mines_;
     U128 firstCandidate_; // 首次布雷时先试的种子。

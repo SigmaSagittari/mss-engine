@@ -3,7 +3,7 @@
 #include "algo/probability_engine/probability/probability.h"
 #include "core/algorithm/poly.h"
 
-namespace mss {
+namespace mss::probability {
 
 struct Observe {
     struct Result {
@@ -26,4 +26,4 @@ struct Observe {
     void swapValues(vector<long double> &left, vector<long double> &right);
 };
 
-} // 命名空间 mss
+} // 命名空间 mss::probability

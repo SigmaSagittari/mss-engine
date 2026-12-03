@@ -15,7 +15,7 @@ struct FiftyFifty::Workspace {
     struct Adjacent { int indices[8]; int count; };
     // 两个轴都只存待推导的 H 格，位列对应当前假设为雷的候选。
     Grid<unsigned long long> mines, safes;
-    vector<Basic::Mark> marks;
+    vector<probability::Basic::Mark> marks;
     vector<Constraint> constraints;
     vector<Adjacent> adjacent;
     vector<unsigned long long> active;
@@ -87,10 +87,10 @@ void FiftyFifty::propagate(const vector<Constraint> &constraints, const vector<A
 }
 
 void FiftyFifty::detect(const Position::State &position, const Position::ProbabilityResult &probability,
-                        const Probability::Pool &probabilities, int prefix, Result &result) {
+                        const probability::Probability::Pool &probabilities, int prefix, Result &result) {
     using Kind = Result::Kind;
     Workspace &workspace = getWorkspace();
-    vector<Basic::Mark> &marks = workspace.marks;
+    vector<probability::Basic::Mark> &marks = workspace.marks;
     vector<int> &compact = workspace.compact;
     vector<int> &cells = workspace.cells;
     vector<Workspace::Adjacent> &adjacent = workspace.adjacent;
@@ -99,17 +99,17 @@ void FiftyFifty::detect(const Position::State &position, const Position::Probabi
     Grid<unsigned long long> &safes = workspace.safes;
     vector<unsigned long long> &active = workspace.active;
     vector<unsigned long long> &found = workspace.found;
-    const ObservedBoard::Result &board = position.board;
+    const probability::ObservedBoard::Result &board = position.board;
     const int rows = board.cells.rows(), cols = board.cells.cols(), size = rows * cols;
     marks.resize(size);
     compact.resize(size);
     cells.resize(0);
     for (int cell = 0; cell < size; ++cell) {
-        const long double p = Probability().mineProbability(probability.boxes, probabilities, cell, board, position.basic, position.structure);
-        const Basic::Mark mark = p == 1.0L ? Basic::Mark::F : p == 0.0L ? Basic::Mark::S : position.basic.marks[0][cell];
+        const long double p = probability::Probability().mineProbability(probability.boxes, probabilities, cell, board, position.basic, position.structure);
+        const probability::Basic::Mark mark = p == 1.0L ? probability::Basic::Mark::F : p == 0.0L ? probability::Basic::Mark::S : position.basic.marks[0][cell];
         marks[cell] = mark;
         compact[cell] = -1;
-        if (mark == Basic::Mark::H) {
+        if (mark == probability::Basic::Mark::H) {
             compact[cell] = cells.size;
             cells.push_back(cell);
         }
@@ -136,13 +136,13 @@ void FiftyFifty::detect(const Position::State &position, const Position::Probabi
         active[i / 64] |= mines[i][i / 64];
     }
     for (int row = 0; row < rows; ++row) for (int col = 0; col < cols; ++col) {
-        if (!ObservedBoard().isNumber(board.cells[row][col])) continue;
+        if (!probability::ObservedBoard().isNumber(board.cells[row][col])) continue;
         Workspace::Constraint constraint{};
-        constraint.sum = ObservedBoard().numberValue(board.cells[row][col]);
+        constraint.sum = probability::ObservedBoard().numberValue(board.cells[row][col]);
         forEachAdjacent(row, col, rows, cols, [&](int r, int c) {
             const int cell = board.id(r, c);
-            if (marks[cell] == Basic::Mark::F) --constraint.sum;
-            else if (marks[cell] == Basic::Mark::H) constraint.cells[constraint.count++] = compact[cell];
+            if (marks[cell] == probability::Basic::Mark::F) --constraint.sum;
+            else if (marks[cell] == probability::Basic::Mark::H) constraint.cells[constraint.count++] = compact[cell];
         });
         if (constraint.count == 0) continue;
         for (int i = 0; i < constraint.count; ++i) {
@@ -178,7 +178,7 @@ void FiftyFifty::detect(const Position::State &position, const Position::Probabi
                         if (j == rooted.slot || j == safeSlot) continue;
                         const int id = tiles[j].cell(anchor, rows, cols);
                         const bool mustBeMine = (j < half) == rootInA;
-                        if (id < 0 || marks[id] != Basic::Mark::H || !((mustBeMine ? mines : safes)[compact[id]][word] & bit)) {
+                        if (id < 0 || marks[id] != probability::Basic::Mark::H || !((mustBeMine ? mines : safes)[compact[id]][word] & bit)) {
                             fits = false;
                             break;
                         }
@@ -186,8 +186,8 @@ void FiftyFifty::detect(const Position::State &position, const Position::Probabi
                     if (!fits) continue;
                     for (int j = coreCount; j < tiles.size; ++j) {
                         const int id = tiles[j].cell(anchor, rows, cols);
-                        if (id >= 0 && marks[id] != Basic::Mark::F &&
-                            !(marks[id] == Basic::Mark::H && (mines[compact[id]][word] & bit))) {
+                        if (id >= 0 && marks[id] != probability::Basic::Mark::F &&
+                            !(marks[id] == probability::Basic::Mark::H && (mines[compact[id]][word] & bit))) {
                             fits = false;
                             break;
                         }
@@ -202,7 +202,7 @@ void FiftyFifty::detect(const Position::State &position, const Position::Probabi
     }
     for (int index = 0; index < count; ++index) if (found[index / 64] & (1ULL << (index % 64))) {
         const int cell = cells[index];
-        const long double p = Probability().mineProbability(probability.boxes, probabilities, cell, board, position.basic, position.structure);
+        const long double p = probability::Probability().mineProbability(probability.boxes, probabilities, cell, board, position.basic, position.structure);
         const bool forced = std::abs(p - 0.5L) <= 1e-9L;
         if (forced && result.kind != Kind::Forced) {
             result.cells.resize(0);

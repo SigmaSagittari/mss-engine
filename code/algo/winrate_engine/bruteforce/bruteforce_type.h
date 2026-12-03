@@ -12,7 +12,7 @@ namespace mss::winrate {
 struct BruteForceType {
     struct Result {
         struct Move {
-            ObservedBoard::CellId cell;
+            probability::ObservedBoard::CellId cell;
             int wins; // 此首招下按最优后续可赢的布局数。
         };
 
@@ -31,7 +31,7 @@ struct BruteForceType {
     // 布局和候选的公共存储，由枚举阶段持有，两后端按相同编号读取。
     struct Layouts {
         struct Candidate {
-            ObservedBoard::CellId cell;
+            probability::ObservedBoard::CellId cell;
             int neighborFirst; // neighbors 中本格相邻候选编号的起点。
             unsigned char neighborCount, fixedMines; // 0 至 8。fixedMines 已知且不属候选。
         };
