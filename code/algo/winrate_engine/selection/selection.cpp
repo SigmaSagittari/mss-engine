@@ -15,19 +15,19 @@ struct Selection::Workspace {
     static constexpr long double progressContribution = 0.001L;
 
     struct Cell {
-        ObservedBoard::CellId cell;
+        probability::ObservedBoard::CellId cell;
         long double mine;
         bool preferred;
         Range range;
         bool removed;
     };
-    struct FrontierCell { ObservedBoard::CellId cell; long double mine; };
+    struct FrontierCell { probability::ObservedBoard::CellId cell; long double mine; };
 
     vector<Cell> cells;
-    vector<ObservedBoard::CellId> accepted;
+    vector<probability::ObservedBoard::CellId> accepted;
     vector<FrontierCell> frontier;
     vector<int> cellComponents, componentSizes;
-    vector<ObservedBoard::Delta::Change> changes;
+    vector<probability::ObservedBoard::Delta::Change> changes;
     vector<long double> lowest;
 };
 
@@ -36,41 +36,41 @@ MSS_NOINLINE Selection::Workspace &Selection::getWorkspace() {
     return workspace;
 }
 
-bool Selection::offEdgeCandidate(const ObservedBoard::Result &board, ObservedBoard::CellId cell) {
+bool Selection::offEdgeCandidate(const probability::ObservedBoard::Result &board, probability::ObservedBoard::CellId cell) {
     const auto [row, col] = board.pos(cell);
     const int rows = board.cells.rows(), cols = board.cells.cols();
     int adjacent = 0;
     forEachAdjacent(row, col, rows, cols, [&](int r, int c) {
-        adjacent += board.cells[r][c] == ObservedBoard::CellState::Hidden;
+        adjacent += board.cells[r][c] == probability::ObservedBoard::CellState::Hidden;
     });
     if (adjacent == 2 || adjacent == 3) return true;
 
     const int offsets[4][2] = {{2, 0}, {-2, 0}, {0, 2}, {0, -2}};
     for (const int (&offset)[2] : offsets) {
         const int r = row + offset[0], c = col + offset[1];
-        if (r >= 0 && r < rows && c >= 0 && c < cols && ObservedBoard().isNumber(board.cells[r][c])) return true;
+        if (r >= 0 && r < rows && c >= 0 && c < cols && probability::ObservedBoard().isNumber(board.cells[r][c])) return true;
     }
     return false;
 }
 
-bool Selection::isDead(const Observe::Result &observation) {
+bool Selection::isDead(const probability::Observe::Result &observation) {
     int digits = 0;
     for (int digit = 0; digit <= 8; ++digit) digits += observation.probability[digit] != 0.0L;
     return digits == 1;
 }
 
 bool Selection::interchangeable(const Position::State &position, const Position::ProbabilityResult &probability,
-                                const Probability::Pool &probabilities, ObservedBoard::CellId lhs, ObservedBoard::CellId rhs) {
-    const ObservedBoard::Result &board = position.board;
+                                const probability::Probability::Pool &probabilities, probability::ObservedBoard::CellId lhs, probability::ObservedBoard::CellId rhs) {
+    const probability::ObservedBoard::Result &board = position.board;
     const auto [lr, lc] = board.pos(lhs);
     const auto [rr, rc] = board.pos(rhs);
     if (std::abs(lr - rr) > 1 || std::abs(lc - rc) > 1) return false;
-    auto matches = [&](int row, int col, int otherRow, int otherCol, ObservedBoard::CellId other) {
+    auto matches = [&](int row, int col, int otherRow, int otherCol, probability::ObservedBoard::CellId other) {
         bool same = true;
         forEachAdjacent(row, col, board.cells.rows(), board.cells.cols(), [&](int r, int c) {
-            const ObservedBoard::CellId cell = board.id(r, c);
+            const probability::ObservedBoard::CellId cell = board.id(r, c);
             if (cell == other || (std::abs(r - otherRow) <= 1 && std::abs(c - otherCol) <= 1)) return;
-            same &= Probability().mineProbability(probability.boxes, probabilities, cell, board, position.basic, position.structure) == 1.0L;
+            same &= probability::Probability().mineProbability(probability.boxes, probabilities, cell, board, position.basic, position.structure) == 1.0L;
         });
         return same;
     };
@@ -79,14 +79,14 @@ bool Selection::interchangeable(const Position::State &position, const Position:
 
 template <typename FrontierCell>
 void Selection::frontier(const Position::State &position, const Position::ProbabilityResult &probability,
-                        const Probability::Pool &probabilities, vector<FrontierCell> &cells, int &knownSafe) {
+                        const probability::Probability::Pool &probabilities, vector<FrontierCell> &cells, int &knownSafe) {
     knownSafe = 0;
-    position.basic.safeCells([&](ObservedBoard::CellId cell) {
+    position.basic.safeCells([&](probability::ObservedBoard::CellId cell) {
         const auto [row, col] = position.board.pos(cell);
-        knownSafe += position.board.cells[row][col] != ObservedBoard::CellState::ForcedSafe;
+        knownSafe += position.board.cells[row][col] != probability::ObservedBoard::CellState::ForcedSafe;
     });
     cells.resize(0);
-    probability.boxes.frontierCells(probabilities, position.structure, [&](ObservedBoard::CellId cell, long double mine) {
+    probability.boxes.frontierCells(probabilities, position.structure, [&](probability::ObservedBoard::CellId cell, long double mine) {
         cells.push_back({cell, mine});
     });
 }
@@ -94,16 +94,16 @@ void Selection::frontier(const Position::State &position, const Position::Probab
 template <typename Cell, typename FrontierCell>
 int Selection::condition(Position::State &position, Position::Pool &positions, Candidate &candidate,
                          span<Cell> following, Range lastRange, int knownSafe, const vector<FrontierCell> &frontier,
-                         Probability::Pool &children, vector<ObservedBoard::Delta::Change> &changes) {
-    using CellState = ObservedBoard::CellState;
+                         probability::Probability::Pool &children, vector<probability::ObservedBoard::Delta::Change> &changes) {
+    using CellState = probability::ObservedBoard::CellState;
     const long double mine = candidate.observation.probability[9];
     changes.resize(0);
     changes.push_back({candidate.cell, CellState::Hidden, CellState::ForcedMine});
     const Position::Delta delta = Position().updateWithDelta(position, changes, positions);
     const vectorPool<long double>::vector tail = children.boxProbabilities.push_back();
     const Position::ProbabilityResult forced = Position().analyzeProbability(position, positions, children);
-    auto mineIfCandidateMine = [&](ObservedBoard::CellId cell) {
-        return Probability().mineProbability(forced.boxes, children, cell, position.board, position.basic, position.structure);
+    auto mineIfCandidateMine = [&](probability::ObservedBoard::CellId cell) {
+        return probability::Probability().mineProbability(forced.boxes, children, cell, position.board, position.basic, position.structure);
     };
     for (Cell &other : following)
         if (!other.removed && other.range <= lastRange && other.mine > 0.0L && other.mine < 1.0L && other.mine >= mine)
@@ -124,27 +124,27 @@ int Selection::condition(Position::State &position, Position::Pool &positions, C
 
 template <bool Root, typename Cell>
 void Selection::collect(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
-                        const Probability::Pool &probabilities, span<const ObservedBoard::CellId> detected,
+                        const probability::Probability::Pool &probabilities, span<const probability::ObservedBoard::CellId> detected,
                         span<const long double> coarse, vector<Cell> &cells, long long &nodes) {
     // 可点格较多的逻辑块有优先权，雷率两档都需要足够的候选才停止扩围。
     constexpr int spaceThreshold = 8;
     constexpr long double selectionThreshold = 0.10L, selectionThreshold2 = 0.20L;
     cells.resize(0);
 
-    const ObservedBoard::Result &board = position.board;
-    const Basic::Result &basic = position.basic;
-    const Structure::Result &structure = position.structure;
+    const probability::ObservedBoard::Result &board = position.board;
+    const probability::Basic::Result &basic = position.basic;
+    const probability::Structure::Result &structure = position.structure;
     const long double offEdgeMine = probability.boxes.tCellProbability;
     const bool hasOffEdge = basic.unknownSum != 0 && offEdgeMine != 1.0L;
-    auto isOffEdge = [&](ObservedBoard::CellId cell) {
+    auto isOffEdge = [&](probability::ObservedBoard::CellId cell) {
         const auto [row, col] = board.pos(cell);
-        return basic.marks[row][col] == Basic::Mark::T;
+        return basic.marks[row][col] == probability::Basic::Mark::T;
     };
     const bool useLongTermRisk = coarse.size != 0;
     long double lowestBoardMine = basic.unknownSum == 0 ? 1.0L : offEdgeMine;
     bool shiftedThresholds = false;
-    auto influence = [&](ObservedBoard::CellId cell) { return coarse[cell]; };
-    auto longTermRiskCandidate = [&](ObservedBoard::CellId cell, long double mine) {
+    auto influence = [&](probability::ObservedBoard::CellId cell) { return coarse[cell]; };
+    auto longTermRiskCandidate = [&](probability::ObservedBoard::CellId cell, long double mine) {
         if (!useLongTermRisk) return false;
         const long double compensation = influence(cell);
         const long double cutoff = 1.0L - lowestBoardMine - selectionThreshold;
@@ -152,14 +152,14 @@ void Selection::collect(Position::State &position, Position::Pool &positions, co
     };
     if (detected.size != 0) {
         for (int i = 0; i < detected.size; ++i) {
-            const ObservedBoard::CellId cell = detected[i];
-            const long double mine = Probability().mineProbability(probability.boxes, probabilities, cell, board, basic, structure);
+            const probability::ObservedBoard::CellId cell = detected[i];
+            const long double mine = probability::Probability().mineProbability(probability.boxes, probabilities, cell, board, basic, structure);
             cells.push_back({cell, mine, true, Range::First, false});
         }
     } else {
-        basic.safeCells([&](ObservedBoard::CellId cell) { cells.push_back({cell, 0.0L, true, Range::First, false}); });
+        basic.safeCells([&](probability::ObservedBoard::CellId cell) { cells.push_back({cell, 0.0L, true, Range::First, false}); });
         if (cells.size != 0) lowestBoardMine = 0.0L;
-        probability.boxes.frontierCells(probabilities, structure, [&](ObservedBoard::CellId cell, long double mine) {
+        probability.boxes.frontierCells(probabilities, structure, [&](probability::ObservedBoard::CellId cell, long double mine) {
             if (mine == 1.0L) return;
             lowestBoardMine = std::min(lowestBoardMine, mine);
             cells.push_back({cell, mine, true, Range::First, false});
@@ -169,9 +169,9 @@ void Selection::collect(Position::State &position, Position::Pool &positions, co
                 return a.mine != b.mine ? a.mine < b.mine : a.cell < b.cell;
             });
             bool foundLive = false;
-            auto observe = [&](ObservedBoard::CellId cell) {
+            auto observe = [&](probability::ObservedBoard::CellId cell) {
                 if (foundLive) return;
-                Observe::Result observation;
+                probability::Observe::Result observation;
                 Position().observe(position, probability, probabilities, cell, observation);
                 ++nodes;
                 if (isDead(observation)) return;
@@ -190,7 +190,7 @@ void Selection::collect(Position::State &position, Position::Pool &positions, co
             const bool offEdgeAllowed = lowestBoardMine != 0.0L && safetyGap < 0.0L;
             const bool compensateT = useLongTermRisk && lowestBoardMine != 0.0L && safetyGap >= 0.0L;
             if (offEdgeAllowed || compensateT)
-                basic.tCells([&](ObservedBoard::CellId cell) {
+                basic.tCells([&](probability::ObservedBoard::CellId cell) {
                     const bool preferred = basic.unknownSum < 30 || offEdgeCandidate(board, cell);
                     const bool compensated = compensateT && influence(cell) > safetyGap;
                     if ((offEdgeAllowed && preferred) || compensated)
@@ -203,7 +203,7 @@ void Selection::collect(Position::State &position, Position::Pool &positions, co
     if (cells.size == 0) return;
     if (detected.size == 0) {
         const Position::LogicComponentResult &components = Position().analyzeLogicComponents(position, positions);
-        const Structure::Pool::Instances &instances = positions.structure.instances;
+        const probability::Structure::Pool::Instances &instances = positions.structure.instances;
         Workspace &workspace = getWorkspace();
         vector<int> &cellComponents = workspace.cellComponents;
         vector<int> &componentSizes = workspace.componentSizes;
@@ -211,16 +211,16 @@ void Selection::collect(Position::State &position, Position::Pool &positions, co
         std::fill_n(cellComponents.data, cellComponents.size, -1); // 不在 LogicComponent 中的格子。
         componentSizes.resize(components.result.components.size);
         for (int i = 0; i < (int)components.result.components.size; ++i) {
-            const LogicComponent::Result::Component &component = components.result.components[i];
+            const probability::LogicComponent::Result::Component &component = components.result.components[i];
             // 可点的 T 格都计入块大小，包括前面筛掉的 T 格。
             componentSizes[i] = offEdgeMine == 1.0L ? 0 : component.tCells.count;
-            for (Structure::InstanceId id : components.pool.instanceIds.span(component.instanceIds))
-                for (const vectorPool<Structure::CellId>::vector &box : instances.boxes.span(instances.list[id].boxes))
-                    for (Structure::CellId cell : instances.cells.span(box)) cellComponents[cell] = i;
-            for (ObservedBoard::CellId cell : components.pool.tCells.span(component.tCells)) cellComponents[cell] = i;
+            for (probability::Structure::InstanceId id : components.pool.instanceIds.span(component.instanceIds))
+                for (const vectorPool<probability::Structure::CellId>::vector &box : instances.boxes.span(instances.list[id].boxes))
+                    for (probability::Structure::CellId cell : instances.cells.span(box)) cellComponents[cell] = i;
+            for (probability::ObservedBoard::CellId cell : components.pool.tCells.span(component.tCells)) cellComponents[cell] = i;
         }
         for (int i = 0; i < (int)cells.size; ++i) {
-            const ObservedBoard::CellId cell = cells[i].cell;
+            const probability::ObservedBoard::CellId cell = cells[i].cell;
             const int component = cellComponents[cell];
             if (component >= 0 && !isOffEdge(cell)) ++componentSizes[component];
         }
@@ -254,12 +254,12 @@ void Selection::collect(Position::State &position, Position::Pool &positions, co
 }
 
 void Selection::root(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
-                     span<const ObservedBoard::CellId> detected, span<const long double> coarse, Candidates &result) {
+                     span<const probability::ObservedBoard::CellId> detected, span<const long double> coarse, Candidates &result) {
     Workspace &workspace = getWorkspace();
     vector<Workspace::Cell> &cells = workspace.cells;
     vector<Workspace::FrontierCell> &frontierCells = workspace.frontier;
-    vector<ObservedBoard::Delta::Change> &changes = workspace.changes;
-    Probability::Pool &probabilities = positions.probabilities;
+    vector<probability::ObservedBoard::Delta::Change> &changes = workspace.changes;
+    probability::Probability::Pool &probabilities = positions.probabilities;
     int knownSafe = 0;
     bool haveFrontier = false;
     result.cells.resize(0);
@@ -274,7 +274,7 @@ void Selection::root(Position::State &position, Position::Pool &positions, const
             range = cell.range;
         }
         if (cell.removed) continue;
-        Observe::Result observation;
+        probability::Observe::Result observation;
         Position().observe(position, probability, probabilities, cell.cell, observation);
         Candidate candidate{cell.cell, observation, 0, false};
         ++result.nodes;
@@ -317,22 +317,22 @@ void Selection::root(Position::State &position, Position::Pool &positions, const
 }
 
 void Selection::requested(const Position::State &position, const Position::Pool &positions,
-                          const Position::ProbabilityResult &probability, span<const ObservedBoard::CellId> cells,
+                          const Position::ProbabilityResult &probability, span<const probability::ObservedBoard::CellId> cells,
                           Candidates &result) {
     result.cells.resize(0);
     result.nodes = cells.size;
-    for (ObservedBoard::CellId cell : cells) {
-        Observe::Result observation;
+    for (probability::ObservedBoard::CellId cell : cells) {
+        probability::Observe::Result observation;
         Position().observe(position, probability, positions.probabilities, cell, observation);
         result.cells.push_back({cell, observation, 0, false});
     }
 }
 
 bool Selection::evaluate(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
-                         const Candidate &candidate, bool prune, long double floor, Probability::Pool &children,
-                         vector<ObservedBoard::Delta::Change> &changes, vector<long double> &lowest, Evaluation &result) {
-    using CellState = ObservedBoard::CellState;
-    using CellId = ObservedBoard::CellId;
+                         const Candidate &candidate, bool prune, long double floor, probability::Probability::Pool &children,
+                         vector<probability::ObservedBoard::Delta::Change> &changes, vector<long double> &lowest, Evaluation &result) {
+    using CellState = probability::ObservedBoard::CellState;
+    using CellId = probability::ObservedBoard::CellId;
     vectorPool<Evaluation::Outcome> &outcomes = result.outcomes;
     const long double (&digitProbability)[10] = candidate.observation.probability;
     const long double mine = digitProbability[9];
@@ -420,10 +420,10 @@ bool Selection::evaluate(Position::State &position, Position::Pool &positions, c
 }
 
 void Selection::evaluateRoot(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
-                             const Candidates &candidates, Probability::Pool &children, Evaluation &result) {
+                             const Candidates &candidates, probability::Probability::Pool &children, Evaluation &result) {
     Workspace &workspace = getWorkspace();
     vector<Workspace::FrontierCell> &frontierCells = workspace.frontier;
-    vector<ObservedBoard::Delta::Change> &changes = workspace.changes;
+    vector<probability::ObservedBoard::Delta::Change> &changes = workspace.changes;
     vector<long double> &lowest = workspace.lowest;
     result.moves.resize(0);
     result.outcomes.data.resize(0);
@@ -446,13 +446,13 @@ void Selection::evaluateRoot(Position::State &position, Position::Pool &position
 }
 
 void Selection::deep(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
-                     const Probability::Pool &probabilities, Probability::Pool &children, int width, Evaluation &result) {
-    using CellId = ObservedBoard::CellId;
+                     const probability::Probability::Pool &probabilities, probability::Probability::Pool &children, int width, Evaluation &result) {
+    using CellId = probability::ObservedBoard::CellId;
     Workspace &workspace = getWorkspace();
     vector<Workspace::Cell> &cells = workspace.cells;
     vector<CellId> &accepted = workspace.accepted;
     vector<Workspace::FrontierCell> &frontierCells = workspace.frontier;
-    vector<ObservedBoard::Delta::Change> &changes = workspace.changes;
+    vector<probability::ObservedBoard::Delta::Change> &changes = workspace.changes;
     vector<long double> &lowest = workspace.lowest;
     result.moves.resize(0);
     result.outcomes.data.resize(0);
@@ -477,7 +477,7 @@ void Selection::deep(Position::State &position, Position::Pool &positions, const
     const int end = cells.size;
     int deadIndex = end, knownSafe = 0;
     bool haveFrontier = false;
-    Observe::Result deadObservation;
+    probability::Observe::Result deadObservation;
     auto score = [](const Evaluation::Move &move) { return move.value * move.progressMultiplier; };
     auto consider = [&](Candidate &candidate, span<Workspace::Cell> following, Range lastRange) {
         const long double mine = candidate.observation.probability[9];
@@ -520,7 +520,7 @@ void Selection::deep(Position::State &position, Position::Pool &positions, const
             accepted.push_back(cell.cell);
             continue;
         }
-        Observe::Result observation;
+        probability::Observe::Result observation;
         Position().observe(position, probability, probabilities, cell.cell, observation);
         ++result.nodes;
         if (!safeOnly && isDead(observation)) {

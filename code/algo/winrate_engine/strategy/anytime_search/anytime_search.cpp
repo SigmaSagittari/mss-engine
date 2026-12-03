@@ -32,8 +32,8 @@ struct AnytimeSearch::Workspace {
     Selection::Evaluation evaluation;
     LongTermRisk::Pool riskPool;
     Grid<long double> coarse, risk;
-    vector<ObservedBoard::CellId> selectedCells;
-    vector<ObservedBoard::Delta::Change> changes;
+    vector<probability::ObservedBoard::CellId> selectedCells;
+    vector<probability::ObservedBoard::Delta::Change> changes;
     vectorPool<int> order;
     vector<int> path;
 };
@@ -96,9 +96,9 @@ void AnytimeSearch::record(const Pool &pool, int root, WinRateResult &result) {
 
 template <bool Publish>
 void AnytimeSearch::buildRoot(Position::State &position, Position::Pool &positions, const Config &config,
-                              span<const ObservedBoard::CellId> requested, Pool &pool, WinRateResult &result) {
-    using Cell = ObservedBoard::CellState;
-    using CellId = ObservedBoard::CellId;
+                              span<const probability::ObservedBoard::CellId> requested, Pool &pool, WinRateResult &result) {
+    using Cell = probability::ObservedBoard::CellState;
+    using CellId = probability::ObservedBoard::CellId;
     using Kind = FiftyFifty::Result::Kind;
     Workspace &workspace = getWorkspace();
     FiftyFifty::Result &fiftyFifty = workspace.fiftyFifty;
@@ -106,7 +106,7 @@ void AnytimeSearch::buildRoot(Position::State &position, Position::Pool &positio
     Selection::Evaluation &evaluation = workspace.evaluation;
     LongTermRisk::Pool &riskPool = workspace.riskPool;
     Grid<long double> &coarse = workspace.coarse, &risk = workspace.risk;
-    Probability::Pool &probabilities = positions.probabilities;
+    probability::Probability::Pool &probabilities = positions.probabilities;
     Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
     fiftyFifty.kind = Kind::None;
     fiftyFifty.cells.resize(0);
@@ -139,7 +139,7 @@ void AnytimeSearch::buildRoot(Position::State &position, Position::Pool &positio
         LongTermRisk().score(position, positions, riskConfig, riskCells, riskPool, risk);
     }
 
-    vector<ObservedBoard::Delta::Change> &changes = workspace.changes;
+    vector<probability::ObservedBoard::Delta::Change> &changes = workspace.changes;
     changes.resize(0);
     auto markMine = [&](CellId cell) { changes.push_back({cell, Cell::Hidden, Cell::ForcedMine}); };
     probability.boxes.frontierCells(probabilities, position.structure, [&](CellId cell, long double mine) {
@@ -383,7 +383,7 @@ void AnytimeSearch::expand(Position::State &position, Position::Pool &positions,
 }
 
 void AnytimeSearch::start(Position::State &position, Position::Pool &positions, const Config &config,
-                          span<const ObservedBoard::CellId> requested, Pool &pool, WinRateResult &result) {
+                          span<const probability::ObservedBoard::CellId> requested, Pool &pool, WinRateResult &result) {
     buildRoot<true>(position, positions, config, requested, pool, result);
     if (result.completion == WinRateResult::Completion::Finished) pool.clear(positions);
 }
@@ -394,7 +394,7 @@ void AnytimeSearch::advance(Position::State &position, Position::Pool &positions
 }
 
 void AnytimeSearch::recommend(Position::State &position, Position::Pool &positions, const Config &config,
-                              vector<ObservedBoard::CellId> &recommendations) {
+                              vector<probability::ObservedBoard::CellId> &recommendations) {
     assert_(config.recommendationBudget.hasValue(), "Anytime 单次推荐需要设置节点预算");
     Workspace &workspace = getWorkspace();
     Pool &pool = workspace.single;
@@ -402,7 +402,7 @@ void AnytimeSearch::recommend(Position::State &position, Position::Pool &positio
     result.nodes = 0;
     result.completedDepth = 0;
     result.completion = WinRateResult::Completion::Finished;
-    buildRoot<false>(position, positions, config, span<const ObservedBoard::CellId>(), pool, result);
+    buildRoot<false>(position, positions, config, span<const probability::ObservedBoard::CellId>(), pool, result);
     expand<false>(position, positions, *config.recommendationBudget, pool, result);
     const int best = bestRoot(pool);
     if (best != -1) recommendations.push_back(pool.moves.data[best].cell);

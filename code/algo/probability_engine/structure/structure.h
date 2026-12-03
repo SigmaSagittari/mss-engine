@@ -1,8 +1,5 @@
 #pragma once
 
-#include <cstddef>
-#include <cstdint>
-
 #include "algo/probability_engine/basic/basic.h"
 #include "core/datastructure/flat_hashtable.h"
 #include "core/datastructure/grid.h"
@@ -10,7 +7,7 @@
 #include "core/datastructure/vector.h"
 #include "core/datastructure/vector_pool.h"
 
-namespace mss {
+namespace mss::probability {
 
 struct Structure {
     using CellId = ObservedBoard::CellId;
@@ -51,7 +48,7 @@ struct Structure {
         vector<InstanceId> instanceIds;
         vector<CellLocation> cellLoc;
         // 位 0 到 7 依次为左上、上、右上、左、右、左下、下、右下。
-        Grid<std::uint8_t> adjacentH; // 已揭数字的邻接 H 掩码，其余位置为零。
+        Grid<unsigned char> adjacentH; // 已揭数字的邻接 H 掩码，其余位置为零。
         // H 的邻接数字按行跨度 5 编码，中心位为 6。其他格子的掩码为零。
         Grid<int> adjacentDigits;
     };
@@ -117,7 +114,7 @@ struct Structure {
     // 取当前线程复用的构建工作区。
     Workspace &getWorkspace();
     // 扩展标记数组，只清零新增槽位。
-    void growFlags(vector<std::uint8_t> &flags, std::size_t count);
+    void growFlags(vector<unsigned char> &flags, int count);
     int neighborDirection(int deltaRow, int deltaCol);
     // 从一个 H 格出发构建实例，同时写入邻接掩码和格子索引。
     InstanceId buildInstance(CellId start, Result &result, const ObservedBoard::Result &board, const Basic::Result &basic, Pool &pool);
@@ -127,4 +124,4 @@ struct Structure {
     void setInstanceMasks(Result &result, const Pool &pool, InstanceId id);
 };
 
-} // 命名空间 mss
+} // 命名空间 mss::probability

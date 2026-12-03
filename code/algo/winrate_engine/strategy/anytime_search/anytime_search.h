@@ -37,18 +37,18 @@ struct AnytimeSearch {
 
         struct Move {
             long double value, progressMultiplier;
-            ObservedBoard::CellId cell;
+            probability::ObservedBoard::CellId cell;
             int depth, parent, expandedDepth; // 根招的 parent 为 -1。
             vectorPool<Branch>::vector children;
             bool finished;
         };
 
         struct ProbabilityLayer {
-            Probability::Pool probabilities;
+            probability::Probability::Pool probabilities;
             vector<Position::ProbabilityResult> results; // 切片在本层 probabilities 中。
             int pending; // 本层尚需概率来展开的分支数。
 
-            ProbabilityLayer(ShapeSolver::DistributionPool &distributions) : probabilities(distributions), pending(0) {}
+            ProbabilityLayer(probability::ShapeSolver::DistributionPool &distributions) : probabilities(distributions), pending(0) {}
         };
 
         vectorPool<Move> moves;
@@ -72,12 +72,12 @@ struct AnytimeSearch {
     // 将根层结果直接写入已清空的 pool 和 result。空 requested 为自动选招，非空保留全部指定招。
     // 必雷写回后开始记录增量尾段。活动期间不得向 positions 追加外部增量或清空该池。
     void start(Position::State &position, Position::Pool &positions, const Config &config,
-               span<const ObservedBoard::CellId> requested, Pool &pool, WinRateResult &result);
+               span<const probability::ObservedBoard::CellId> requested, Pool &pool, WinRateResult &result);
     // 只从当前根盘面推进。返回前恢复带确认必雷的根盘面。
     void advance(Position::State &position, Position::Pool &positions, long long nodeBudget, Pool &pool, WinRateResult &result);
     // 用 recommendationBudget 自动推荐一格。调用结束时回收本次搜索尾段。
     void recommend(Position::State &position, Position::Pool &positions, const Config &config,
-                   vector<ObservedBoard::CellId> &recommendations);
+                   vector<probability::ObservedBoard::CellId> &recommendations);
 
   private:
     struct Workspace;
@@ -85,7 +85,7 @@ struct AnytimeSearch {
 
     template <bool Publish>
     void buildRoot(Position::State &position, Position::Pool &positions, const Config &config,
-                   span<const ObservedBoard::CellId> requested, Pool &pool, WinRateResult &result);
+                   span<const probability::ObservedBoard::CellId> requested, Pool &pool, WinRateResult &result);
     template <bool Publish>
     void expand(Position::State &position, Position::Pool &positions, long long nodeBudget, Pool &pool, WinRateResult &result);
     vectorPool<Pool::Move>::vector append(span<const Selection::Evaluation::Move> selected,

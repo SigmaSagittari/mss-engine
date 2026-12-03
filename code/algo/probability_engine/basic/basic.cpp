@@ -2,17 +2,16 @@
 
 #include <algorithm>
 #include <bit>
-#include <cstddef>
 
 #include "core/algorithm/neighbors.h"
 #include "core/assert.h"
 #include "core/compiler.h"
 
-namespace mss {
+namespace mss::probability {
 
 struct Basic::Workspace {
     vector<ObservedBoard::CellId> pending;
-    vector<std::uint8_t> queued;
+    vector<unsigned char> queued;
 };
 
 MSS_NOINLINE Basic::Workspace &Basic::getWorkspace() {
@@ -20,8 +19,8 @@ MSS_NOINLINE Basic::Workspace &Basic::getWorkspace() {
     return workspace;
 }
 
-void Basic::growQueued(vector<std::uint8_t> &queued, std::size_t cellCount) {
-    const std::size_t previousSize = queued.size;
+void Basic::growQueued(vector<unsigned char> &queued, int cellCount) {
+    const int previousSize = queued.size;
     if (cellCount <= previousSize)
         return;
     queued.resize(cellCount);
@@ -43,7 +42,7 @@ void Basic::Pool::clear() {
 
 bool Basic::isCandidate(Mark mark) { return mark == Mark::H || mark == Mark::T; }
 
-void Basic::enqueue(const ObservedBoard::Result &board, int row, int col, vector<ObservedBoard::CellId> &pending, vector<std::uint8_t> &queued) {
+void Basic::enqueue(const ObservedBoard::Result &board, int row, int col, vector<ObservedBoard::CellId> &pending, vector<unsigned char> &queued) {
     if (!ObservedBoard().isNumber(board.cells[row][col]))
         return;
     const ObservedBoard::CellId cell = board.id(row, col);
@@ -55,7 +54,7 @@ void Basic::enqueue(const ObservedBoard::Result &board, int row, int col, vector
 
 template <typename Callback> Basic::Delta::Change Basic::changeMark(Result &result, int row, int col, Mark mark, bool safe, Callback &&affected) {
     const ObservedBoard::CellId cell = row * result.marks.cols() + col;
-    const std::uint64_t bit = std::uint64_t{1} << (cell % 64);
+    const unsigned long long bit = 1ULL << (cell % 64);
     const Mark previous = result.marks[row][col];
     const bool previousSafe = (result.safeWords[cell / 64] & bit) != 0;
     const Delta::Change change{cell, previous, mark, previousSafe, safe};
@@ -86,8 +85,8 @@ template <typename Callback> Basic::Delta::Change Basic::changeMark(Result &resu
     return change;
 }
 
-template <typename SetMark> void Basic::propagate(const ObservedBoard::Result &board, const Result &result, vector<ObservedBoard::CellId> &pending, vector<std::uint8_t> &queued, SetMark &&setMark) {
-    for (std::size_t i = 0; i < pending.size; ++i) {
+template <typename SetMark> void Basic::propagate(const ObservedBoard::Result &board, const Result &result, vector<ObservedBoard::CellId> &pending, vector<unsigned char> &queued, SetMark &&setMark) {
+    for (int i = 0; i < (int)pending.size; ++i) {
         const ObservedBoard::CellId cell = pending.data[i];
         const auto [row, col] = board.pos(cell);
         const int candidates = result.hideAround[row][col];
@@ -110,10 +109,10 @@ template <typename SetMark> void Basic::propagate(const ObservedBoard::Result &b
 void Basic::analyze(Result &result, const ObservedBoard::Result &board) {
     const int rows = board.cells.rows();
     const int cols = board.cells.cols();
-    const std::size_t cellCount = (std::size_t) rows * cols;
+    const int cellCount = rows * cols;
     Workspace &workspace = getWorkspace();
     vector<ObservedBoard::CellId> &pending = workspace.pending;
-    vector<std::uint8_t> &queued = workspace.queued;
+    vector<unsigned char> &queued = workspace.queued;
     growQueued(queued, cellCount);
 
     result.marks.resize(rows, cols, Mark::S);
@@ -159,8 +158,8 @@ void Basic::analyze(Result &result, const ObservedBoard::Result &board) {
 Basic::Delta Basic::update(Result &result, const ObservedBoard::Result &board, const ObservedBoard::Delta &updates, Pool &pool) {
     Workspace &workspace = getWorkspace();
     vector<ObservedBoard::CellId> &pending = workspace.pending;
-    vector<std::uint8_t> &queued = workspace.queued;
-    growQueued(queued, (std::size_t) board.cells.rows() * board.cells.cols());
+    vector<unsigned char> &queued = workspace.queued;
+    growQueued(queued, board.cells.rows() * board.cells.cols());
 
     Delta delta{pool.changes.push_back()};
     auto enqueueAffected = [&](int row, int col) { enqueue(board, row, col, pending, queued); };
@@ -251,4 +250,4 @@ bool Basic::checkValid(const ObservedBoard::Result &board, const Result &result)
     return mineSum == result.mineSum && unknownSum == result.unknownSum && mineSum <= board.totalMines && mineSum + candidateSum >= board.totalMines;
 }
 
-} // 命名空间 mss
+} // 命名空间 mss::probability

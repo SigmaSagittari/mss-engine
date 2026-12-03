@@ -38,8 +38,8 @@ struct Performance {
 };
 
 inline void lowRiskPerformance() {
-    const mss::ShapeSolver::Config shapeConfig{
-        .order = mss::ShapeSolverConfig::Order::Auto
+    const mss::probability::ShapeSolver::Config shapeConfig{
+        .order = mss::probability::ShapeSolver::Config::Order::Auto
     };
     const Config benchmarkConfig{
         .cols = 30,

@@ -7,7 +7,7 @@
 namespace mss::UI {
 
 Config::Config(bool parallel)
-    : position{{ShapeSolverConfig::Order::Auto}}, searchNodeLimit(-1) {
+    : position{{probability::ShapeSolver::Config::Order::Auto}}, searchNodeLimit(-1) {
     winRate.anytime = winrate::AnytimeSearch::Config{6, 3, 1, 100, winrate::AnytimeSearch::Config::Risk{100, 15}, {}};
     winRate.exact = winrate::BruteForce::Config{1000, parallel ? 5 : 1, winrate::BruteForce::Config::RootMode::Best};
 }

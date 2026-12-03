@@ -1,13 +1,12 @@
 #include "algo/probability_engine/shape_solver/shape_solver.h"
 
 #include <algorithm>
-#include <cstddef>
-#include <cstdint>
 
+#include "algo/probability_engine/shape_solver/graph_solver/graph_solver.h"
 #include "core/assert.h"
 #include "core/compiler.h"
 
-namespace mss {
+namespace mss::probability {
 
 void ShapeSolverConfig::hash(U128Hasher &hasher) const {
     hasher.mix((int) order);
@@ -29,16 +28,10 @@ void ShapeSolver::DistributionPool::clear() {
     byComponent.clear();
 }
 
-const ShapeSolver::Assignments *ShapeSolver::AssignmentPool::find(Structure::ShapeId shape) const {
+const ShapeSolver::Assignments &ShapeSolver::AssignmentPool::cached(Structure::ShapeId shape) const {
     const int *found = index.find(shape);
-    return found == nullptr ? nullptr : &list.data[*found];
-}
-
-const ShapeSolver::Assignments &ShapeSolver::AssignmentPool::insert(Structure::ShapeId shape, Assignments assignments) {
-    const int id = (int)list.size;
-    list.push_back(assignments);
-    index.emplace(shape, id);
-    return list.data[id];
+    assert_(found != nullptr, "ShapeSolver::AssignmentPool::cached: 指定形状的赋值尚未缓存");
+    return list[*found];
 }
 
 void ShapeSolver::AssignmentPool::clear() {
@@ -91,7 +84,7 @@ ShapeSolver::DistributionId ShapeSolver::combine(const vector<DistributionId> &f
     U128Hasher hasher;
     hasher.mix(tCount);
     hasher.mix(factors.size);
-    for (std::size_t i = 0; i < factors.size; ++i)
+    for (int i = 0; i < (int)factors.size; ++i)
         hasher.mix(factors[i]);
     const U128 key = hasher.finalize();
     if (const DistributionId *cached = pool.byComponent.find(key))
@@ -100,7 +93,7 @@ ShapeSolver::DistributionId ShapeSolver::combine(const vector<DistributionId> &f
     vector<long double> &values = pool.values.data;
     vectorPool<long double>::vector ways{values.size, 1};
     int start = 0;
-    for (std::size_t i = 0; i < factors.size; ++i) {
+    for (int i = 0; i < (int)factors.size; ++i) {
         const Distribution &dist = pool.list[factors[i]];
         if (dist.ways.count == 0) {
             ways.count = 0;
@@ -115,16 +108,17 @@ ShapeSolver::DistributionId ShapeSolver::combine(const vector<DistributionId> &f
     if (ways.count != 0) {
         // 危险：新切片未初始化。每轮从高次向低次写，只读取上一轮已写入且次数不超过当前项的系数。
         values.data[ways.offset] = 1.0L;
-        std::size_t count = 1;
-        for (std::size_t factor = 0; factor < factors.size; ++factor) {
+        int count = 1;
+        for (int factor = 0; factor < (int)factors.size; ++factor) {
             const vectorPool<long double>::vector terms = pool.list[factors[factor]].ways;
-            const std::size_t nextCount = count + terms.count - 1;
-            for (std::size_t remaining = nextCount; remaining > 0; --remaining) {
-                const std::size_t degree = remaining - 1;
-                const std::size_t begin = degree >= terms.count ? degree - terms.count + 1 : 0;
-                const std::size_t end = (std::min)(count, remaining);
+            const int termCount = terms.count;
+            const int nextCount = count + termCount - 1;
+            for (int remaining = nextCount; remaining > 0; --remaining) {
+                const int degree = remaining - 1;
+                const int begin = degree >= termCount ? degree - termCount + 1 : 0;
+                const int end = std::min(count, remaining);
                 long double total = 0.0L;
-                for (std::size_t i = begin; i < end; ++i)
+                for (int i = begin; i < end; ++i)
                     total += values.data[ways.offset + i] * values.data[terms.offset + degree - i];
                 values.data[ways.offset + degree] = total;
             }
@@ -147,13 +141,22 @@ void ShapeSolver::observe(const Structure::Instance &instance, const Structure::
 }
 
 const ShapeSolver::Assignments &ShapeSolver::assignments(const Structure::Instance &instance, AssignmentPool &pool) {
-    if (const Assignments *cached = pool.find(instance.shape))
-        return *cached;
+    if (const int *cached = pool.index.find(instance.shape))
+        return pool.list[*cached];
     const Structure::Pool &shapes = pool.shapes;
     const Structure::Shape &shape = shapes.shapes.list.data[instance.shape];
     const ShapeSolverType::Boxes boxes(shapes.instances.boxes.data.data + instance.boxes.offset, (int)instance.boxes.count);
-    const Assignments assignments = ShapeSolverDfs().buildAssignments(shape, shapes.shapes, boxes, pool.storage);
-    return pool.insert(instance.shape, assignments);
+    const int id = pool.list.size;
+    pool.list.push_back(ShapeSolverDfs().buildAssignments(shape, shapes.shapes, boxes, pool.storage));
+    pool.index.emplace(instance.shape, id);
+    return pool.list[id];
+}
+
+void ShapeSolver::forEachAssignment(const Structure::Instance &instance, const Structure::Pool &shapes,
+                                    const std::function<void(const vector<char> &assignment, long double ways)> &callback) {
+    const Structure::Shape &shape = shapes.shapes.list[instance.shape];
+    const ShapeSolverType::Boxes boxes(shapes.instances.boxes.data.data + instance.boxes.offset, (int)instance.boxes.count);
+    ShapeSolverDfs().forEachAssignment(shape, shapes.shapes, boxes, callback);
 }
 
 span<const char> ShapeSolver::sampleAssignment(const AssignmentPool &pool, const Assignments &assignments, int componentMines, long double unit) {
@@ -179,4 +182,4 @@ span<const char> ShapeSolver::sampleAssignment(const AssignmentPool &pool, const
     return span<const char>(storage.boxMines.data.data + assignments.boxMines.offset + chosen.boxMinesOffset, assignments.boxCount);
 }
 
-} // 命名空间 mss
+} // 命名空间 mss::probability

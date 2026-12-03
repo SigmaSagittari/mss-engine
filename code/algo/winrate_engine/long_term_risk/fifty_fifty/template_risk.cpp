@@ -11,7 +11,7 @@ namespace mss::winrate {
 struct TemplateRisk::Workspace {
     struct Events {
         struct Force {
-            ObservedBoard::CellId cell;
+            probability::ObservedBoard::CellId cell;
             signed char value; // 1 为雷，-1 为安。
             bool operator<(const Force &other) const { return cell == other.cell ? value < other.value : cell < other.cell; }
         };
@@ -29,7 +29,7 @@ struct TemplateRisk::Workspace {
         vector<Ranked> ranked;
         vector<int> signature, group;
         vector<unsigned char> eventMasks;
-        vector<ObservedBoard::Delta::Change> changes;
+        vector<probability::ObservedBoard::Delta::Change> changes;
     };
 
     Grid<unsigned char> eligible;
@@ -51,7 +51,7 @@ void TemplateRisk::Pool::clear() {
 
 template <typename Force>
 long double TemplateRisk::count(Position::State &position, Position::Pool &positions, Pool &pool, span<const Force> assigned,
-                                vector<int> &signature, vector<ObservedBoard::Delta::Change> &changes) {
+                                vector<int> &signature, vector<probability::ObservedBoard::Delta::Change> &changes) {
     // 同一个 Box 内只需区分强制雷／安的数量，T 格同样可互换。
     signature.resize(assigned.size);
     for (int i = 0; i < assigned.size; ++i)
@@ -68,8 +68,8 @@ long double TemplateRisk::count(Position::State &position, Position::Pool &posit
             return count.ways;
     }
 
-    using Cell = ObservedBoard::CellState;
-    const ObservedBoard::Result &board = position.board;
+    using Cell = probability::ObservedBoard::CellState;
+    const probability::ObservedBoard::Result &board = position.board;
     changes.resize(0);
     for (int i = 0; i < assigned.size; ++i) {
         const Force force = assigned[i];
@@ -242,7 +242,7 @@ void TemplateRisk::evaluate(Events &data, const Count &count, int head, long dou
 }
 
 void TemplateRisk::match(const Position::State &position, const Position::ProbabilityResult &probability,
-                         const Probability::Pool &probabilities, int prefix, Pool &pool) {
+                         const probability::Probability::Pool &probabilities, int prefix, Pool &pool) {
     if (pool.prefix == prefix) return;
     using Offset = TemplateData::Offset;
     Workspace &workspace = getWorkspace();
@@ -252,7 +252,7 @@ void TemplateRisk::match(const Position::State &position, const Position::Probab
     const TemplateData::Prefix &rules = catalog.prefix(prefix);
     const span<const TemplateData::Pattern> patterns = catalog.patterns(rules);
     const vectorPool<Offset> &points = catalog.points(rules);
-    const ObservedBoard::Result &board = position.board;
+    const probability::ObservedBoard::Result &board = position.board;
     const int rows = board.cells.rows(), cols = board.cells.cols(), size = rows * cols;
     eligible.resize(rows, cols, 0);
     pool.prefix = prefix;
@@ -265,16 +265,16 @@ void TemplateRisk::match(const Position::State &position, const Position::Probab
     pool.countIndex.clear();
     pool.counts.resize(0);
     pool.keys.data.resize(0);
-    const Structure::Pool::Instances &instances = probabilities.distributions.shapes.instances;
+    const probability::Structure::Pool::Instances &instances = probabilities.distributions.shapes.instances;
     for (int id = 0; id < size; ++id) {
-        pool.mine[id] = Probability().mineProbability(probability.boxes, probabilities, id, board, position.basic, position.structure);
+        pool.mine[id] = probability::Probability().mineProbability(probability.boxes, probabilities, id, board, position.basic, position.structure);
         eligible[0][id] = pool.mine[id] > 0.01L && pool.mine[id] < 0.99L;
         pool.compensation[id] = -1.0L; // 当前盘面尚未查询。
         pool.byCell[id] = {};
-        const Structure::Result::CellLocation &where = position.structure.cellLoc[id];
+        const probability::Structure::Result::CellLocation &where = position.structure.cellLoc[id];
         pool.boxes[id] = size;
         if (where.box >= 0) {
-            const Structure::Instance &instance = instances.list[position.structure.instanceIds[where.instanceIndex]];
+            const probability::Structure::Instance &instance = instances.list[position.structure.instanceIds[where.instanceIndex]];
             pool.boxes[id] = instances.cells.span(instances.boxes.span(instance.boxes)[where.box])[0];
         }
     }
@@ -299,7 +299,7 @@ void TemplateRisk::match(const Position::State &position, const Position::Probab
             int free[2] = {};
             for (int j = 0; j < coreCount; ++j) {
                 const Offset point = anchor + tiles[j];
-                free[j >= half] += position.basic.marks[point.row][point.col] == Basic::Mark::T;
+                free[j >= half] += position.basic.marks[point.row][point.col] == probability::Basic::Mark::T;
             }
             if (free[0] >= 4 && free[1] >= 4) continue;
         }
@@ -334,13 +334,13 @@ void TemplateRisk::match(const Position::State &position, const Position::Probab
 
 template <bool Details, typename Events>
 long double TemplateRisk::influence(Position::State &position, Position::Pool &positions,
-                                    const Position::ProbabilityResult &probability, ObservedBoard::CellId cell,
+                                    const Position::ProbabilityResult &probability, probability::ObservedBoard::CellId cell,
                                     Pool &pool, Events &data, Result &details) {
     using Force = typename Events::Force;
     using Event = typename Events::Event;
     using Ranked = typename Events::Ranked;
     using Values = vectorPool<long double>::vector;
-    Probability::Pool &probabilities = positions.probabilities;
+    probability::Probability::Pool &probabilities = positions.probabilities;
     if constexpr (Details) {
         details.body = 0.0L;
         details.restrictions.resize(1);
@@ -354,23 +354,23 @@ long double TemplateRisk::influence(Position::State &position, Position::Pool &p
     TemplateData catalog;
     const TemplateData::Prefix &templates = catalog.prefix(pool.prefix);
     const span<const TemplateData::Pattern> patterns = catalog.patterns(templates);
-    const ObservedBoard::Result &board = position.board;
+    const probability::ObservedBoard::Result &board = position.board;
     vector<int> &group = data.group;
-    vector<ObservedBoard::Delta::Change> &changes = data.changes;
+    vector<probability::ObservedBoard::Delta::Change> &changes = data.changes;
     group.resize(0);
     group.push_back(cell);
     changes.resize(0);
-    changes.push_back({cell, ObservedBoard::CellState::Hidden, ObservedBoard::CellState::ForcedSafe});
+    changes.push_back({cell, probability::ObservedBoard::CellState::Hidden, probability::ObservedBoard::CellState::ForcedSafe});
     const Position::Delta delta = Position().updateWithDelta(position, changes, positions);
     const vectorPool<long double>::vector boxTail = probabilities.boxProbabilities.push_back();
     const Position::ProbabilityResult safe = Position().analyzeProbability(position, positions, probabilities);
     const long double tolerance = 1e-9L * std::min(mine, 1.0L - mine);
     // 原盘同雷率的新必安格来自条件盘面的 Basic、前沿 Box 或 T 格。
-    auto include = [&](ObservedBoard::CellId id) {
+    auto include = [&](probability::ObservedBoard::CellId id) {
         if (id != cell && std::abs(pool.mine[id] - mine) <= tolerance) group.push_back(id);
     };
     position.basic.safeCells(include);
-    safe.boxes.frontierCells(probabilities, position.structure, [&](ObservedBoard::CellId id, long double conditionalMine) {
+    safe.boxes.frontierCells(probabilities, position.structure, [&](probability::ObservedBoard::CellId id, long double conditionalMine) {
         if (conditionalMine == 0.0L) include(id);
     });
     if (safe.boxes.tCellProbability == 0.0L) position.basic.tCells(include);
@@ -495,7 +495,7 @@ void TemplateRisk::coarse(Position::State &position, Position::Pool &positions, 
 }
 
 void TemplateRisk::score(Position::State &position, Position::Pool &positions, const Config &config,
-                         span<const ObservedBoard::CellId> requested, Pool &pool, Grid<long double> &result) {
+                         span<const probability::ObservedBoard::CellId> requested, Pool &pool, Grid<long double> &result) {
     result.resize(position.board.cells.rows(), position.board.cells.cols(), 0.0L);
     if (requested.size == 0) return;
     const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
@@ -507,11 +507,11 @@ void TemplateRisk::score(Position::State &position, Position::Pool &positions, c
     Workspace &workspace = getWorkspace();
     Workspace::Events &events = workspace.events;
     Result &unusedDetails = workspace.unusedDetails;
-    for (ObservedBoard::CellId cell : requested)
+    for (probability::ObservedBoard::CellId cell : requested)
         result[0][cell] = influence<false>(position, positions, probability, cell, pool, events, unusedDetails);
 }
 
-void TemplateRisk::analyze(Position::State &position, Position::Pool &positions, ObservedBoard::CellId cell,
+void TemplateRisk::analyze(Position::State &position, Position::Pool &positions, probability::ObservedBoard::CellId cell,
                            const Config &config, Result &result) {
     Workspace &workspace = getWorkspace();
     Pool &pool = workspace.diagnosticPool;

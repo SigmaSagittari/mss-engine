@@ -8,7 +8,7 @@
 #include "core/datastructure/span.h"
 #include "core/datastructure/vector.h"
 
-namespace mss {
+namespace mss::probability {
 
 // 大 Shape 建图、消元顺序和逐步消元计划；只被 ShapeSolverGraph 使用。
 struct ShapeSolverGraphStep {
@@ -76,8 +76,6 @@ struct ShapeSolverGraphStep {
 
     struct Workspace;
     Workspace &getWorkspace();
-    const Structure::Shape::Constraint *shapeConstraints(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes);
-    const Structure::BoxId *constraintMembers(const Structure::Shape::Constraint &constraint, const Structure::Pool::Shapes &shapes);
     span<const Structure::BoxId> neighbors(const vector<int> &offsets, const vector<Structure::BoxId> &adjacent, Structure::BoxId box);
     std::pair<int, int> orderScore(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, const vector<Structure::BoxId> &order);
     Structure::BoxId farthestBox(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, Structure::BoxId source);
@@ -88,4 +86,4 @@ struct ShapeSolverGraphStep {
     void makeAutoSAOrder(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, vector<Structure::BoxId> &order);
 };
 
-} // 命名空间 mss
+} // 命名空间 mss::probability

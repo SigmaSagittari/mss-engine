@@ -10,7 +10,7 @@
 #include "core/datastructure/grid.h"
 #include "core/datastructure/vector.h"
 
-namespace mss {
+namespace mss::probability {
 
 struct Observe::Workspace {
     struct Components {
@@ -199,14 +199,14 @@ void Observe::observe(const ObservedBoard::Result &board, const Basic::Result &b
     if (rest.coefficients.size == 0) {
         rest.ways.resize(0);
     } else {
-        rest.ways.resize((std::min)(totalMines + 1, restStart + tPool + (int)rest.coefficients.size));
+        rest.ways.resize(std::min(totalMines + 1, restStart + tPool + (int)rest.coefficients.size));
         std::fill(rest.ways.data, rest.ways.data + rest.ways.size, 0.0L);
         // 合并时只会查询 totalMines - capturedMines，其余总雷数无需计算。
-        const int minRestMines = (std::max)(0, totalMines - maxCapturedMines);
+        const int minRestMines = std::max(0, totalMines - maxCapturedMines);
         for (int i = 0; i < (int)rest.coefficients.size; ++i) {
             const long double ways = rest.coefficients.data[i];
             const int componentMines = restStart + i;
-            for (int tMines = (std::max)(0, minRestMines - componentMines); tMines <= (std::min)(tPool, totalMines - componentMines); ++tMines)
+            for (int tMines = std::max(0, minRestMines - componentMines); tMines <= std::min(tPool, totalMines - componentMines); ++tMines)
                 rest.ways.data[componentMines + tMines] += ways * Combination().choose(tPool, tMines);
         }
     }
@@ -226,4 +226,4 @@ void Observe::observe(const ObservedBoard::Result &board, const Basic::Result &b
         result.probability[fixedMines + neighborMines] = neighborWays[neighborMines] / totalWays;
 }
 
-} // 命名空间 mss
+} // 命名空间 mss::probability

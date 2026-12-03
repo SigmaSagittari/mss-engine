@@ -24,12 +24,12 @@ struct WinRateResult {
 
     struct Move {
         long double value; // 必安或 LowRisk 为安全率，精确解为胜率，Anytime 为当前已发布分数。
-        ObservedBoard::CellId cell;
+        probability::ObservedBoard::CellId cell;
         int depth; // Anytime 已发布的深度，刚评出首招或非 Anytime 时为 0。
         vectorPool<Outcome>::vector outcomes; // 属于本结果的 outcomes，按原有数字结局顺序。
         int firstLayer, lastLayer; // 下标属于 history，无记录时均为 -1。
 
-        Move(ObservedBoard::CellId cell, long double value, int depth)
+        Move(probability::ObservedBoard::CellId cell, long double value, int depth)
             : value(value), cell(cell), depth(depth), outcomes{0, 0}, firstLayer(-1), lastLayer(-1) {}
     };
 

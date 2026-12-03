@@ -5,8 +5,9 @@
 
 #include "core/algorithm/combination.h"
 #include "core/compiler.h"
+#include "core/datastructure/grid.h"
 
-namespace mss {
+namespace mss::probability {
 
 struct ShapeSolverDfs::Workspace {
     struct Enumerate {
@@ -53,8 +54,6 @@ MSS_NOINLINE ShapeSolverDfs::Workspace &ShapeSolverDfs::getWorkspace() {
 }
 
 // 三个只读视图：Box 数、每 Box 的格子数、约束数组。都借用 shapes。
-const Structure::Shape::Constraint *ShapeSolverDfs::shapeConstraints(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes) { return shapes.constraints.data.data + shape.constraints.offset; }
-const Structure::BoxId *ShapeSolverDfs::constraintMembers(const Structure::Shape::Constraint &constraint, const Structure::Pool::Shapes &shapes) { return shapes.boxIds.data.data + constraint.boxIds.offset; }
 
 template <typename Callback> void ShapeSolverDfs::enumerateAssignments(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes, ShapeSolverType::Boxes boxes, Callback &&callback) {
     Workspace &workspace = getWorkspace();
@@ -62,7 +61,7 @@ template <typename Callback> void ShapeSolverDfs::enumerateAssignments(const Str
     vector<Workspace::Enumerate::Frame> &frames = workspace.enumerate.frames;
     const int boxCount = boxes.size;
     const int constraintCount = (int)shape.constraints.count;
-    const Structure::Shape::Constraint *records = shapeConstraints(shape, shapes);
+    const Structure::Shape::Constraint *records = shapes.constraints.span(shape.constraints).begin();
 
     Workspace::Enumerate::Constraints &constraints = workspace.enumerate.constraints;
     constraints.boxHead.resize(boxCount);
@@ -81,7 +80,7 @@ template <typename Callback> void ShapeSolverDfs::enumerateAssignments(const Str
     // 反向索引让每次赋值只检查关联约束；当前和与剩余容量给出可行性剪枝界限。
     for (int constraint = 0; constraint < constraintCount; ++constraint) {
         constraints.constraintSum.data[constraint] = records[constraint].sum;
-        const Structure::BoxId *members = constraintMembers(records[constraint], shapes);
+        const Structure::BoxId *members = shapes.boxIds.span(records[constraint].boxIds).begin();
         const int memberCount = (int)records[constraint].boxIds.count;
         for (int i = 0; i < memberCount; ++i) {
             const int box = members[i];
@@ -218,7 +217,7 @@ void ShapeSolverDfs::observe(const Structure::Shape &shape, const Structure::Poo
     vectorPool<long double> &values = workspace.observedValues;
     values.data.resize(0);
     vectorPool<long double>::vector accumulated = values.push_back();
-    accumulated.count = (std::size_t)(maxMineCount + 1) * stride;
+    accumulated.count = (maxMineCount + 1LL) * stride;
     vectorPool<long double>::vector convolution{accumulated.count, 0}, next{accumulated.count + stride, 0}, local{accumulated.count + 2 * stride, 0};
     // 危险：三个卷积缓冲都切自 Workspace::observedValues，只预留容量。
     // 每次赋值先初始化各切片的有效范围，范围外不读写。
@@ -239,8 +238,8 @@ void ShapeSolverDfs::observe(const Structure::Shape &shape, const Structure::Poo
                 continue;
             const int size = (int)boxes[box].count;
             const int pool = isXBox ? size - 1 : size;
-            const int minAdjacent = (std::max)(0, mines - pool + adjacent);
-            const int maxAdjacent = (std::min)(adjacent, mines);
+            const int minAdjacent = std::max(0, mines - pool + adjacent);
+            const int maxAdjacent = std::min(adjacent, mines);
             if (minAdjacent > maxAdjacent)
                 return;
             local.count = maxAdjacent - minAdjacent + 1;
@@ -268,12 +267,12 @@ void ShapeSolverDfs::observe(const Structure::Shape &shape, const Structure::Poo
     int starts[9];
     int ends[9];
     for (int neighborMines = 0; neighborMines <= 8; ++neighborMines) {
-        starts[neighborMines] = (std::numeric_limits<int>::max)();
+        starts[neighborMines] = std::numeric_limits<int>::max();
         ends[neighborMines] = -1;
         if (neighborMines <= maxNeighborCount)
             for (int mine = 0; mine <= maxMineCount; ++mine)
                 if (values.data.data[accumulated.offset + mine * stride + neighborMines] != 0.0L) {
-                    starts[neighborMines] = (std::min)(starts[neighborMines], mine);
+                    starts[neighborMines] = std::min(starts[neighborMines], mine);
                     ends[neighborMines] = mine;
                 }
     }
@@ -334,8 +333,8 @@ ShapeSolverDfs::Assignments ShapeSolverDfs::buildAssignments(const Structure::Sh
 
     // 枚举顺序里各雷数档是交错的；这里只排下标，组内保持累计权重递增。
     if (total > 0) {
-        storage.order.data.resize(order.offset + (std::size_t)total);
-        order.count = (std::size_t)total;
+        storage.order.data.resize(order.offset + total);
+        order.count = total;
         vector<int> &cursor = workspace.assignments.cursor;
         cursor.resize(groupCount);
         std::fill(cursor.data, cursor.data + cursor.size, 0);
@@ -357,4 +356,4 @@ ShapeSolverDfs::Assignments ShapeSolverDfs::buildAssignments(const Structure::Sh
     return result;
 }
 
-} // 命名空间 mss
+} // 命名空间 mss::probability

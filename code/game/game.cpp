@@ -49,9 +49,9 @@ void Minefield::generate(Grid<char> &layout, int mines, Random &random) {
 }
 
 struct Game::Workspace {
-    vector<ObservedBoard::CellId> safe;
-    vector<ObservedBoard::Delta::Change> changes;
-    vector<ObservedBoard::CellId> zeros;
+    vector<probability::ObservedBoard::CellId> safe;
+    vector<probability::ObservedBoard::Delta::Change> changes;
+    vector<probability::ObservedBoard::CellId> zeros;
     DynamicBitset visited;
 };
 
@@ -62,11 +62,11 @@ MSS_NOINLINE Game::Workspace &Game::getWorkspace() {
 
 Game::Game(int rows, int cols, int mines, U128 seed, const Position::Config &config)
     : mines_(rows, cols, 0), firstCandidate_(seed), generated_(false), state_(State::Running), clicks_(0),
-      position_(Position().analyze(ObservedBoard::Result(rows, cols, mines), positions_, config)) {
+      position_(Position().analyze(probability::ObservedBoard::Result(rows, cols, mines), positions_, config)) {
     flags_.resize(rows * cols);
 }
 
-Game::Game(const Grid<char> &mines, const ObservedBoard::Result &board, const Position::Config &config)
+Game::Game(const Grid<char> &mines, const probability::ObservedBoard::Result &board, const Position::Config &config)
     : mines_(mines), firstCandidate_(), generated_(true), state_(State::Running), clicks_(0),
       position_(Position().analyze(board, positions_, config)) {
     flags_.resize(board.cells.rows() * board.cells.cols());
@@ -76,7 +76,7 @@ Game::Game(const Grid<char> &mines, const ObservedBoard::Result &board, const Po
 void Game::reset(U128 seed) {
     const int rows = mines_.rows(), cols = mines_.cols(), mines = position_.board.totalMines;
     positions_.clear();
-    position_ = Position().analyze(ObservedBoard::Result(rows, cols, mines), positions_, position_.config());
+    position_ = Position().analyze(probability::ObservedBoard::Result(rows, cols, mines), positions_, position_.config());
     mines_.fill(0);
     firstCandidate_ = seed;
     generated_ = false;
@@ -104,26 +104,26 @@ U128 Game::generate(int first) {
 }
 
 int Game::play(int x, int y) {
-    const ObservedBoard::CellId cell = position_.board.id(y, x);
+    const probability::ObservedBoard::CellId cell = position_.board.id(y, x);
     const int before = clicks_;
     play(&cell, 1);
-    const ObservedBoard::CellState observed = position_.board.cells[y][x];
-    if (ObservedBoard().isNumber(observed)) return ObservedBoard().numberValue(observed);
+    const probability::ObservedBoard::CellState observed = position_.board.cells[y][x];
+    if (probability::ObservedBoard().isNumber(observed)) return probability::ObservedBoard().numberValue(observed);
     return clicks_ != before ? 9 : -1;
 }
 
-void Game::play(const ObservedBoard::CellId *cells, int count) {
+void Game::play(const probability::ObservedBoard::CellId *cells, int count) {
     reveal(cells, count, false);
 }
 
-void Game::reveal(const ObservedBoard::CellId *cells, int count, bool chordClick) {
-    using Cell = ObservedBoard::CellState;
-    using CellId = ObservedBoard::CellId;
+void Game::reveal(const probability::ObservedBoard::CellId *cells, int count, bool chordClick) {
+    using Cell = probability::ObservedBoard::CellState;
+    using CellId = probability::ObservedBoard::CellId;
     Workspace &workspace = getWorkspace();
-    vector<ObservedBoard::Delta::Change> &changes = workspace.changes;
+    vector<probability::ObservedBoard::Delta::Change> &changes = workspace.changes;
     vector<CellId> &zeros = workspace.zeros;
     DynamicBitset &visited = workspace.visited;
-    const ObservedBoard::Result &board = position_.board;
+    const probability::ObservedBoard::Result &board = position_.board;
     const int rows = board.cells.rows(), cols = board.cells.cols();
     changes.resize(0);
     zeros.resize(0);
@@ -139,7 +139,7 @@ void Game::reveal(const ObservedBoard::CellId *cells, int count, bool chordClick
     for (int i = 0; i < count && state_ == State::Running; ++i) {
         const CellId cell = cells[i];
         const Cell previous = board.cells[0][cell];
-        if (ObservedBoard().isNumber(previous) || flags_.test(cell) || visited.test(cell)) continue;
+        if (probability::ObservedBoard().isNumber(previous) || flags_.test(cell) || visited.test(cell)) continue;
         if (!generated_) generate(cell);
         ++attempts;
         const auto [row, col] = board.pos(cell);
@@ -155,7 +155,7 @@ void Game::reveal(const ObservedBoard::CellId *cells, int count, bool chordClick
             forEachAdjacent(y, x, rows, cols, [&](int nearRow, int nearCol) {
                 const CellId near = board.id(nearRow, nearCol);
                 const Cell observed = board.cells[nearRow][nearCol];
-                if (flags_.test(near) || visited.test(near) || ObservedBoard().isNumber(observed)) return;
+                if (flags_.test(near) || visited.test(near) || probability::ObservedBoard().isNumber(observed)) return;
                 add(near, observed, number(nearCol, nearRow));
             });
         }
@@ -165,35 +165,35 @@ void Game::reveal(const ObservedBoard::CellId *cells, int count, bool chordClick
     clicks_ += chordClick ? (attempts != 0) : attempts;
 }
 
-bool Game::flag(ObservedBoard::CellId cell) {
-    if (state_ != State::Running || flags_.test(cell) || ObservedBoard().isNumber(position_.board.cells[0][cell])) return false;
+bool Game::flag(probability::ObservedBoard::CellId cell) {
+    if (state_ != State::Running || flags_.test(cell) || probability::ObservedBoard().isNumber(position_.board.cells[0][cell])) return false;
     flags_.set(cell);
     ++clicks_;
     return true;
 }
 
-bool Game::unflag(ObservedBoard::CellId cell) {
+bool Game::unflag(probability::ObservedBoard::CellId cell) {
     if (state_ != State::Running || !flags_.test(cell)) return false;
     flags_.reset(cell);
     ++clicks_;
     return true;
 }
 
-bool Game::chord(ObservedBoard::CellId cell) {
+bool Game::chord(probability::ObservedBoard::CellId cell) {
     if (state_ != State::Running) return false;
-    const ObservedBoard::Result &board = position_.board;
+    const probability::ObservedBoard::Result &board = position_.board;
     const auto [row, col] = board.pos(cell);
-    const ObservedBoard::CellState observed = board.cells[row][col];
-    if (!ObservedBoard().isNumber(observed)) return false;
+    const probability::ObservedBoard::CellState observed = board.cells[row][col];
+    if (!probability::ObservedBoard().isNumber(observed)) return false;
     // 危险：只有收集到的 count 个相邻格会传给 reveal。
-    ObservedBoard::CellId cells[8];
+    probability::ObservedBoard::CellId cells[8];
     int count = 0, flagged = 0;
     forEachAdjacent(row, col, board.cells.rows(), board.cells.cols(), [&](int y, int x) {
-        const ObservedBoard::CellId near = board.id(y, x);
+        const probability::ObservedBoard::CellId near = board.id(y, x);
         if (flags_.test(near)) ++flagged;
-        else if (!ObservedBoard().isNumber(board.cells[y][x])) cells[count++] = near;
+        else if (!probability::ObservedBoard().isNumber(board.cells[y][x])) cells[count++] = near;
     });
-    if (count == 0 || flagged != ObservedBoard().numberValue(observed)) return false;
+    if (count == 0 || flagged != probability::ObservedBoard().numberValue(observed)) return false;
     reveal(cells, count, true);
     return true;
 }
@@ -209,15 +209,15 @@ int Game::number(int x, int y) const {
 
 void Game::playUntilNoSafe() {
     Workspace &workspace = getWorkspace();
-    vector<ObservedBoard::CellId> &safe = workspace.safe;
+    vector<probability::ObservedBoard::CellId> &safe = workspace.safe;
     while (state_ == State::Running) {
         safe.resize(0);
-        auto collect = [&](ObservedBoard::CellId cell) { if (!flags_.test(cell)) safe.push_back(cell); };
+        auto collect = [&](probability::ObservedBoard::CellId cell) { if (!flags_.test(cell)) safe.push_back(cell); };
         position_.basic.safeCells(collect);
         if (safe.size == 0) {
-            const Probability::Pool &probabilities = positions_.probabilities;
+            const probability::Probability::Pool &probabilities = positions_.probabilities;
             const Position::ProbabilityResult probability = Position().analyzeProbability(position_, positions_);
-            probability.boxes.frontierCells(probabilities, position_.structure, [&](ObservedBoard::CellId cell, long double mine) {
+            probability.boxes.frontierCells(probabilities, position_.structure, [&](probability::ObservedBoard::CellId cell, long double mine) {
                 if (mine == 0.0L) collect(cell);
             });
             if (position_.basic.unknownSum != 0 && probability.boxes.tCellProbability == 0.0L) position_.basic.tCells(collect);

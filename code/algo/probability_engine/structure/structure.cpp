@@ -2,12 +2,10 @@
 
 #include <algorithm>
 #include <bit>
-#include <cstddef>
-
 #include "core/algorithm/neighbors.h"
 #include "core/compiler.h"
 
-namespace mss {
+namespace mss::probability {
 
 struct Structure::Workspace {
     struct Build {
@@ -15,8 +13,8 @@ struct Structure::Workspace {
     } build;
 
     struct Update {
-        vector<std::uint8_t> selected;
-        vector<std::uint8_t> seenMarks;
+        vector<unsigned char> selected;
+        vector<unsigned char> seenMarks;
     } update;
 };
 
@@ -25,8 +23,8 @@ MSS_NOINLINE Structure::Workspace &Structure::getWorkspace() {
     return workspace;
 }
 
-void Structure::growFlags(vector<std::uint8_t> &flags, std::size_t count) {
-    const std::size_t previousSize = flags.size;
+void Structure::growFlags(vector<unsigned char> &flags, int count) {
+    const int previousSize = flags.size;
     if (count <= previousSize)
         return;
     flags.resize(count);
@@ -54,13 +52,13 @@ void Structure::Pool::clear() {
 
 Structure::ShapeId Structure::Pool::Shapes::intern(Shape shape, const BoxPool &boxPool, BoxPool::vector boxes) {
     U128Hasher hash;
-    hash.mix((std::uint64_t) boxes.count);
+    hash.mix(boxes.count);
     for (const vectorPool<CellId>::vector &box : boxPool.span(boxes))
-        hash.mix((std::uint64_t) box.count);
-    hash.mix((std::uint64_t) shape.constraints.count);
+        hash.mix(box.count);
+    hash.mix(shape.constraints.count);
     for (const Shape::Constraint &constraint : constraints.span(shape.constraints)) {
         hash.mix(constraint.sum);
-        hash.mix((std::uint64_t) constraint.boxIds.count);
+        hash.mix(constraint.boxIds.count);
         for (BoxId box : boxIds.span(constraint.boxIds))
             hash.mix(box);
     }
@@ -107,7 +105,7 @@ Structure::InstanceId Structure::buildInstance(CellId start, Result &result, con
     Workspace &workspace = getWorkspace();
     vector<CellId> &digits = workspace.build.digits;
     vector<Result::CellLocation> &locations = result.cellLoc;
-    std::uint8_t *adjacentH = result.adjacentH[0];
+    unsigned char *adjacentH = result.adjacentH[0];
     int *adjacentDigits = result.adjacentDigits[0];
     const ObservedBoard::CellState *states = board.cells[0];
     const Basic::Mark *marks = basic.marks[0];
@@ -122,7 +120,7 @@ Structure::InstanceId Structure::buildInstance(CellId start, Result &result, con
     // 左列占位 0、3、5，右列占位 2、4、7，被中心位隔断，所以两个列的常量看不出是一条边。
     auto validDirections = [&](CellId cell) {
         const auto [row, col] = board.pos(cell);
-        unsigned valid = 0xff;
+        unsigned int valid = 0xff;
         if (row == 0) valid &= ~0b00000111u;
         if (row + 1 == rows) valid &= ~0b11100000u;
         if (col == 0) valid &= ~0b00101001u;
@@ -135,7 +133,7 @@ Structure::InstanceId Structure::buildInstance(CellId start, Result &result, con
             return;
         locations.data[cell].instanceIndex = instanceIndex;
         int mask = 0;
-        for (unsigned bits = validDirections(cell); bits; bits &= bits - 1) {
+        for (unsigned int bits = validDirections(cell); bits; bits &= bits - 1) {
             const int direction = std::countr_zero(bits);
             const CellId digit = cell + offsets[direction];
             if (ObservedBoard().isNumber(states[digit])) {
@@ -155,11 +153,11 @@ Structure::InstanceId Structure::buildInstance(CellId start, Result &result, con
     Pool::BoxPool::vector instanceBoxes = instances.boxes.push_back();
     vectorPool<CellId>::vector constraintCells = instances.constraintCells.push_back();
     visitHidden(start);
-    for (std::size_t i = 0; i < digits.size; ++i) {
+    for (int i = 0; i < (int)digits.size; ++i) {
         const CellId digit = digits.data[i];
         int sum = ObservedBoard().numberValue(states[digit]);
-        unsigned hidden = 0;
-        for (unsigned bits = validDirections(digit); bits; bits &= bits - 1) {
+        unsigned int hidden = 0;
+        for (unsigned int bits = validDirections(digit); bits; bits &= bits - 1) {
             const int direction = std::countr_zero(bits);
             const CellId cell = digit + offsets[direction];
             const Basic::Mark mark = marks[cell];
@@ -176,7 +174,7 @@ Structure::InstanceId Structure::buildInstance(CellId start, Result &result, con
         // 数字格，掩码相等就是集合相同。
         // 同一 Box 的成员邻接的数字集合相同，任意一个数字的邻格里都包含它的全部成员，扫一遍就能
         // 收齐，不需要并查集。
-        const std::size_t begin = shapes.boxIds.data.size;
+        vectorPool<BoxId>::vector constraintBoxes = shapes.boxIds.push_back();
         while (hidden) {
             const int direction = std::countr_zero(hidden);
             hidden &= hidden - 1;
@@ -193,7 +191,7 @@ Structure::InstanceId Structure::buildInstance(CellId start, Result &result, con
                 instances.cells.push_back(members, cell);
                 locations.data[cell].box = box;
                 const int pattern = adjacentDigits[cell] << shifts[direction];
-                for (unsigned bits = hidden; bits; bits &= bits - 1) {
+                for (unsigned int bits = hidden; bits; bits &= bits - 1) {
                     const int other = std::countr_zero(bits);
                     const CellId neighbor = digit + offsets[other];
                     if ((adjacentDigits[neighbor] << shifts[other]) == pattern) {
@@ -206,7 +204,8 @@ Structure::InstanceId Structure::buildInstance(CellId start, Result &result, con
             }
             shapes.boxIds.push_back(shape.boxIds, box);
         }
-        shapes.constraints.push_back(shape.constraints, {sum, {begin, shapes.boxIds.data.size - begin}});
+        constraintBoxes.count = shapes.boxIds.data.size - constraintBoxes.offset;
+        shapes.constraints.push_back(shape.constraints, {sum, constraintBoxes});
         instances.constraintCells.push_back(constraintCells, digit);
     }
     digits.resize(0);
@@ -239,13 +238,13 @@ void Structure::setInstanceMasks(Result &result, const Pool &pool, InstanceId id
     const vectorPool<CellId>::vector *boxes = pool.instances.boxes.span(instance.boxes).begin();
     const CellId *digits = pool.instances.constraintCells.span(instance.constraintCells).begin();
     const int cols = result.adjacentH.cols();
-    std::uint8_t *adjacentH = result.adjacentH[0];
+    unsigned char *adjacentH = result.adjacentH[0];
     int *adjacentDigits = result.adjacentDigits[0];
     for (const Shape::Constraint &constraint : pool.shapes.constraints.span(shape.constraints)) {
         const CellId digit = *digits++;
         const int row = digit / cols;
         const int col = digit % cols;
-        std::uint8_t mask = 0;
+        unsigned char mask = 0;
         for (BoxId box : pool.shapes.boxIds.span(constraint.boxIds))
             for (CellId cell : pool.instances.cells.span(boxes[box])) {
                 const int deltaRow = cell / cols - row;
@@ -260,7 +259,7 @@ void Structure::setInstanceMasks(Result &result, const Pool &pool, InstanceId id
 void Structure::analyze(Result &result, const ObservedBoard::Result &board, const Basic::Result &basic, Pool &pool) {
     const int rows = board.cells.rows();
     const int cols = board.cells.cols();
-    const std::size_t cellCount = (std::size_t) rows * cols;
+    const int cellCount = rows * cols;
     result.instanceIds.resize(0);
     result.cellLoc.resize(cellCount);
     std::fill_n(result.cellLoc.data, cellCount, Result::CellLocation{});
@@ -282,8 +281,8 @@ Structure::Delta Structure::update(Result &result, const ObservedBoard::Result &
         return delta;
 
     Workspace &workspace = getWorkspace();
-    vector<std::uint8_t> &selected = workspace.update.selected;
-    vector<std::uint8_t> &seenMarks = workspace.update.seenMarks;
+    vector<unsigned char> &selected = workspace.update.selected;
+    vector<unsigned char> &seenMarks = workspace.update.seenMarks;
     const vector<Result::CellLocation> &locations = result.cellLoc;
     const Basic::Mark *finalMarks = basic.marks[0];
     const ObservedBoard::CellState *finalCells = board.cells[0];
@@ -350,9 +349,9 @@ Structure::Delta Structure::update(Result &result, const ObservedBoard::Result &
     for (const Delta::Change &change : pool.deltas.removed.span(delta.removed)) {
         selected.data[change.instanceIndex] = 0;
         const Instance previous = pool.instances.list.data[change.previous];
-        for (std::size_t i = 0; i < previous.boxes.count; ++i) {
+        for (int i = 0; i < (int)previous.boxes.count; ++i) {
             const vectorPool<CellId>::vector members = pool.instances.boxes.data.data[previous.boxes.offset + i];
-            for (std::size_t j = 0; j < members.count; ++j)
+            for (int j = 0; j < (int)members.count; ++j)
                 rebuild(pool.instances.cells.data.data[members.offset + j]);
         }
     }
@@ -368,7 +367,7 @@ Structure::Delta Structure::update(Result &result, const ObservedBoard::Result &
 void Structure::applyDelta(Result &result, const Delta &delta, const Pool &pool, bool reverse) {
     vector<InstanceId> &instanceIds = result.instanceIds;
     if (reverse) {
-        for (std::size_t i = 0; i < delta.added.count; ++i)
+        for (int i = 0; i < (int)delta.added.count; ++i)
             setLocations(result, pool, instanceIds.data[--instanceIds.size], -1);
         for (const Delta::Change &change : pool.deltas.removed.reverseSpan(delta.removed)) {
             const int tail = (int) instanceIds.size;
@@ -401,4 +400,4 @@ void Structure::applyDelta(Result &result, const Delta &delta, const Pool &pool,
     }
 }
 
-} // 命名空间 mss
+} // 命名空间 mss::probability

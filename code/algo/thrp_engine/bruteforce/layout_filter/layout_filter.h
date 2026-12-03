@@ -22,7 +22,7 @@ struct LayoutFilter {
     // 联合筛选只在 9×9 且预算非零时尝试，完成前只更新节点数。其余情况按固定的枚举顺序逐盘筛选。
     // 输入和回调借用至返回，回调中不能重入同 Words 的筛选。
     template <int Words> void select(const Board::Geometry<Words> &geometry, const BoardState<Words> &boardState, int spent,
-                                     const ObservedBoard::Result &board, const Basic::Result &basic, int minThrPPercent, unsigned long long jointMemoryBytes,
+                                     const probability::ObservedBoard::Result &board, const probability::Basic::Result &basic, int minThrPPercent, unsigned long long jointMemoryBytes,
                                      Result<Words> &result, const std::function<void(const LayoutStatistics &)> &progress = {});
 
   private:

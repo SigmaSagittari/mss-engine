@@ -8,8 +8,8 @@ namespace mss::winrate {
 // 按根候选或单个深层局面选择可点格，并计算保留招法的数字结局与初值。
 struct Selection {
     struct Candidate {
-        ObservedBoard::CellId cell;
-        Observe::Result observation;
+        probability::ObservedBoard::CellId cell;
+        probability::Observe::Result observation;
         int linkedClears; // 假设该格为安可带出的必安格数，linkedClearsKnown 为真时有效。
         bool linkedClearsKnown;
     };
@@ -30,7 +30,7 @@ struct Selection {
         };
 
         struct Move {
-            ObservedBoard::CellId cell;
+            probability::ObservedBoard::CellId cell;
             long double value, progressMultiplier;
             vectorPool<Outcome>::vector outcomes;
         };
@@ -44,40 +44,40 @@ struct Selection {
 
     // detected 为空时从普通候选筛选。coarse 为行优先的粗补偿，空时按原安全率筛选。
     void root(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
-              span<const ObservedBoard::CellId> detected, span<const long double> coarse, Candidates &result);
+              span<const probability::ObservedBoard::CellId> detected, span<const long double> coarse, Candidates &result);
     // 按指定格顺序取得观测，格号互异且可点。
     void requested(const Position::State &position, const Position::Pool &positions, const Position::ProbabilityResult &probability,
-                   span<const ObservedBoard::CellId> cells, Candidates &result);
+                   span<const probability::ObservedBoard::CellId> cells, Candidates &result);
     // 按候选原顺序估值。根概率来自 positions，分支概率追加到 children。
     void evaluateRoot(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
-                      const Candidates &candidates, Probability::Pool &children, Evaluation &result);
+                      const Candidates &candidates, probability::Probability::Pool &children, Evaluation &result);
     // 在一个子局面上依既有次序筛选、剪枝和估值，覆写 result。必安时只评一格。
     // 返回前恢复输入局面。保留后续展开使用的增量与概率切片。
     void deep(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
-              const Probability::Pool &probabilities, Probability::Pool &children, int width, Evaluation &result);
+              const probability::Probability::Pool &probabilities, probability::Probability::Pool &children, int width, Evaluation &result);
 
   private:
     struct Workspace;
     Workspace &getWorkspace();
     enum class Range { First, Second, Fallback };
-    bool offEdgeCandidate(const ObservedBoard::Result &board, ObservedBoard::CellId cell);
-    bool isDead(const Observe::Result &observation);
+    bool offEdgeCandidate(const probability::ObservedBoard::Result &board, probability::ObservedBoard::CellId cell);
+    bool isDead(const probability::Observe::Result &observation);
     bool interchangeable(const Position::State &position, const Position::ProbabilityResult &probability,
-                         const Probability::Pool &probabilities, ObservedBoard::CellId lhs, ObservedBoard::CellId rhs);
+                         const probability::Probability::Pool &probabilities, probability::ObservedBoard::CellId lhs, probability::ObservedBoard::CellId rhs);
     template <bool Root, typename Cell>
     void collect(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
-                 const Probability::Pool &probabilities, span<const ObservedBoard::CellId> detected,
+                 const probability::Probability::Pool &probabilities, span<const probability::ObservedBoard::CellId> detected,
                  span<const long double> coarse, vector<Cell> &cells, long long &nodes);
     template <typename Cell, typename FrontierCell>
     int condition(Position::State &position, Position::Pool &positions, Candidate &candidate,
                   span<Cell> following, Range lastRange, int knownSafe, const vector<FrontierCell> &frontier,
-                  Probability::Pool &children, vector<ObservedBoard::Delta::Change> &changes);
+                  probability::Probability::Pool &children, vector<probability::ObservedBoard::Delta::Change> &changes);
     template <typename FrontierCell>
     void frontier(const Position::State &position, const Position::ProbabilityResult &probability,
-                  const Probability::Pool &probabilities, vector<FrontierCell> &cells, int &knownSafe);
+                  const probability::Probability::Pool &probabilities, vector<FrontierCell> &cells, int &knownSafe);
     bool evaluate(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
-                  const Candidate &candidate, bool prune, long double floor, Probability::Pool &children,
-                  vector<ObservedBoard::Delta::Change> &changes, vector<long double> &lowest, Evaluation &result);
+                  const Candidate &candidate, bool prune, long double floor, probability::Probability::Pool &children,
+                  vector<probability::ObservedBoard::Delta::Change> &changes, vector<long double> &lowest, Evaluation &result);
 };
 
 } // 命名空间 mss::winrate

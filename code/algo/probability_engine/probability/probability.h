@@ -1,18 +1,15 @@
 #pragma once
 
-#include <cstddef>
-
 #include "algo/probability_engine/basic/basic.h"
 #include "algo/probability_engine/observed_board/observed_board.h"
 #include "algo/probability_engine/shape_solver/shape_solver.h"
 #include "algo/probability_engine/structure/structure.h"
+#include "core/algorithm/poly.h"
 #include "core/datastructure/grid.h"
 #include "core/datastructure/vector.h"
 #include "core/datastructure/vector_pool.h"
 
-namespace mss {
-
-struct Poly;
+namespace mss::probability {
 
 struct Probability {
     struct Pool;
@@ -76,8 +73,16 @@ struct Probability {
 
   private:
     struct Workspace;
-    friend struct PolyProductTree;
     Workspace &getWorkspace();
+    template <typename Node>
+    Poly multiplyFrontiers(const vector<Poly> &factors, vector<Node> &nodes, vectorPool<long double> &values);
+    template <typename Node, typename Callback>
+    void forEachOutside(const vector<Poly> &factors, const vector<Node> &nodes, vectorPool<long double> &values,
+                        vector<Node> &outside, const Callback &callback);
+    template <typename Node>
+    Poly productAt(int index, const vector<Poly> &factors, const vector<Node> &nodes, const vectorPool<long double> &values);
+    template <typename Node, typename Factors>
+    void multiplyProduct(Node &product, vectorPool<long double> &values, const Factors &factors);
     bool collectFrontiers(const vector<ShapeSolver::DistributionId> &distributionIds, const ShapeSolver::DistributionPool &distributions, vector<Poly> &frontiers, int &tSum);
     long double countWeightedWays(const Poly &polynomial, int totalMines, int freeCells);
     long double limitProbability(long double probability);
@@ -86,10 +91,10 @@ struct Probability {
 template <typename Callback>
 void Probability::BoxResult::frontierCells(const Pool &probabilities, const Structure::Result &structure, Callback &&callback) const {
     const Structure::Pool::Instances &instances = probabilities.distributions.shapes.instances;
-    for (std::size_t i = 0; i < instanceBoxes.count; ++i) {
+    for (int i = 0; i < (int)instanceBoxes.count; ++i) {
         const vectorPool<long double>::vector boxes = probabilities.instanceBoxes.span(instanceBoxes)[i];
         const Structure::Instance &instance = instances.list[structure.instanceIds[i]];
-        for (std::size_t box = 0; box < boxes.count; ++box) {
+        for (int box = 0; box < (int)boxes.count; ++box) {
             const vectorPool<Structure::CellId>::vector cells = instances.boxes.span(instance.boxes)[box];
             const long double probability = Probability().limitProbability(probabilities.boxProbabilities.span(boxes)[box]);
             for (Structure::CellId cell : instances.cells.span(cells))
@@ -98,4 +103,4 @@ void Probability::BoxResult::frontierCells(const Pool &probabilities, const Stru
     }
 }
 
-} // 命名空间 mss
+} // 命名空间 mss::probability

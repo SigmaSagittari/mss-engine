@@ -32,8 +32,8 @@ struct LayoutFilter::Constraints {
     };
 
     // geometry 和 basic 对应同一有解 board，结果拥有方程、变量顺序和揭示数字。
-    template <int Words> Result<Words> build(const Board::Geometry<Words> &geometry, const ObservedBoard::Result &board,
-                                            const Basic::Result &basic);
+    template <int Words> Result<Words> build(const Board::Geometry<Words> &geometry, const probability::ObservedBoard::Result &board,
+                                            const probability::Basic::Result &basic);
     // layouts 全部满足 constraints。按 cells 的变量顺序及先空后雷的分支顺序原地排序，不改变每张雷图的余击或 3BV。
     template <int Words> void sort(const Result<Words> &constraints, vector<Layout<Words>> &layouts);
 
@@ -525,18 +525,18 @@ template <int Words> MSS_NOINLINE LayoutFilter::Workspace<Words> &LayoutFilter::
 }
 
 template <int Words>
-LayoutFilter::Constraints::Result<Words> LayoutFilter::Constraints::build(const Board::Geometry<Words> &geometry, const ObservedBoard::Result &board,
-        const Basic::Result &basic) {
+LayoutFilter::Constraints::Result<Words> LayoutFilter::Constraints::build(const Board::Geometry<Words> &geometry, const probability::ObservedBoard::Result &board,
+        const probability::Basic::Result &basic) {
     const int n = geometry.board.cells;
     Result<Words> result;
     result.digits.resize(n);
     int degree[Words * 64]{};
     for (int cell = 0; cell < n; ++cell) {
-        const Basic::Mark mark = basic.marks[0][cell];
-        const ObservedBoard::CellState state = board.cells[0][cell];
-        result.digits[cell] = ObservedBoard().isNumber(state) ? ObservedBoard().numberValue(state) : unrevealedDigit;
-        if (mark == Basic::Mark::F) result.fixedMines.set(cell);
-        if (mark == Basic::Mark::H || mark == Basic::Mark::T) {
+        const probability::Basic::Mark mark = basic.marks[0][cell];
+        const probability::ObservedBoard::CellState state = board.cells[0][cell];
+        result.digits[cell] = probability::ObservedBoard().isNumber(state) ? probability::ObservedBoard().numberValue(state) : unrevealedDigit;
+        if (mark == probability::Basic::Mark::F) result.fixedMines.set(cell);
+        if (mark == probability::Basic::Mark::H || mark == probability::Basic::Mark::T) {
             result.unknown.set(cell);
             result.cells.push_back(cell);
         }
@@ -1638,7 +1638,7 @@ void LayoutFilter::Enumeration<Words>::enumerate(const typename Constraints::Res
 
 template <int Words>
 void LayoutFilter::select(const Board::Geometry<Words> &geometry, const BoardState<Words> &boardState, int spent,
-        const ObservedBoard::Result &observed, const Basic::Result &basic, int minThrPPercent, unsigned long long jointMemoryBytes,
+        const probability::ObservedBoard::Result &observed, const probability::Basic::Result &basic, int minThrPPercent, unsigned long long jointMemoryBytes,
         Result<Words> &result, const std::function<void(const LayoutStatistics &)> &progress) {
     const Board &board = geometry.board;
     vector<Layout<Words>> &matches = result.layouts;
@@ -1666,10 +1666,10 @@ void LayoutFilter::select(const Board::Geometry<Words> &geometry, const BoardSta
 }
 
 template void LayoutFilter::select<2>(const Board::Geometry<2> &, const BoardState<2> &, int,
-    const ObservedBoard::Result &, const Basic::Result &, int, unsigned long long, Result<2> &, const std::function<void(const LayoutStatistics &)> &);
+    const probability::ObservedBoard::Result &, const probability::Basic::Result &, int, unsigned long long, Result<2> &, const std::function<void(const LayoutStatistics &)> &);
 template void LayoutFilter::select<4>(const Board::Geometry<4> &, const BoardState<4> &, int,
-    const ObservedBoard::Result &, const Basic::Result &, int, unsigned long long, Result<4> &, const std::function<void(const LayoutStatistics &)> &);
+    const probability::ObservedBoard::Result &, const probability::Basic::Result &, int, unsigned long long, Result<4> &, const std::function<void(const LayoutStatistics &)> &);
 template void LayoutFilter::select<8>(const Board::Geometry<8> &, const BoardState<8> &, int,
-    const ObservedBoard::Result &, const Basic::Result &, int, unsigned long long, Result<8> &, const std::function<void(const LayoutStatistics &)> &);
+    const probability::ObservedBoard::Result &, const probability::Basic::Result &, int, unsigned long long, Result<8> &, const std::function<void(const LayoutStatistics &)> &);
 
 } // 命名空间 mss::thrp

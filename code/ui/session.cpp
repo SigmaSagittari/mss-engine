@@ -48,22 +48,22 @@ struct Session::Analysis {
     Position::Pool positions;
     Position::CheckedResult checked;
 
-    Analysis(int id, const Position::Config &config, const ObservedBoard::Result &board)
+    Analysis(int id, const Position::Config &config, const probability::ObservedBoard::Result &board)
         : id(id), checked(Position().analyzeChecked(board, positions, config, positions.probabilities)) {}
-    bool matches(const ObservedBoard::Result &board, const Position::Config &config) const {
-        const ShapeSolver::Config &cachedConfig = checked.state.config().shapeSolver;
-        const ShapeSolver::Config &requested = config.shapeSolver;
+    bool matches(const probability::ObservedBoard::Result &board, const Position::Config &config) const {
+        const probability::ShapeSolver::Config &cachedConfig = checked.state.config().shapeSolver;
+        const probability::ShapeSolver::Config &requested = config.shapeSolver;
         if (cachedConfig.order != requested.order) return false;
-        const ObservedBoard::Result &cached = checked.state.board;
+        const probability::ObservedBoard::Result &cached = checked.state.board;
         const int rows = board.cells.rows(), cols = board.cells.cols();
         return cached.totalMines == board.totalMines && cached.cells.rows() == rows && cached.cells.cols() == cols
             && std::equal(board.cells[0], board.cells[0] + rows * cols, cached.cells[0]);
     }
 
-    long double mineProbability(ObservedBoard::CellId cell) {
+    long double mineProbability(probability::ObservedBoard::CellId cell) {
         Position::State &position = checked.state;
         const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
-        return Probability().mineProbability(probability.boxes, positions.probabilities, cell, position.board, position.basic, position.structure);
+        return probability::Probability().mineProbability(probability.boxes, positions.probabilities, cell, position.board, position.basic, position.structure);
     }
 };
 
@@ -74,7 +74,7 @@ struct Session::SearchTask {
     const long long nodeLimit;
     const long double layouts;
 
-    SearchTask(std::unique_ptr<Analysis> &source, const Config &settings, const vector<ObservedBoard::CellId> &targets)
+    SearchTask(std::unique_ptr<Analysis> &source, const Config &settings, const vector<probability::ObservedBoard::CellId> &targets)
         : analysis(source.release()), nodeLimit(settings.searchNodeLimit), layouts(analysis->checked.totalWays) {
         WinRate().start(analysis->checked.state, analysis->positions, settings.winRate, targets, pool, result);
     }
@@ -218,17 +218,17 @@ std::string Session::formFieldText(const std::vector<FormField> &fields, const s
     return "";
 }
 
-std::string Session::encodeBoardCells(const ObservedBoard::Result &board) const {
+std::string Session::encodeBoardCells(const probability::ObservedBoard::Result &board) const {
     std::string cells;
     cells.reserve(board.cells.rows() * board.cells.cols());
     for (int row = 0; row < board.cells.rows(); ++row)
         for (int col = 0; col < board.cells.cols(); ++col) {
-            const ObservedBoard::CellState state = board.cells[row][col];
-            if (state < ObservedBoard::CellState::Hidden)
+            const probability::ObservedBoard::CellState state = board.cells[row][col];
+            if (state < probability::ObservedBoard::CellState::Hidden)
                 cells.push_back((char)('0' + (int)state));
-            else if (state == ObservedBoard::CellState::ForcedMine)
+            else if (state == probability::ObservedBoard::CellState::ForcedMine)
                 cells.push_back('M');
-            else if (state == ObservedBoard::CellState::ForcedSafe)
+            else if (state == probability::ObservedBoard::CellState::ForcedSafe)
                 cells.push_back('S');
             else
                 cells.push_back('?');
@@ -251,11 +251,11 @@ std::string Session::error(Error code) const {
 
 bool Session::parsePositionConfig(const std::vector<FormField> &fields, Position::Config &config) {
     const std::string name = formFieldText(fields, "algo");
-    ShapeSolverConfig::Order algo;
+    probability::ShapeSolver::Config::Order algo;
     if (name == "auto")
-        algo = ShapeSolverConfig::Order::Auto;
+        algo = probability::ShapeSolver::Config::Order::Auto;
     else if (name == "autoSA")
-        algo = ShapeSolverConfig::Order::AutoSA;
+        algo = probability::ShapeSolver::Config::Order::AutoSA;
     else
         return false;
     config.shapeSolver.order = algo;
@@ -325,15 +325,15 @@ bool Session::parseBoard(const std::vector<FormField> &fields, int &rows, int &c
     return true;
 }
 
-ObservedBoard::Result Session::decodeBoardCells(int rows, int cols, int mines, const std::string &encodedCells) const {
-    ObservedBoard::Result board(rows, cols, mines);
+probability::ObservedBoard::Result Session::decodeBoardCells(int rows, int cols, int mines, const std::string &encodedCells) const {
+    probability::ObservedBoard::Result board(rows, cols, mines);
     for (int cell = 0; cell < rows * cols; ++cell) {
         if (encodedCells[cell] >= '0' && encodedCells[cell] <= '8')
-            board.cells[cell / cols][cell % cols] = (ObservedBoard::CellState)(encodedCells[cell] - '0');
+            board.cells[cell / cols][cell % cols] = (probability::ObservedBoard::CellState)(encodedCells[cell] - '0');
         else if (encodedCells[cell] == 'M')
-            board.cells[cell / cols][cell % cols] = ObservedBoard::CellState::ForcedMine;
+            board.cells[cell / cols][cell % cols] = probability::ObservedBoard::CellState::ForcedMine;
         else if (encodedCells[cell] == 'S')
-            board.cells[cell / cols][cell % cols] = ObservedBoard::CellState::ForcedSafe;
+            board.cells[cell / cols][cell % cols] = probability::ObservedBoard::CellState::ForcedSafe;
     }
     return board;
 }
@@ -369,7 +369,7 @@ bool Session::createAnalysis(const std::vector<FormField> &fields, std::unique_p
     std::string cells;
     if (!parseBoard(fields, rows, cols, mines, cells, response))
         return false;
-    const ObservedBoard::Result board = decodeBoardCells(rows, cols, mines, cells);
+    const probability::ObservedBoard::Result board = decodeBoardCells(rows, cols, mines, cells);
     if (reuseThrP && thrpAnalysis_ && thrpAnalysis_->matches(board, config))
         analysis.reset(thrpAnalysis_.release());
     else
@@ -391,14 +391,14 @@ std::string Session::candidateCountJson(long double layoutCount) const {
     return quoteJsonString(count.str());
 }
 
-void Session::writeProbabilitiesJson(std::ostream &responseJson, const Position::State &position, const Probability::BoxResult &boxes, const Probability::Pool &probabilities) const {
-    const ObservedBoard::Result &board = position.board;
+void Session::writeProbabilitiesJson(std::ostream &responseJson, const Position::State &position, const probability::Probability::BoxResult &boxes, const probability::Probability::Pool &probabilities) const {
+    const probability::ObservedBoard::Result &board = position.board;
     responseJson << std::setprecision(18) << ",\"probabilities\":[";
     for (int row = 0; row < board.cells.rows(); ++row)
         for (int col = 0; col < board.cells.cols(); ++col) {
             if (row != 0 || col != 0)
                 responseJson << ',';
-            responseJson << Probability().mineProbability(boxes, probabilities, board.id(row, col), board, position.basic, position.structure);
+            responseJson << probability::Probability().mineProbability(boxes, probabilities, board.id(row, col), board, position.basic, position.structure);
         }
     responseJson << ']';
 }
@@ -447,16 +447,16 @@ std::string Session::analyze(const std::vector<FormField> &fields) {
     const std::string cellText = formFieldText(fields, "cell");
     if (!cellText.empty()) {
         int cell;
-        const ObservedBoard::Result &board = position.board;
+        const probability::ObservedBoard::Result &board = position.board;
         if (!parseInteger(cellText, cell) || cell < 0 || cell >= board.cells.rows() * board.cells.cols())
             return error(Error::CellIndex);
-        const ObservedBoard::CellState state = board.cells[cell / board.cells.cols()][cell % board.cells.cols()];
-        const long double mine = Probability().mineProbability(probability.boxes, positions.probabilities, cell, board, position.basic, position.structure);
+        const probability::ObservedBoard::CellState state = board.cells[cell / board.cells.cols()][cell % board.cells.cols()];
+        const long double mine = probability::Probability().mineProbability(probability.boxes, positions.probabilities, cell, board, position.basic, position.structure);
         result << std::setprecision(18) << ",\"probability\":" << mine;
-        if (state < ObservedBoard::CellState::Hidden || state == ObservedBoard::CellState::ForcedMine) {
+        if (state < probability::ObservedBoard::CellState::Hidden || state == probability::ObservedBoard::CellState::ForcedMine) {
             result << ",\"observe\":null";
         } else {
-            Observe::Result observed;
+            probability::Observe::Result observed;
             Position().observe(position, probability, positions.probabilities, cell, observed);
             // 保留概率精度；前端只省略原值为 0 的结局，不能按六位小数舍入后的值筛选。
             result << std::setprecision(18) << ",\"observe\":[";
@@ -468,7 +468,7 @@ std::string Session::analyze(const std::vector<FormField> &fields) {
             result << ']';
         }
         if (formFieldText(fields, "risk") == "true") {
-            if (state != ObservedBoard::CellState::Hidden || mine == 0.0L) result << ",\"longTermRisk\":null";
+            if (state != probability::ObservedBoard::CellState::Hidden || mine == 0.0L) result << ",\"longTermRisk\":null";
             else {
                 int prefix, eventLimit;
                 if (!parseRisk(fields, prefix, eventLimit, response)) return response;
@@ -542,7 +542,7 @@ std::string Session::analyzeThrP(const std::string &body, const std::function<vo
     else if (!scoreTable.empty() && scoreTable != "exponential") return error(Error::ThrPScoreTable);
     const ThrP::Config config{(unsigned long long)candidateLimit, stopAfterProof,
         {{scoring, minThrPPercent}, frontierBytes, (unsigned long long)domLimit}, ThrP::Config::Fallback::JavaSafeEff};
-    const ObservedBoard::Result board = decodeBoardCells(rows, cols, mines, cells);
+    const probability::ObservedBoard::Result board = decodeBoardCells(rows, cols, mines, cells);
     Analysis *root = analysis_.get();
     if (!root || !root->matches(board, positionConfig)) {
         if (!thrpAnalysis_ || !thrpAnalysis_->matches(board, positionConfig))
@@ -791,7 +791,7 @@ std::string Session::playUntilNoSafe(const std::vector<FormField> &fields) {
     std::string cells;
     if (!parseBoard(fields, rows, cols, totalMines, cells, response))
         return response;
-    ObservedBoard::Result board = decodeBoardCells(rows, cols, totalMines, cells);
+    probability::ObservedBoard::Result board = decodeBoardCells(rows, cols, totalMines, cells);
     Position::Config config = config_.position;
     if (!parsePositionConfig(fields, config))
         return error(Error::SolverOrder);
@@ -799,19 +799,19 @@ std::string Session::playUntilNoSafe(const std::vector<FormField> &fields) {
     Grid<char> grid;
     const Error minefield = decodeMinefield(mines, rows, cols, board.totalMines, grid);
     if (minefield != Error::None) return error(minefield);
-    Game game(grid, ObservedBoard::Result(rows, cols, totalMines), config);
-    vector<ObservedBoard::CellId> revealed;
+    Game game(grid, probability::ObservedBoard::Result(rows, cols, totalMines), config);
+    vector<probability::ObservedBoard::CellId> revealed;
     for (int row = 0; row < rows; ++row)
         for (int col = 0; col < cols; ++col) {
-            const ObservedBoard::CellState state = board.cells[row][col];
-            if (state == ObservedBoard::CellState::Hidden) continue;
-            if (!ObservedBoard().isNumber(state) || ObservedBoard().numberValue(state) != game.number(col, row))
+            const probability::ObservedBoard::CellState state = board.cells[row][col];
+            if (state == probability::ObservedBoard::CellState::Hidden) continue;
+            if (!probability::ObservedBoard().isNumber(state) || probability::ObservedBoard().numberValue(state) != game.number(col, row))
                 return error(Error::BoardMismatch);
             revealed.push_back(board.id(row, col));
         }
     game.play(revealed.data, (int)revealed.size);
     game.playUntilNoSafe();
-    const ObservedBoard::Result &played = game.position().board;
+    const probability::ObservedBoard::Result &played = game.position().board;
     std::ostringstream result;
     result << "{\"ok\":true,\"rows\":" << rows << ",\"cols\":" << cols << ",\"mines\":" << totalMines << ",\"minefield\":" << quoteJsonString(mines) << ",\"cells\":" << quoteJsonString(encodeBoardCells(played)) << ",\"lost\":" << (game.state() == Game::State::Lost ? "true" : "false") << ",\"won\":" << (game.state() == Game::State::Won ? "true" : "false");
     const bool includeProbabilities = formFieldText(fields, "includeProbabilities") == "true";
@@ -836,7 +836,7 @@ bool Session::startSearch(const std::string &body, std::string &response) {
     const std::vector<FormField> fields = parseForm(body);
     std::unique_ptr<Analysis> analysis;
     if (!createAnalysis(fields, analysis, response)) return false;
-    vector<ObservedBoard::CellId> targets;
+    vector<probability::ObservedBoard::CellId> targets;
     const std::string cells = formFieldText(fields, "cells");
     if (!parseCandidates(fields, cells, targets)) {
         response = error(Error::CellIndex);

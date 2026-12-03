@@ -6,7 +6,7 @@
 #include "core/datastructure/vector.h"
 #include "core/datastructure/vector_pool.h"
 
-namespace mss {
+namespace mss::probability {
 
 struct LogicComponent {
     struct Result {
@@ -39,4 +39,4 @@ struct LogicComponent {
     Workspace &getWorkspace();
 };
 
-} // 命名空间 mss
+} // 命名空间 mss::probability
