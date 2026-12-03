@@ -286,6 +286,9 @@
     <ClInclude Include="..\code\core\datastructure\hash.h">
       <Filter>core\datastructure</Filter>
     </ClInclude>
+    <ClInclude Include="..\code\core\datastructure\optional.h">
+      <Filter>core\datastructure</Filter>
+    </ClInclude>
     <ClInclude Include="..\code\core\datastructure\span.h">
       <Filter>core\datastructure</Filter>
     </ClInclude>

@@ -24,6 +24,7 @@
 ## 内存、视图与回调
 
 - 禁用 `std::optional` 与 `std::span`。
+- 仅在 `Config` 中需要表达可选子配置时，允许使用 `core/datastructure/optional.h` 提供的 `mss::optional<T>`（空时为 `nullptr`，有值时独占副本）；严禁用于热路径、`Result`、`Pool` 或 `Workspace`。
 - 项目自带的 `mss::span` 仅可用作短命的同步视图（局部变量、函数参数或由池覆盖生命期的即时返回值），禁止存为 `Config`、`Result` 或任何长寿命对象的成员。
 - 需要持久化保存变长切片时，统一使用 `vectorPool<T>::vector`（保存 offset 与 count，扩容不失效）；传递完整容器时优先使用容器引用（如 `const vector<T> &`）。
 - 对外头文件不暴露内部容器的槽位裸指针，也不在对外结构体中保存无所有权的裸指针。
