@@ -7,9 +7,10 @@
 namespace mss::UI {
 
 Config::Config(bool parallel)
-    : position{{ShapeSolverConfig::Order::Auto}},
-      anytime{-1, {6, 3, 1}},
-      fiftyFifty{100, 15, 100, 1}, brute{1000, {false, parallel ? 5 : 1}} {}
+    : position{{ShapeSolverConfig::Order::Auto}}, searchNodeLimit(-1) {
+    winRate.anytime = winrate::AnytimeSearch::Config{6, 3, 1, 100, winrate::AnytimeSearch::Config::Risk{100, 15}, {}};
+    winRate.exact = winrate::BruteForce::Config{1000, parallel ? 5 : 1, winrate::BruteForce::Config::RootMode::Best};
+}
 
 #ifndef __EMSCRIPTEN__
 void run(bool openBrowser) {

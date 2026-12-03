@@ -1,41 +1,32 @@
 #pragma once
 
-#include "algo/probability_engine/basic/basic.h"
-#include "algo/probability_engine/logic_component/logic_component.h"
-#include "algo/probability_engine/observed_board/observed_board.h"
-#include "algo/probability_engine/structure/structure.h"
-#include "algo/winrate_engine/bruteforce/bruteforce_type.h"
-#include "algo/winrate_engine/result_type.h"
-#include "core/datastructure/vector.h"
+#include "algo/winrate_engine/bruteforce/bruteforce_multimask.h"
+#include "algo/winrate_engine/bruteforce/bruteforce_normal.h"
+#include "game/position.h"
 
-namespace mss {
+namespace mss::winrate {
 
-// 精确枚举残局：把与观测一致的完整雷位布局逐个展开，按“最优后续还能赢的布局占比”给首步打分。
-// 只适用于布局数可控的残局；调用方负责用候选阈值限制规模。
+// 只有合法布局数低于配置上限时，才枚举布局并交给精确后端。
 struct BruteForce {
-    using Config = BruteForceType::Config;
-    using Result = SuggestResult;
+    struct Config {
+        enum class RootMode { Best, All };
 
-    // 块来自同一盘面且互不重叠，切片来自 componentPool，实例 ID 指向 shapes.instances.list。
-    // mines 是这些块的剩余总雷数，要求至少有一个合法布局。评分是最优后续能赢的布局占比。
-    // checkAllMoves 为真时返回全部候选，否则只保留最佳首招。
-    void solve(const ObservedBoard::Result &board, const Basic::Result &basic,
-               const vector<LogicComponent::Result::Component> &components, const LogicComponent::Pool &componentPool,
-               const Structure::Pool &shapes, int mines, const Config &config, Result &result);
+        int layoutLimit; // 正数，严格小于该值才接管。
+        int threads; // 原生并行的线程上限，含调用线程。
+        RootMode rootMode; // 自动选招时的评分范围，指定格沿用全算再筛。
+    };
+
+    // requested 为空按配置求解，否则交付指定格的分数，后续仍可全盘选招。
+    // 返回是否接管。无论哪条路径都覆写 result。
+    bool solve(Position::State &position, Position::Pool &positions, span<const ObservedBoard::CellId> requested,
+               const Config &config, BruteForceType::Result &result);
 
   private:
-    struct Build;
     struct Workspace;
     Workspace &getWorkspace();
-    void writeConfig(BruteForceType::Session &session, Build &build, bool writeConfigs);
-    void enumerateTCells(BruteForceType::Session &session, Build &build, int start, int remaining, bool writeConfigs);
-    void enumerateBoxCells(BruteForceType::Session &session, Build &build, const Structure::Pool::Instances &instances, int instanceIndex, int assignmentStart, int box, int cellStart, int remaining, int instanceMines, int usedMines, bool writeConfigs);
-    void enumerateInstances(BruteForceType::Session &session, Build &build, const Structure::Pool::Instances &instances, int instanceIndex, int usedMines, bool writeConfigs);
-    void writeResult(const BruteForceType::Result &raw, int count, Result &result);
-    void buildSession(BruteForceType::Session &session, Build &build, const ObservedBoard::Result &board, const Basic::Result &basic,
-                      const vector<LogicComponent::Result::Component> &components, const LogicComponent::Pool &componentPool,
-                      const Structure::Pool &shapes);
-    void runBackend(const BruteForceType::Session &session, const BruteForceType::Config &config, BruteForceType::Result &result);
+    template <typename Assignments>
+    int enumerate(const Structure::Pool::Instances &instances, const Assignments &assignments,
+                  const vector<int> &candidateAt, const vector<int> &freeCells, vector<int> &placed, BruteForceType::Layouts &layouts);
 };
 
-} // 命名空间 mss
+} // 命名空间 mss::winrate

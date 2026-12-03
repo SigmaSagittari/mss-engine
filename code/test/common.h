@@ -3,7 +3,7 @@
 #include <chrono>
 #include <utility>
 
-#include "algo/winrate_engine/move_policy.h"
+#include "algo/winrate_engine/winrate.h"
 #include "core/algorithm/rng.h"
 #include "core/assert.h"
 #include "game/game.h"
@@ -21,9 +21,10 @@ struct Config {
 // 开局空盘和每次 play 后调用 callback(const Game &)，包括终局。引用只在回调中有效。
 // 局数和时限在两局之间检查，返回从构造首局到最后一局结束的实际秒数。
 template <typename Callback>
-long double runGames(const Config &config, const mss::MovePolicy::Config &policyConfig, Callback &&callback) {
+long double runGames(const Config &config, const mss::WinRate::Config &policyConfig, Callback &&callback) {
     using Clock = std::chrono::steady_clock;
-    mss::Suggest::Pool suggestions;
+    mss::WinRate::Pool pool;
+    mss::vector<mss::ObservedBoard::CellId> recommendations;
     mss::Random random(config.seed.lo, config.seed.hi);
     const mss::ObservedBoard::CellId first = config.cols - 1;
     const Clock::time_point start = Clock::now();
@@ -35,12 +36,14 @@ long double runGames(const Config &config, const mss::MovePolicy::Config &policy
         for (;;) {
             callback(std::as_const(game));
             if (game.state() != mss::Game::State::Running) break;
-            const mss::SuggestResult result = mss::MovePolicy().suggest(game.position(), game.positions(), policyConfig, suggestions, true);
-            mss::assert_(result.suggest.size != 0, "整局测试没有可点的建议格");
-            game.play(result.suggest.data, (int) result.suggest.size);
+            mss::WinRate().recommendCached(game.position(), game.positions(), policyConfig, pool, recommendations);
+            mss::assert_(recommendations.size != 0, "整局测试没有可点的建议格");
+            game.play(recommendations.data, recommendations.size);
         }
     }
-    return std::chrono::duration<long double>(Clock::now() - start).count();
+    const long double elapsed = std::chrono::duration<long double>(Clock::now() - start).count();
+    pool.clear(game.positions());
+    return elapsed;
 }
 
 } // 命名空间 test

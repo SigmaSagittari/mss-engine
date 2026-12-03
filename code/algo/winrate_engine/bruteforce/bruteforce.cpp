@@ -1,38 +1,26 @@
 #include "algo/winrate_engine/bruteforce/bruteforce.h"
 
 #include <algorithm>
-#include <cstddef>
 
 #include "algo/probability_engine/shape_solver/dfs_solver.h"
-#include "algo/winrate_engine/bruteforce/bruteforce_multimask.h"
-#include "algo/winrate_engine/bruteforce/bruteforce_normal.h"
 #include "core/algorithm/neighbors.h"
 #include "core/algorithm/rng.h"
 #include "core/compiler.h"
 #include "core/datastructure/bit_mask.h"
 
-namespace mss {
+namespace mss::winrate {
 
-// 构建过程复用的临时数组；每次构建覆写有效范围，Session 不借用它们。
-struct BruteForce::Build {
-    vector<Structure::InstanceId> instanceIds;
-    vector<ObservedBoard::CellId> candidateCells;
-    vector<int> candidateAt; // 棋盘 CellId → 候选下标，-1 表示不在本次候选里。
-    vector<BruteForceType::CandidateId> tCells; // 待分配雷数的非前沿格。
-    vector<BruteForceType::CandidateId> placed; // 当前正在拼接的完整雷盘中的雷位。
-    // 与 instanceIds 对齐，记录各实例的 Box 赋值起点、数量和连续赋值。
-    vector<int> assignmentOffsets;
-    vector<int> assignmentCounts;
-    vector<char> assignments;
-};
-
-// Session 由 solve 局部持有并显式传给后端；数组借用本线程工作区，仅在本次 solve 内有效。
 struct BruteForce::Workspace {
-    Build buildStorage;
-    vector<BruteForceType::Session::Candidate> candidates;
-    vector<BruteForceType::CandidateId> links;
-    Grid<BruteForceType::CandidateId> mineCandidateIds;
-    vector<std::uint64_t> configHashes;
+    struct Assignments {
+        vector<Structure::InstanceId> instances;
+        vector<int> offsets, counts;
+        vector<char> values;
+    };
+
+    Assignments assignments;
+    vector<ObservedBoard::CellId> candidateCells;
+    vector<int> candidateAt, tCells, placed;
+    BruteForceType::Layouts layouts;
 };
 
 MSS_NOINLINE BruteForce::Workspace &BruteForce::getWorkspace() {
@@ -40,179 +28,175 @@ MSS_NOINLINE BruteForce::Workspace &BruteForce::getWorkspace() {
     return workspace;
 }
 
-void BruteForce::writeConfig(BruteForceType::Session &session, Build &build, bool writeConfigs) {
-    if (writeConfigs)
-        for (int i = 0; i < session.minesPerConfig; ++i)
-            session.mineCandidateIds[session.possibilityCount][i] = build.placed.data[i];
-    ++session.possibilityCount;
-}
-
-void BruteForce::enumerateTCells(BruteForceType::Session &session, Build &build, int start, int remaining, bool writeConfigs) {
-    if (remaining == 0) {
-        writeConfig(session, build, writeConfigs);
-        return;
-    }
-    for (int i = start; i <= (int)build.tCells.size - remaining; ++i) {
-        build.placed.push_back(build.tCells.data[i]);
-        enumerateTCells(session, build, i + 1, remaining - 1, writeConfigs);
-        build.placed.size -= 1;
-    }
-}
-
-
-void BruteForce::enumerateBoxCells(BruteForceType::Session &session, Build &build, const Structure::Pool::Instances &instances, int instanceIndex, int assignmentStart, int box, int cellStart, int remaining, int instanceMines, int usedMines, bool writeConfigs) {
-    const Structure::Instance &instance = instances.list.data[build.instanceIds.data[instanceIndex]];
-    const int boxCount = (int)instance.boxes.count;
-    if (remaining == 0) {
-        if (box + 1 == boxCount) {
-            enumerateInstances(session, build, instances, instanceIndex + 1, usedMines + instanceMines, writeConfigs);
+template <typename Assignments>
+int BruteForce::enumerate(const Structure::Pool::Instances &instances, const Assignments &assignments,
+                          const vector<int> &candidateAt, const vector<int> &freeCells, vector<int> &placed, BruteForceType::Layouts &layouts) {
+    const int mines = layouts.minesPerLayout;
+    vector<int> &mineCandidates = layouts.mineCandidates;
+    placed.resize(0);
+    mineCandidates.resize(0);
+    int count = 0;
+    auto placeFree = [&]<typename Place>(const Place &self, int start, int remaining) -> void {
+        if (remaining == 0) {
+            if (mines != 0) {
+                const long long first = mineCandidates.size;
+                mineCandidates.resize(first + mines);
+                std::copy_n(placed.data, mines, mineCandidates.data + first);
+            }
+            ++count;
             return;
         }
-        enumerateBoxCells(session, build, instances, instanceIndex, assignmentStart, box + 1, 0, build.assignments.data[assignmentStart + box + 1], instanceMines, usedMines, writeConfigs);
-        return;
-    }
-    const vectorPool<Structure::CellId>::vector cells = instances.boxes.data.data[instance.boxes.offset + box];
-    const int cellCount = (int)cells.count;
-    for (int i = cellStart; i <= cellCount - remaining; ++i) {
-        const Structure::CellId cell = instances.cells.data.data[cells.offset + i];
-        build.placed.push_back((BruteForceType::CandidateId)build.candidateAt.data[cell]);
-        enumerateBoxCells(session, build, instances, instanceIndex, assignmentStart, box, i + 1, remaining - 1, instanceMines, usedMines, writeConfigs);
-        build.placed.size -= 1;
-    }
+        for (int i = start; i <= (int)freeCells.size - remaining; ++i) {
+            placed.push_back(freeCells[i]);
+            self(self, i + 1, remaining - 1);
+            --placed.size;
+        }
+    };
+    auto placeBox = [&]<typename Place, typename Visit>(const Place &self, const Visit &next, int index, int start,
+                                                       int box, int first, int remaining, int usedMines) -> void {
+        const Structure::Instance &instance = instances.list[assignments.instances[index]];
+        if (remaining == 0) {
+            if (box + 1 == (int)instance.boxes.count) next(next, index + 1, usedMines);
+            else self(self, next, index, start, box + 1, 0, assignments.values[start + box + 1], usedMines);
+            return;
+        }
+        const vectorPool<Structure::CellId>::vector cells = instances.boxes.data[instance.boxes.offset + box];
+        for (int i = first; i <= (int)cells.count - remaining; ++i) {
+            placed.push_back(candidateAt[instances.cells.data[cells.offset + i]]);
+            self(self, next, index, start, box, i + 1, remaining - 1, usedMines);
+            --placed.size;
+        }
+    };
+    auto visit = [&]<typename Visit>(const Visit &self, int index, int usedMines) -> void {
+        if (index == (int)assignments.instances.size) {
+            const int remaining = mines - usedMines;
+            if (remaining >= 0 && remaining <= (int)freeCells.size) placeFree(placeFree, 0, remaining);
+            return;
+        }
+        const Structure::Instance &instance = instances.list[assignments.instances[index]];
+        const int boxCount = instance.boxes.count;
+        for (int assignment = 0; assignment < assignments.counts[index]; ++assignment) {
+            const int start = assignments.offsets[index] + assignment * boxCount;
+            int instanceMines = 0;
+            for (int box = 0; box < boxCount; ++box) instanceMines += assignments.values[start + box];
+            if (usedMines + instanceMines <= mines)
+                placeBox(placeBox, self, index, start, 0, 0, assignments.values[start], usedMines + instanceMines);
+        }
+    };
+    visit(visit, 0, 0);
+    return count;
 }
 
-void BruteForce::enumerateInstances(BruteForceType::Session &session, Build &build, const Structure::Pool::Instances &instances, int instanceIndex, int usedMines, bool writeConfigs) {
-    if (instanceIndex == (int)build.instanceIds.size) {
-        const int remaining = session.minesPerConfig - usedMines;
-        if (remaining >= 0 && remaining <= (int)build.tCells.size)
-            enumerateTCells(session, build, 0, remaining, writeConfigs);
-        return;
-    }
-    const Structure::Instance &instance = instances.list.data[build.instanceIds.data[instanceIndex]];
-    const int boxCount = (int)instance.boxes.count;
-    const int assignmentOffset = build.assignmentOffsets.data[instanceIndex];
-    for (int assignment = 0; assignment < build.assignmentCounts.data[instanceIndex]; ++assignment) {
-        const int assignmentStart = assignmentOffset + assignment * boxCount;
-        int instanceMines = 0;
-        for (int box = 0; box < boxCount; ++box)
-            instanceMines += build.assignments.data[assignmentStart + box];
-        if (usedMines + instanceMines > session.minesPerConfig)
-            continue;
-        enumerateBoxCells(session, build, instances, instanceIndex, assignmentStart, 0, 0, build.assignments.data[assignmentStart], instanceMines, usedMines, writeConfigs);
-    }
-}
+bool BruteForce::solve(Position::State &position, Position::Pool &positions, span<const ObservedBoard::CellId> requested,
+                      const Config &config, BruteForceType::Result &result) {
+    result.layouts = 0;
+    result.nodes = 0;
+    result.moves.resize(0);
+    const long double ways = Position().countWays(position, positions);
+    if (ways >= config.layoutLimit) return false;
 
-void BruteForce::buildSession(BruteForceType::Session &session, Build &build, const ObservedBoard::Result &board, const Basic::Result &basic,
-                              const vector<LogicComponent::Result::Component> &components, const LogicComponent::Pool &componentPool,
-                              const Structure::Pool &shapes) {
+    const Position::LogicComponentResult &grouped = Position().analyzeLogicComponents(position, positions);
+    const ObservedBoard::Result &board = position.board;
+    const Basic::Result &basic = position.basic;
+    const Structure::Pool &shapes = positions.structure;
     const Structure::Pool::Instances &instances = shapes.instances;
-    build.instanceIds.resize(0);
-    build.candidateCells.resize(0);
-    for (std::size_t i = 0; i < components.size; ++i) {
-        const LogicComponent::Result::Component &component = components.data[i];
-        for (Structure::InstanceId id : componentPool.instanceIds.span(component.instanceIds)) {
-            build.instanceIds.push_back(id);
-            const Structure::Instance &instance = instances.list.data[id];
+    Workspace &workspace = getWorkspace();
+    Workspace::Assignments &assignments = workspace.assignments;
+    vector<Structure::InstanceId> &instanceIds = assignments.instances;
+    vector<ObservedBoard::CellId> &candidateCells = workspace.candidateCells;
+    vector<int> &candidateAt = workspace.candidateAt;
+    vector<int> &tCells = workspace.tCells;
+    vector<int> &placed = workspace.placed;
+    vector<int> &assignmentOffsets = assignments.offsets;
+    vector<int> &assignmentCounts = assignments.counts;
+    vector<char> &values = assignments.values;
+    BruteForceType::Layouts &layouts = workspace.layouts;
+    vector<BruteForceType::Layouts::Candidate> &candidates = layouts.candidates;
+    vector<int> &neighbors = layouts.neighbors;
+
+    instanceIds.resize(0);
+    candidateCells.resize(0);
+    const vector<LogicComponent::Result::Component> &components = grouped.result.components;
+    for (int i = 0; i < (int)components.size; ++i) {
+        const LogicComponent::Result::Component &component = components[i];
+        for (Structure::InstanceId id : grouped.pool.instanceIds.span(component.instanceIds)) {
+            instanceIds.push_back(id);
+            const Structure::Instance &instance = instances.list[id];
             for (const vectorPool<Structure::CellId>::vector &box : instances.boxes.span(instance.boxes))
                 for (Structure::CellId cell : instances.cells.span(box))
-                    build.candidateCells.push_back(cell);
+                    candidateCells.push_back(cell);
         }
-        for (ObservedBoard::CellId cell : componentPool.tCells.span(component.tCells))
-            build.candidateCells.push_back(cell);
+        for (ObservedBoard::CellId cell : grouped.pool.tCells.span(component.tCells))
+            candidateCells.push_back(cell);
     }
-
-    // 按原盘格号排序，沿用整盘求解的候选编号顺序。
-    if (build.candidateCells.size > 1)
-        std::sort(build.candidateCells.data, build.candidateCells.data + build.candidateCells.size);
-    session.candidateCount = (int)build.candidateCells.size;
-    session.candidates.resize(0);
-    session.links.resize(0);
-    build.candidateAt.resize((std::size_t)board.cells.rows() * board.cells.cols());
-    std::fill_n(build.candidateAt.data, build.candidateAt.size, -1);
-    build.tCells.resize(0);
+    if (candidateCells.size > 1)
+        std::sort(candidateCells.data, candidateCells.data + candidateCells.size);
+    const int candidateCount = candidateCells.size;
+    candidates.resize(0);
+    neighbors.resize(0);
+    candidateAt.resize(board.cells.rows() * board.cells.cols());
+    std::fill_n(candidateAt.data, candidateAt.size, -1);
+    tCells.resize(0);
     const Basic::Mark *marks = basic.marks[0];
-    for (int candidate = 0; candidate < session.candidateCount; ++candidate) {
-        const ObservedBoard::CellId cell = build.candidateCells.data[candidate];
-        build.candidateAt.data[cell] = candidate;
+    for (int candidate = 0; candidate < candidateCount; ++candidate) {
+        const ObservedBoard::CellId cell = candidateCells[candidate];
+        candidateAt[cell] = candidate;
         if (marks[cell] == Basic::Mark::T)
-            build.tCells.push_back((BruteForceType::CandidateId)candidate);
+            tCells.push_back(candidate);
     }
-
-    // links 只列候选邻格；F 邻格提前写入 fixedMines，搜索表中的揭示值仍是 0~8。
-    for (int candidate = 0; candidate < session.candidateCount; ++candidate) {
-        const ObservedBoard::CellId cell = build.candidateCells.data[candidate];
-        const std::uint32_t linksOffset = (std::uint32_t)session.links.size;
-        std::uint8_t fixedMines = 0;
-        const std::pair<int, int> position = board.pos(cell);
-        forEachAdjacent(position.first, position.second, board.cells.rows(), board.cells.cols(), [&](int row, int col) {
-            if (basic.marks[row][col] == Basic::Mark::F)
-                ++fixedMines;
-            const int linked = build.candidateAt.data[board.id(row, col)];
-            if (linked >= 0)
-                session.links.push_back((BruteForceType::CandidateId)linked);
+    for (int candidate = 0; candidate < candidateCount; ++candidate) {
+        const ObservedBoard::CellId cell = candidateCells[candidate];
+        const int offset = neighbors.size;
+        unsigned char fixedMines = 0;
+        const auto [row, col] = board.pos(cell);
+        forEachAdjacent(row, col, board.cells.rows(), board.cells.cols(), [&](int r, int c) {
+            fixedMines += basic.marks[r][c] == Basic::Mark::F;
+            const int linked = candidateAt[board.id(r, c)];
+            if (linked >= 0) neighbors.push_back(linked);
         });
-        session.candidates.push_back({cell, linksOffset, (std::uint8_t)(session.links.size - linksOffset), fixedMines});
+        candidates.push_back({cell, offset, (unsigned char)(neighbors.size - offset), fixedMines});
     }
 
-    build.assignmentOffsets.resize(build.instanceIds.size);
-    build.assignmentCounts.resize(build.instanceIds.size);
-    build.assignments.resize(0);
-    for (std::size_t i = 0; i < build.instanceIds.size; ++i) {
-        build.assignmentOffsets.data[i] = (int)build.assignments.size;
-        build.assignmentCounts.data[i] = 0;
-        const Structure::Instance &instance = instances.list.data[build.instanceIds.data[i]];
-        const Structure::Shape &shape = shapes.shapes.list.data[instance.shape];
+    assignmentOffsets.resize(instanceIds.size);
+    assignmentCounts.resize(instanceIds.size);
+    values.resize(0);
+    for (int i = 0; i < (int)instanceIds.size; ++i) {
+        assignmentOffsets[i] = values.size;
+        assignmentCounts[i] = 0;
+        const Structure::Instance &instance = instances.list[instanceIds[i]];
+        const Structure::Shape &shape = shapes.shapes.list[instance.shape];
         const ShapeSolverType::Boxes boxes(instances.boxes.data.data + instance.boxes.offset, (int)instance.boxes.count);
-        ShapeSolverDfs().forEachAssignment(shape, shapes.shapes, boxes, [&build, i](const vector<char> &assignment, long double) {
+        ShapeSolverDfs().forEachAssignment(shape, shapes.shapes, boxes, [&](const vector<char> &assignment, long double) {
             for (int box = 0; box < (int)assignment.size; ++box)
-                build.assignments.push_back(assignment.data[box]);
-            ++build.assignmentCounts.data[i];
+                values.push_back(assignment[box]);
+            ++assignmentCounts[i];
         });
     }
-    session.possibilityCount = 0;
-    build.placed.resize(0);
-    // 先数方案，再分配二维表；两遍枚举顺序一致。
-    enumerateInstances(session, build, instances, 0, 0, false);
-    session.mineCandidateIds.resize(session.possibilityCount, session.minesPerConfig, 0);
-    session.possibilityCount = 0;
-    enumerateInstances(session, build, instances, 0, 0, true);
-    session.configHashes.resize(session.possibilityCount);
-    for (int config = 0; config < session.possibilityCount; ++config)
-        session.configHashes.data[config] = splitmix64(config);
-}
 
-void BruteForce::runBackend(const BruteForceType::Session &session, const BruteForceType::Config &config, BruteForceType::Result &result) {
-    if (session.possibilityCount <= 1 || session.candidateCount > bitMask<8>::kBitCount)
-        BruteForceNormal().solve(session, config, result);
+    const int mines = board.totalMines - basic.mineSum;
+    layouts.minesPerLayout = mines;
+    vector<int> &mineCandidates = layouts.mineCandidates;
+    // 概率计数只用于预留容量。编号以本次实际枚举顺序为准。
+    mineCandidates.resize(0);
+    mineCandidates.resize((long long)ways * mines);
+    const int count = enumerate(instances, assignments, candidateAt, tCells, placed, layouts);
+    vector<unsigned long long> &hashes = layouts.hashes;
+    hashes.resize(count);
+    for (int i = 0; i < count; ++i) hashes[i] = splitmix64(i);
+
+    const bool scoreAll = requested.size != 0 || config.rootMode == Config::RootMode::All;
+    if (count <= 1 || candidateCount > bitMask<8>::kBitCount)
+        BruteForceNormal().solve(layouts, scoreAll, result);
     else
-        BruteForceMultimask().solve(session, config, result);
-}
-
-void BruteForce::writeResult(const BruteForceType::Result &raw, int count, Result &result) {
-    result.suggest.resize(0); result.candidates.resize(0);
-    result.engine = SuggestResult::Engine::BruteForce; result.reason = SuggestResult::Reason::ScoreWins; result.nodes = raw.nodes;
-    for (int i = 0; i < (int)raw.moves.size; ++i) {
-        const BruteForceType::Result::Move &move = raw.moves.data[i];
-        if (move.cell >= 0) result.candidates.push_back(SuggestResult::Candidate(move.cell, (long double)move.wins / count));
+        BruteForceMultimask().solve(layouts, scoreAll, config.threads, result);
+    if (requested.size != 0) {
+        int kept = 0;
+        for (int i = 0; i < (int)result.moves.size; ++i)
+            if (std::find(requested.begin(), requested.end(), result.moves[i].cell) != requested.end())
+                result.moves[kept++] = result.moves[i];
+        result.moves.resize(kept);
     }
-    if (result.candidates.size == 0) result.reason = SuggestResult::Reason::Finished;
-    result.recommend();
+    return true;
 }
 
-void BruteForce::solve(const ObservedBoard::Result &board, const Basic::Result &basic,
-                       const vector<LogicComponent::Result::Component> &components, const LogicComponent::Pool &componentPool,
-                       const Structure::Pool &shapes, int mines, const Config &config, Result &result) {
-    Workspace &workspace = getWorkspace();
-    Build &build = workspace.buildStorage;
-    vector<BruteForceType::Session::Candidate> &candidates = workspace.candidates;
-    vector<BruteForceType::CandidateId> &links = workspace.links;
-    Grid<BruteForceType::CandidateId> &mineCandidateIds = workspace.mineCandidateIds;
-    vector<std::uint64_t> &configHashes = workspace.configHashes;
-    BruteForceType::Session session(candidates, links, mineCandidateIds, configHashes, mines);
-    buildSession(session, build, board, basic, components, componentPool, shapes);
-    BruteForceType::Result raw;
-    runBackend(session, config, raw);
-    writeResult(raw, session.possibilityCount, result);
-}
-
-} // 命名空间 mss
+} // 命名空间 mss::winrate

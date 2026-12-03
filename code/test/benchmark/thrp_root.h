@@ -12,7 +12,7 @@
 
 #include "algo/thrp_engine/dom/dom.h"
 #include "algo/thrp_engine/basic/java_safeeff.h"
-#include "algo/winrate_engine/move_policy.h"
+#include "algo/winrate_engine/winrate.h"
 #include "core/algorithm/neighbors.h"
 #include "game/game.h"
 #include "core/compiler.h"
@@ -30,7 +30,7 @@ struct ThrPRoot {
         int rollouts;
         std::size_t enumerationLimit;
         mss::Position::Config position;
-        mss::MovePolicy::Config policy;
+        mss::WinRate::Config policy;
     };
     struct World { Bits mines; int bv; };
     struct Arm {
@@ -129,16 +129,12 @@ struct ThrPRoot {
         mss::forEachAdjacent(cell / 16, cell % 16, 16, 16, [&](int y, int x) { digit += episode.mines.test(y * 16 + x); });
         return digit;
     }
-    mss::thrp::Move suggest(Episode &episode, mss::Suggest::Pool &suggestions, const Config &config) {
+    mss::thrp::Move suggest(Episode &episode, mss::vector<mss::ObservedBoard::CellId> &recommendations, const Config &config) {
         const mss::Position::ProbabilityResult probability = mss::Position().analyzeProbability(episode.position, episode.positions);
         const mss::thrp::Move safe = mss::JavaSafeEff().analyze(episode.position, episode.positions, probability, episode.flags);
         if (safe.kind != mss::thrp::Move::Kind::None) return safe;
-        const mss::SuggestResult result = mss::MovePolicy().suggest(episode.position, episode.positions, config.policy, suggestions, false);
-        return {mss::thrp::Move::Kind::Open, result.suggest[0]};
-    }
-    void releaseSuggestions(Episode &episode, mss::Suggest::Pool &suggestions) {
-        suggestions.anytime.clear(episode.positions);
-        suggestions.cache.clear();
+        mss::WinRate().recommend(episode.position, episode.positions, config.policy, recommendations);
+        return {mss::thrp::Move::Kind::Open, recommendations[0]};
     }
     // 双击可能同时翻完安全格和踩雷，整次开格无雷才更新盘面。
     void reveal(Episode &episode, const mss::thrp::Move &move) {
@@ -184,11 +180,10 @@ struct ThrPRoot {
         return code == 0 || code == 255 ? 0 : std::exp2(20.0L * (bv - code) / code);
     }
     unsigned char rollout(const World &world, const mss::ObservedBoard::Result &view, const mss::DynamicBitset &flags,
-                          int paid, const mss::thrp::Move &move, mss::Suggest::Pool &suggestions, const Config &config) {
+                          int paid, const mss::thrp::Move &move, mss::vector<mss::ObservedBoard::CellId> &recommendations, const Config &config) {
         Episode branch(world.mines, view, flags, paid, config);
         apply(branch, move);
-        while (branch.state == Episode::State::Running) apply(branch, suggest(branch, suggestions, config));
-        releaseSuggestions(branch, suggestions);
+        while (branch.state == Episode::State::Running) apply(branch, suggest(branch, recommendations, config));
         if (branch.state == Episode::State::Lost) return 0;
         return branch.paid > world.bv ? 255 : branch.paid;
     }
@@ -360,11 +355,11 @@ struct ThrPRoot {
         }
         return chosen;
     }
-    bool take(int arm, int at, Result &result, Episode &actual, mss::Suggest::Pool &suggestions, const Config &config) {
+    bool take(int arm, int at, Result &result, Episode &actual, mss::vector<mss::ObservedBoard::CellId> &recommendations, const Config &config) {
         if (result.calls == config.rollouts) return false;
         ++result.calls;
         Arm &target = result.arms[arm];
-        const unsigned char code = rollout(result.worlds[at], actual.position.board, actual.flags, actual.paid, target.move, suggestions, config);
+        const unsigned char code = rollout(result.worlds[at], actual.position.board, actual.flags, actual.paid, target.move, recommendations, config);
         append(target, result.records, code);
         target.wins += code != 0; target.losses += code == 0; target.sum += score(code, result.worlds[at].bv);
         return true;
@@ -411,7 +406,7 @@ struct ThrPRoot {
         std::printf("%s：%zu 张图，%zu 招，%d 条记录\n", path, maps, result.arms.size, result.calls);
         std::fflush(stdout);
     }
-    mss::thrp::Move collect(Episode &actual, mss::U128 gameSeed, std::uint64_t id, int threadId, mss::Suggest::Pool &suggestions, const Config &config) {
+    mss::thrp::Move collect(Episode &actual, mss::U128 gameSeed, std::uint64_t id, int threadId, mss::vector<mss::ObservedBoard::CellId> &recommendations, const Config &config) {
         mss::Position::Pool positions;
         mss::Position::State position = mss::Position().analyze(actual.position.board, positions, config.position);
         const long double total = mss::Position().countWays(position, positions);
@@ -427,7 +422,7 @@ struct ThrPRoot {
         mss::assert_(result.arms.size != 0, "当前局面没有可用招法");
         for (int at = 0; at < 4 && result.calls < config.rollouts; ++at) {
             if (!ensureWorld(at)) break;
-            for (int arm = 0; arm < (int)result.arms.size && result.calls < config.rollouts; ++arm) take(arm, at, result, actual, suggestions, config);
+            for (int arm = 0; arm < (int)result.arms.size && result.calls < config.rollouts; ++arm) take(arm, at, result, actual, recommendations, config);
         }
         Workspace &workspace = getWorkspace();
         mss::vector<long double> &variances = workspace.variances;
@@ -453,13 +448,13 @@ struct ThrPRoot {
             if (selected < 0 || !ensureWorld(at)) break;
             const int pending[2] = {leader, selected};
             for (int i = 0; i < 2; ++i) if (result.arms[pending[i]].records.count == (std::size_t)at)
-                take(pending[i], at, result, actual, suggestions, config);
+                take(pending[i], at, result, actual, recommendations, config);
         }
         const mss::thrp::Move chosen = result.arms[best(result)].move;
         save(config, id, threadId, gameSeed, actual, result);
         return chosen;
     }
-    void game(std::uint64_t id, int threadId, mss::Suggest::Pool &suggestions, const Config &config, const std::atomic<bool> *stop) {
+    void game(std::uint64_t id, int threadId, mss::vector<mss::ObservedBoard::CellId> &recommendations, const Config &config, const std::atomic<bool> *stop) {
         mss::Random random(mss::splitmix64(id), mss::splitmix64(config.seed));
         mss::U128 actualSeed{random.next(), random.next()};
         Workspace &workspace = getWorkspace();
@@ -482,30 +477,28 @@ struct ThrPRoot {
             apply(episode, mss::thrp::Move(mss::thrp::Move::Kind::Open, corner));
         }
         while (episode.state == Episode::State::Running && (!stop || !stop->load(std::memory_order_relaxed))) {
-            const mss::thrp::Move move = uniform(random, 10) == 0 ? collect(episode, actualSeed, id, threadId, suggestions, config) :
-                suggest(episode, suggestions, config);
+            const mss::thrp::Move move = uniform(random, 10) == 0 ? collect(episode, actualSeed, id, threadId, recommendations, config) :
+                suggest(episode, recommendations, config);
             apply(episode, move);
         }
-        releaseSuggestions(episode, suggestions);
     }
-    // 每个工作线程持有独立选招池，采集完当前样本后才检查停机。
+    // 每个工作线程复用推荐格缓冲，采集完当前样本后才检查停机。
     void work(int threadId, std::atomic<std::uint64_t> &next, const Config &config, const std::atomic<bool> *stop) {
-        mss::Suggest::Pool suggestions;
-        while (!stop || !stop->load(std::memory_order_relaxed)) game(next.fetch_add(1), threadId, suggestions, config, stop);
+        mss::vector<mss::ObservedBoard::CellId> recommendations;
+        while (!stop || !stop->load(std::memory_order_relaxed)) game(next.fetch_add(1), threadId, recommendations, config, stop);
     }
     std::uint64_t timestamp() {
         return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     }
     void run() { run("ioe-40000", 1, true, nullptr); }
     void run(const char *directory, int workers, bool highPotential, const std::atomic<bool> *stop) {
-        const mss::MovePolicy::Config::Guess guess{{2, 1, 2, 1}, {1024, {6, 3, 1}}};
-        const Config config{directory, workers, highPotential, timestamp(), 40000, 40000, {{mss::ShapeSolverConfig::Order::Auto}},
-            {mss::MovePolicy::Algorithm::Anytime, &guess, nullptr}};
+        Config config{directory, workers, highPotential, timestamp(), 40000, 40000, {{mss::ShapeSolverConfig::Order::Auto}}, {}};
+        config.policy.anytime = mss::winrate::AnytimeSearch::Config{6, 3, 1, 2, mss::winrate::AnytimeSearch::Config::Risk{2, 1}, 1024LL};
         run(config, stop);
     }
     // stop 若非空，调用方须保留至 run 返回。已开始的样本按原预算采完并发布。
     void run(const Config &config, const std::atomic<bool> *stop = nullptr) {
-        mss::assert_(config.workers > 0 && config.rollouts > 0 && config.enumerationLimit > 0 && !config.policy.brute, "采集配置无效：续打必须关闭胜率暴力残局");
+        mss::assert_(config.workers > 0 && config.rollouts > 0 && config.enumerationLimit > 0 && !config.policy.exact.hasValue(), "采集配置无效：续打必须关闭胜率暴力残局");
         std::error_code error; std::filesystem::create_directories(config.directory, error);
         mss::assert_(!error, "无法创建采集目录");
         std::atomic<std::uint64_t> next(config.seed);
