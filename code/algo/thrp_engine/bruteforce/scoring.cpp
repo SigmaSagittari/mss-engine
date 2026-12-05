@@ -1,4 +1,5 @@
 #include "algo/thrp_engine/bruteforce/scoring.h"
+
 #include "core/datastructure/span.h"
 
 #include <algorithm>
@@ -38,16 +39,16 @@ bool Scoring::belowEight(int height, int width, int mines) {
     return mines <= limit;
 }
 
-long double Scoring::ceff(int scaled, int total, const Board &board) {
+long double Scoring::ceff(int scaled, int total, int rows, int cols, int mines) {
     // 不同难度共用分值阶梯，各自从阶梯的不同位置开始，并使用各自的百分数档位。
     static constexpr int beginner[] = {100, 105, 110, 115, 120, 125, 130, 135, 140, 145, 150, 155,
                                        160, 165, 170, 180, 190, 200, 210, 220, 230, 250, 270};
     static constexpr int intermediate[] = {100, 105, 110, 115, 120, 125, 130, 135, 140, 145, 150, 155,
                                            160, 165, 170, 175, 180, 190};
     static constexpr int expert[] = {100, 105, 110, 115, 120, 125, 130, 135, 140, 145, 150};
-    const int height = std::min(board.rows, board.cols), longSide = std::max(board.rows, board.cols);
-    const bool isExpert = height == 16 && longSide == 30 && board.mines == 99;
-    const bool isBeginner = !isExpert && ((height == 9 && longSide == 9 && board.mines == 10) || belowEight(height, longSide, board.mines));
+    const int height = std::min(rows, cols), longSide = std::max(rows, cols);
+    const bool isExpert = height == 16 && longSide == 30 && mines == 99;
+    const bool isBeginner = !isExpert && ((height == 9 && longSide == 9 && mines == 10) || belowEight(height, longSide, mines));
     const span<const int> thresholds = isExpert ? span<const int>{expert, std::size(expert)} :
         isBeginner ? span<const int>{beginner, std::size(beginner)} : span<const int>{intermediate, std::size(intermediate)};
     static constexpr long double scores[] = {
@@ -66,10 +67,10 @@ long double Scoring::ceff(int scaled, int total, const Board &board) {
     return points[upper - 1] * std::pow(points[upper] / points[upper - 1], fraction);
 }
 
-Scoring::Score Scoring::score(int threeBV, int clicks, const Board &board, const Config &config) {
+Scoring::Score Scoring::score(int threeBV, int clicks, int rows, int cols, int mines, const Config &config) {
     const int scaled = 100 * threeBV;
     if (!clicks || scaled < (long long)config.minThrPPercent * clicks) return {};
-    if (config.mode == Config::Mode::Ceff) return {0, ceff(scaled, clicks, board)};
+    if (config.mode == Config::Mode::Ceff) return {0, ceff(scaled, clicks, rows, cols, mines)};
     return {config.mode == Config::Mode::GoalEff, std::exp2(20.0L * (threeBV - clicks) / clicks)};
 }
 

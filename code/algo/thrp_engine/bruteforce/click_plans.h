@@ -2,7 +2,8 @@
 
 #include <algorithm>
 
-#include "algo/thrp_engine/thrp_type.h"
+#include "algo/thrp_engine/board.h"
+#include "algo/thrp_engine/bruteforce/search_moves.h"
 #include "core/datastructure/vector_pool.h"
 
 namespace mss::thrp {
@@ -39,7 +40,13 @@ struct ClickPlans {
 
       private:
         friend struct ClickPlans;
+        Cells<Words> mines;
         vectorPool<typename Pool<Words>::Region>::vector regions;
+    };
+
+    struct Minimum {
+        bool found; // 是否在给定预算内求得最少余击。
+        int clicks; // found 为真时有效。
     };
 
     template <int Words> struct Estimate {
@@ -55,27 +62,36 @@ struct ClickPlans {
         unsigned short chordCosts[maxCenters];
 
         // remaining 是生成估计时的余击下界，rootMinimum 是根最少余击减去此后已付点击。
-        Bound bound(const Move &move, int remaining, int rootMinimum) const;
+        Bound bound(const SearchMoves::Step &move, int remaining, int rootMinimum) const;
 
       private:
-        Bound chordBound(const Move &move, int remaining, int rootMinimum) const;
+        Bound chordBound(const SearchMoves::Step &move, int remaining, int rootMinimum) const;
     };
 
-    // optimum 是根局面的精确余击，budget 是从根起可付的余击。结果追加到 pool。
+    // optimum 是这张雷图在根局面的精确余击，budget 是从根起可付的余击。
+    // 保存 mines，并向 pool 追加方案；pool.clear() 后方案失效。
     template <int Words>
-    Result<Words> build(const Board::Geometry<Words> &geometry, const KnownLayout<Words> &layout, const BoardState<Words> &root,
-                        int optimum, int budget, Pool<Words> &pool);
-    // plans 须为同一雷图的完整方案并仍属于原 pool。仅预算内有解时写 clicks。
+    Result<Words> build(const Board::Geometry<Words> &geometry, const Cells<Words> &mines,
+                        const BoardState<Words> &root, int optimum, int budget, Pool<Words> &pool);
+    // plans 须为完整方案并仍属于原 pool。预算含在当前局面纠正错旗所需的点击。
     template <int Words>
-    bool minimum(const Board::Geometry<Words> &geometry, const KnownLayout<Words> &layout, const BoardState<Words> &boardState,
-                 const Result<Words> &plans, const Pool<Words> &pool, int budget, int &clicks);
-    // plans 须可用且仍属于原 pool。已有同一观测的双击代价时，可保留代价，只更新能达到下界的首招。
+    Minimum minimum(const Board::Geometry<Words> &geometry, const BoardState<Words> &boardState,
+                 const Result<Words> &plans, const Pool<Words> &pool, int budget);
+    // plans 须可用且仍属于原 pool。按当前揭格与实旗计算双击代价和能达到 remaining 的首招。
     template <int Words>
-    void estimate(const Board::Geometry<Words> &geometry, const KnownLayout<Words> &layout, const BoardState<Words> &boardState,
+    void estimate(const Board::Geometry<Words> &geometry, const BoardState<Words> &boardState,
                   const Result<Words> &plans, const Pool<Words> &pool, int remaining,
-                  Estimate<Words> &result, bool retainChordCosts);
+                  Estimate<Words> &result);
+
+    // 观测不变、下界改变时，只覆写 opens 与 bestChords。双击代价和其中心位图可继续使用。
+    template <int Words>
+    void refreshFirstMoves(const Board::Geometry<Words> &geometry, const BoardState<Words> &boardState,
+                          const Result<Words> &plans, const Pool<Words> &pool, int remaining, Estimate<Words> &result);
 
   private:
+    template <bool WithChordCosts, int Words>
+    void scanEstimate(const Board::Geometry<Words> &geometry, const BoardState<Words> &boardState,
+                      const Result<Words> &plans, const Pool<Words> &pool, int remaining, Estimate<Words> &result);
     template <int Words> struct Workspace;
     template <int Words> Workspace<Words> &getWorkspace();
     template <int Words> struct Residual;
@@ -83,7 +99,7 @@ struct ClickPlans {
 };
 
 template <int Words>
-inline typename ClickPlans::Estimate<Words>::Bound ClickPlans::Estimate<Words>::bound(const Move &move, int remaining, int rootMinimum) const {
+inline typename ClickPlans::Estimate<Words>::Bound ClickPlans::Estimate<Words>::bound(const SearchMoves::Step &move, int remaining, int rootMinimum) const {
     using Kind = Move::Kind;
     using Coverage = typename Result<Words>::Coverage;
     if (coverage == Coverage::Unavailable) return {remaining, false};
@@ -93,7 +109,7 @@ inline typename ClickPlans::Estimate<Words>::Bound ClickPlans::Estimate<Words>::
         if (coverage == Coverage::Complete) return {clicks, true};
         return {std::min(clicks, rootMinimum + 1), optimal};
     }
-    if (move.kind == Kind::Chord || move.kind == Kind::OpenAndChord) return chordBound(move, remaining, rootMinimum);
+    if (move.kind == Kind::Chord) return chordBound(move, remaining, rootMinimum);
     return {remaining, false};
 }
 

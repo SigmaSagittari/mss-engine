@@ -7,6 +7,7 @@
 
 #include "core/algorithm/neighbors.h"
 #include "core/compiler.h"
+#include "core/datastructure/bit_mask.h"
 #include "core/datastructure/span.h"
 
 namespace mss {

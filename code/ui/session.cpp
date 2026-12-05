@@ -497,7 +497,7 @@ std::string Session::analyzeThrP(const std::string &body, const std::function<vo
     vector<int> candidates;
     if (!parseCandidates(fields, cells, candidates))
         return error(Error::CellIndex);
-    const bool canBrute = rows * cols <= thrp::Board::maxCells;
+    const bool canBrute = ThrP().supportsSize(rows * cols);
     Position::Config positionConfig = config_.position;
     if (!parsePositionConfig(fields, positionConfig))
         return error(Error::SolverOrder);
@@ -541,7 +541,7 @@ std::string Session::analyzeThrP(const std::string &body, const std::function<vo
     else if (scoreTable == "ceff" || (scoreTable.empty() && formFieldText(fields, "useCeff") == "true")) scoring = ScoreMode::Ceff;
     else if (!scoreTable.empty() && scoreTable != "exponential") return error(Error::ThrPScoreTable);
     const ThrP::Config config{(unsigned long long)candidateLimit, stopAfterProof,
-        {{scoring, minThrPPercent}, frontierBytes, (unsigned long long)domLimit}, ThrP::Config::Fallback::JavaSafeEff};
+        {{minThrPPercent, frontierBytes}, scoring, (unsigned long long)domLimit}, ThrP::Config::Fallback::JavaSafeEff};
     const probability::ObservedBoard::Result board = decodeBoardCells(rows, cols, mines, cells);
     Analysis *root = analysis_.get();
     if (!root || !root->matches(board, positionConfig)) {
@@ -564,9 +564,9 @@ std::string Session::analyzeThrP(const std::string &body, const std::function<vo
             nextUpdate = now + std::chrono::milliseconds(100);
             std::ostringstream update;
             update << "{\"progress\":{\"phase\":" << (int)progress.phase
-                   << ",\"candidateCount\":" << progress.legal << ",\"enumerated\":" << progress.filtered.analyzed
-                   << ",\"rootAnalyzed\":" << progress.filtered.analyzed << ",\"rootEligible\":" << progress.filtered.eligible
-                   << ",\"rootDomCalls\":" << progress.filtered.domCalls << ",\"rootNodes\":" << progress.filtered.nodes
+                   << ",\"candidateCount\":" << progress.legal << ",\"enumerated\":" << progress.rootAnalyzed
+                   << ",\"rootAnalyzed\":" << progress.rootAnalyzed << ",\"rootEligible\":" << progress.rootEligible
+                   << ",\"rootDomCalls\":" << progress.rootDomCalls << ",\"rootNodes\":" << progress.rootNodes
                    << ",\"searchDomCalls\":" << progress.searchQueries
                    << ",\"domLimit\":" << domLimit << ",\"minThrPPercent\":" << minThrPPercent << "}}";
             publish(update.str());

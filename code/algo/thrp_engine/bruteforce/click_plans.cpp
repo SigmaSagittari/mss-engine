@@ -29,10 +29,10 @@ template <int Words> struct ClickPlans::Residual {
     Cells<Words> hidden, active, missing;
     int wrongFlags;
 
-    Residual(const Board::Geometry<Words> &geometry, const KnownLayout<Words> &layout, const BoardState<Words> &boardState)
+    Residual(const Board::Geometry<Words> &geometry, const Cells<Words> &mines, const BoardState<Words> &boardState)
         : adjacent(geometry.adjacent()), revealed(boardState.revealed),
-          hidden(Cells<Words>(geometry.board.cells) & ~(layout.mines | boardState.revealed)),
-          active(hidden), missing(layout.mines & ~boardState.flags), wrongFlags((boardState.flags & ~layout.mines).popcount()) {
+          hidden(Cells<Words>(geometry.board.cells) & ~(mines | boardState.revealed)),
+          active(hidden), missing(mines & ~boardState.flags), wrongFlags((boardState.flags & ~mines).popcount()) {
         hidden.forEachSetBit([&](int cell) { active |= adjacent[cell]; });
     }
 
@@ -332,20 +332,22 @@ template <int Words> struct ClickPlans::Sweep {
 
 template <int Words>
 ClickPlans::Result<Words> ClickPlans::build(const Board::Geometry<Words> &geometry,
-        const KnownLayout<Words> &layout, const BoardState<Words> &root, int optimum, int budget, Pool<Words> &pool) {
+        const Cells<Words> &mines, const BoardState<Words> &root, int optimum, int budget, Pool<Words> &pool) {
     using Plan = typename Pool<Words>::Plan;
     using Plans = typename Pool<Words>::Region;
     using Mask = unsigned long long;
     const int cells = geometry.board.cells;
     constexpr int capacity = maxCenters;
     const vector<Cells<Words>> &adjacent = geometry.adjacent();
-    const Cells<Words> safe = Cells<Words>(cells) & ~layout.mines;
+    const Cells<Words> safe = Cells<Words>(cells) & ~mines;
     const Cells<Words> hidden = safe & ~root.revealed;
     const Cells<Words> wrong = safe & root.flags;
-    const Cells<Words> uncoveredZeros = layout.zeros & hidden;
+    const Cells<Words> zeros = safe & ~geometry.neighborsOf(mines);
+    const Cells<Words> uncoveredZeros = zeros & hidden;
     vectorPool<Plan> &plans = pool.plans;
     vectorPool<Cells<Words>> &components = pool.components;
     Result<Words> result;
+    result.mines = mines;
     result.coverage = Result<Words>::Coverage::Unavailable;
     result.regions = pool.regions.push_back();
 
@@ -378,15 +380,15 @@ ClickPlans::Result<Words> ClickPlans::build(const Board::Geometry<Words> &geomet
             plans.push_back(part, plan);
         }
 
-    } graph{geometry, index, center, layout.mines, root.revealed, plans, components};
+    } graph{geometry, index, center, mines, root.revealed, plans, components};
 
-    const Cells<Words> zeroBoundary = geometry.neighborsOf(layout.zeros);
-    if ((wrong & (layout.zeros | zeroBoundary)).any() || (geometry.neighborsOf(layout.zeros & root.revealed) & hidden).any()) return result;
-    const Cells<Words> independent = hidden & ~(layout.zeros | zeroBoundary);
+    const Cells<Words> zeroBoundary = geometry.neighborsOf(zeros);
+    if ((wrong & (zeros | zeroBoundary)).any() || (geometry.neighborsOf(zeros & root.revealed) & hidden).any()) return result;
+    const Cells<Words> independent = hidden & ~(zeros | zeroBoundary);
 
     int count = 0;
     std::fill_n(index, cells, -1);
-    (safe & ~layout.zeros).forEachSetBit([&](int cell) {
+    (safe & ~zeros).forEachSetBit([&](int cell) {
         if ((adjacent[cell] & hidden).popcount() < 2) return;
         index[cell] = count;
         center[count++] = cell;
@@ -405,7 +407,7 @@ ClickPlans::Result<Words> ClickPlans::build(const Board::Geometry<Words> &geomet
         if (members) factors[factorCount++] = {members, false};
         else ++fixed;
     });
-    (layout.mines & ~root.flags).forEachSetBit([&](int cell) {
+    (mines & ~root.flags).forEachSetBit([&](int cell) {
         const Mask members = graph.scope(adjacent[cell]);
         if (members) factors[factorCount++] = {members, true};
     });
@@ -420,11 +422,11 @@ ClickPlans::Result<Words> ClickPlans::build(const Board::Geometry<Words> &geomet
     typename Workspace<Words>::Opening (&openings)[Words * 64] = workspace.openings;
     int openingCount = 0;
     // 已付种子在未揭零区之后登记，保持同一中心接触它们的顺序。
-    Cells<Words> zeros = uncoveredZeros;
-    while (zeros.any() || anchored) {
-        const bool free = !zeros.any();
+    Cells<Words> pendingZeros = uncoveredZeros;
+    while (pendingZeros.any() || anchored) {
+        const bool free = !pendingZeros.any();
         Cells<Words> nearby;
-        if (!free) nearby = geometry.takeComponent(zeros).neighbors;
+        if (!free) nearby = geometry.takeComponent(pendingZeros).neighbors;
         const Mask members = free ? anchored : graph.scope(nearby);
         if (!members) { ++fixed; continue; }
         const int at = std::countr_zero(members);
@@ -521,7 +523,7 @@ ClickPlans::Result<Words> ClickPlans::build(const Board::Geometry<Words> &geomet
     // 双击相连、共用旗或覆盖同一个待开格时，必须放进同一区域。
     Cells<Words> remaining = uncoveredZeros, otherOpens = independent;
     for (Mask selected = usedChords; selected; selected &= selected - 1) remaining.set(center[std::countr_zero(selected)]);
-    const Cells<Words> shared = independent | layout.mines;
+    const Cells<Words> shared = independent | mines;
     while (remaining.any()) {
         Cells<Words> region, frontier;
         frontier.set(remaining.firstSetBit());
@@ -554,31 +556,47 @@ ClickPlans::Result<Words> ClickPlans::build(const Board::Geometry<Words> &geomet
 }
 
 template <int Words>
-bool ClickPlans::minimum(const Board::Geometry<Words> &geometry, const KnownLayout<Words> &layout,
-        const BoardState<Words> &boardState, const Result<Words> &plans, const Pool<Words> &pool, int budget, int &clicks) {
-    if (!plans.regions.count) return false;
-    const Residual<Words> residual(geometry, layout, boardState);
+ClickPlans::Minimum ClickPlans::minimum(const Board::Geometry<Words> &geometry,
+        const BoardState<Words> &boardState, const Result<Words> &plans, const Pool<Words> &pool, int budget) {
+    if (!plans.regions.count) return {false, 0};
+    const Residual<Words> residual(geometry, plans.mines, boardState);
     int best = budget - residual.wrongFlags + 1;
     for (const typename Pool<Words>::Plan &plan : pool.plans.span(pool.regions.span(plans.regions)[0]))
         best = std::min(best, residual.measure(plan, pool.components).clicks);
-    if (best + residual.wrongFlags > budget) return false;
-    clicks = best + residual.wrongFlags;
-    return true;
+    const int clicks = best + residual.wrongFlags;
+    if (clicks > budget) return {false, 0};
+    return {true, clicks};
 }
 
 template <int Words>
-void ClickPlans::estimate(const Board::Geometry<Words> &geometry, const KnownLayout<Words> &layout,
-        const BoardState<Words> &boardState, const Result<Words> &plans, const Pool<Words> &pool, int remaining, Estimate<Words> &result, bool retainChordCosts) {
-    const Residual<Words> residual(geometry, layout, boardState);
-    int *scratch = retainChordCosts ? nullptr : getWorkspace<Words>().chordScratch;
+void ClickPlans::estimate(const Board::Geometry<Words> &geometry,
+        const BoardState<Words> &boardState, const Result<Words> &plans, const Pool<Words> &pool, int remaining, Estimate<Words> &result) {
+    result.coverage = plans.coverage;
+    scanEstimate<true>(geometry, boardState, plans, pool, remaining, result);
+}
+
+template <int Words>
+void ClickPlans::refreshFirstMoves(const Board::Geometry<Words> &geometry,
+        const BoardState<Words> &boardState, const Result<Words> &plans, const Pool<Words> &pool, int remaining, Estimate<Words> &result) {
+    scanEstimate<false>(geometry, boardState, plans, pool, remaining, result);
+}
+
+template <bool WithChordCosts, int Words>
+void ClickPlans::scanEstimate(const Board::Geometry<Words> &geometry,
+        const BoardState<Words> &boardState, const Result<Words> &plans, const Pool<Words> &pool, int remaining, Estimate<Words> &result) {
+    const Residual<Words> residual(geometry, plans.mines, boardState);
+    int *scratch;
+    if constexpr (WithChordCosts) {
+        scratch = getWorkspace<Words>().chordScratch;
+        result.chordMask = {};
+    }
     const bool independent = plans.regions.count != 1;
     int minimum = residual.wrongFlags;
     Cells<Words> opens, chords;
-    result.coverage = plans.coverage;
-    if (!retainChordCosts) result.chordMask = {};
     for (const typename Pool<Words>::Region region : pool.regions.span(plans.regions)) {
         int least = independent ? 2 * geometry.board.cells + 1 : remaining - minimum;
-        const Cells<Words> prior = retainChordCosts ? Cells<Words>{} : result.chordMask;
+        Cells<Words> prior;
+        if constexpr (WithChordCosts) prior = result.chordMask;
         Cells<Words> regionOpens, regionChords;
         for (const typename Pool<Words>::Plan &plan : pool.plans.span(region)) {
             const typename Residual<Words>::Cost cost = residual.measure(plan, pool.components);
@@ -590,7 +608,7 @@ void ClickPlans::estimate(const Board::Geometry<Words> &geometry, const KnownLay
                 regionOpens |= cost.opens;
                 regionChords |= cost.chords;
             }
-            if (!retainChordCosts) {
+            if constexpr (WithChordCosts) {
                 cost.chords.forEachSetBit([&](int center) {
                     if (!result.chordMask.test(center) || cost.clicks < scratch[center]) scratch[center] = cost.clicks;
                 });
@@ -599,7 +617,7 @@ void ClickPlans::estimate(const Board::Geometry<Words> &geometry, const KnownLay
         }
         if (independent) {
             // 各区的中心互不重叠，只保留本区采用该双击比本区最优多用的点击数。
-            if (!retainChordCosts) (result.chordMask & ~prior).forEachSetBit([&](int center) { scratch[center] -= least; });
+            if constexpr (WithChordCosts) (result.chordMask & ~prior).forEachSetBit([&](int center) { scratch[center] -= least; });
             minimum += least;
         }
         opens |= regionOpens;
@@ -608,7 +626,7 @@ void ClickPlans::estimate(const Board::Geometry<Words> &geometry, const KnownLay
     const bool matches = !independent || minimum == remaining;
     result.opens = matches ? opens : Cells<Words>{};
     result.bestChords = matches ? chords : Cells<Words>{};
-    if (!retainChordCosts) {
+    if constexpr (WithChordCosts) {
         int rank = 0;
         result.chordMask.forEachSetBit([&](int center) { result.chordCosts[rank++] = scratch[center] + minimum; });
     }
@@ -616,9 +634,9 @@ void ClickPlans::estimate(const Board::Geometry<Words> &geometry, const KnownLay
 
 template <int Words>
 typename ClickPlans::Estimate<Words>::Bound ClickPlans::Estimate<Words>::chordBound(
-        const Move &move, int remaining, int rootMinimum) const {
+        const SearchMoves::Step &move, int remaining, int rootMinimum) const {
     const int cell = move.cell;
-    const bool open = move.kind == Move::Kind::OpenAndChord;
+    const bool open = move.openBeforeChord;
     // 无双击方案时以高于最大预算的界排除该中心。
     int cost = std::numeric_limits<unsigned short>::max();
     if (chordMask.test(cell)) {
@@ -635,30 +653,36 @@ typename ClickPlans::Estimate<Words>::Bound ClickPlans::Estimate<Words>::chordBo
 }
 
 template void ClickPlans::Pool<2>::clear();
-template ClickPlans::Result<2> ClickPlans::build<2>(const Board::Geometry<2> &, const KnownLayout<2> &,
+template ClickPlans::Result<2> ClickPlans::build<2>(const Board::Geometry<2> &, const Cells<2> &,
     const BoardState<2> &, int, int, Pool<2> &);
-template bool ClickPlans::minimum<2>(const Board::Geometry<2> &, const KnownLayout<2> &, const BoardState<2> &,
-    const Result<2> &, const Pool<2> &, int, int &);
-template void ClickPlans::estimate<2>(const Board::Geometry<2> &, const KnownLayout<2> &, const BoardState<2> &,
-    const Result<2> &, const Pool<2> &, int, Estimate<2> &, bool);
-template ClickPlans::Estimate<2>::Bound ClickPlans::Estimate<2>::chordBound(const Move &, int, int) const;
+template ClickPlans::Minimum ClickPlans::minimum<2>(const Board::Geometry<2> &, const BoardState<2> &,
+    const Result<2> &, const Pool<2> &, int);
+template void ClickPlans::estimate<2>(const Board::Geometry<2> &, const BoardState<2> &,
+    const Result<2> &, const Pool<2> &, int, Estimate<2> &);
+template void ClickPlans::refreshFirstMoves<2>(const Board::Geometry<2> &, const BoardState<2> &,
+    const Result<2> &, const Pool<2> &, int, Estimate<2> &);
+template ClickPlans::Estimate<2>::Bound ClickPlans::Estimate<2>::chordBound(const SearchMoves::Step &, int, int) const;
 
 template void ClickPlans::Pool<4>::clear();
-template ClickPlans::Result<4> ClickPlans::build<4>(const Board::Geometry<4> &, const KnownLayout<4> &,
+template ClickPlans::Result<4> ClickPlans::build<4>(const Board::Geometry<4> &, const Cells<4> &,
     const BoardState<4> &, int, int, Pool<4> &);
-template bool ClickPlans::minimum<4>(const Board::Geometry<4> &, const KnownLayout<4> &, const BoardState<4> &,
-    const Result<4> &, const Pool<4> &, int, int &);
-template void ClickPlans::estimate<4>(const Board::Geometry<4> &, const KnownLayout<4> &, const BoardState<4> &,
-    const Result<4> &, const Pool<4> &, int, Estimate<4> &, bool);
-template ClickPlans::Estimate<4>::Bound ClickPlans::Estimate<4>::chordBound(const Move &, int, int) const;
+template ClickPlans::Minimum ClickPlans::minimum<4>(const Board::Geometry<4> &, const BoardState<4> &,
+    const Result<4> &, const Pool<4> &, int);
+template void ClickPlans::estimate<4>(const Board::Geometry<4> &, const BoardState<4> &,
+    const Result<4> &, const Pool<4> &, int, Estimate<4> &);
+template void ClickPlans::refreshFirstMoves<4>(const Board::Geometry<4> &, const BoardState<4> &,
+    const Result<4> &, const Pool<4> &, int, Estimate<4> &);
+template ClickPlans::Estimate<4>::Bound ClickPlans::Estimate<4>::chordBound(const SearchMoves::Step &, int, int) const;
 
 template void ClickPlans::Pool<8>::clear();
-template ClickPlans::Result<8> ClickPlans::build<8>(const Board::Geometry<8> &, const KnownLayout<8> &,
+template ClickPlans::Result<8> ClickPlans::build<8>(const Board::Geometry<8> &, const Cells<8> &,
     const BoardState<8> &, int, int, Pool<8> &);
-template bool ClickPlans::minimum<8>(const Board::Geometry<8> &, const KnownLayout<8> &, const BoardState<8> &,
-    const Result<8> &, const Pool<8> &, int, int &);
-template void ClickPlans::estimate<8>(const Board::Geometry<8> &, const KnownLayout<8> &, const BoardState<8> &,
-    const Result<8> &, const Pool<8> &, int, Estimate<8> &, bool);
-template ClickPlans::Estimate<8>::Bound ClickPlans::Estimate<8>::chordBound(const Move &, int, int) const;
+template ClickPlans::Minimum ClickPlans::minimum<8>(const Board::Geometry<8> &, const BoardState<8> &,
+    const Result<8> &, const Pool<8> &, int);
+template void ClickPlans::estimate<8>(const Board::Geometry<8> &, const BoardState<8> &,
+    const Result<8> &, const Pool<8> &, int, Estimate<8> &);
+template void ClickPlans::refreshFirstMoves<8>(const Board::Geometry<8> &, const BoardState<8> &,
+    const Result<8> &, const Pool<8> &, int, Estimate<8> &);
+template ClickPlans::Estimate<8>::Bound ClickPlans::Estimate<8>::chordBound(const SearchMoves::Step &, int, int) const;
 
 } // 命名空间 mss::thrp

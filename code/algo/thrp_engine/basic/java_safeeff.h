@@ -1,6 +1,6 @@
 #pragma once
 
-#include "algo/thrp_engine/thrp_type.h"
+#include "algo/thrp_engine/move.h"
 #include "core/datastructure/dynamic_bitset.h"
 #include "game/position.h"
 

@@ -83,14 +83,17 @@
   <ItemGroup>
     <ClCompile Include="..\code\main.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\basic\java_safeeff.cpp" />
+    <ClCompile Include="..\code\algo\thrp_engine\board.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\dom\dom.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\effboard_finder\eff_opening.cpp" />
+    <ClCompile Include="..\code\algo\thrp_engine\move_proof\isolated_island.cpp" />
+    <ClCompile Include="..\code\algo\thrp_engine\move_proof\local_check.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\move_proof\move_proof.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\thrp.cpp" />
-    <ClCompile Include="..\code\algo\thrp_engine\thrp_type.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\bruteforce\click_plans.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\bruteforce\layout_filter\layout_filter.cpp" />
-    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\moves.cpp" />
+    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\layout_filter\joint_filter.cpp" />
+    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\search_moves.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\bruteforce\scoring.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\bruteforce\strategy.cpp" />
     <ClCompile Include="..\code\algo\probability_engine\basic\basic.cpp" />
@@ -118,14 +121,18 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\code\algo\thrp_engine\basic\java_safeeff.h" />
+    <ClInclude Include="..\code\algo\thrp_engine\board.h" />
     <ClInclude Include="..\code\algo\thrp_engine\dom\dom.h" />
     <ClInclude Include="..\code\algo\thrp_engine\effboard_finder\eff_opening.h" />
+    <ClInclude Include="..\code\algo\thrp_engine\move.h" />
+    <ClInclude Include="..\code\algo\thrp_engine\move_proof\isolated_island.h" />
+    <ClInclude Include="..\code\algo\thrp_engine\move_proof\local_check.h" />
     <ClInclude Include="..\code\algo\thrp_engine\move_proof\move_proof.h" />
     <ClInclude Include="..\code\algo\thrp_engine\thrp.h" />
-    <ClInclude Include="..\code\algo\thrp_engine\thrp_type.h" />
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\click_plans.h" />
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\layout_filter\layout_filter.h" />
-    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\moves.h" />
+    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\layout_filter\joint_filter.h" />
+    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\search_moves.h" />
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\scoring.h" />
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\strategy.h" />
     <ClInclude Include="..\code\algo\probability_engine\basic\basic.h" />
@@ -171,6 +178,8 @@
     <ClInclude Include="..\code\ui\ui.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="..\code\tools\NN_trainer\common\adaptive_crn.h" />
+    <ClInclude Include="..\code\tools\NN_trainer\common\world_pool.h" />
     <None Include="..\code\tools\fifty_fifty_catalog\generate.cpp" />
     <None Include="..\code\tools\fifty_fifty_catalog\patterns.csv" />
     <None Include="..\code\ui\build_wasm.py" />
@@ -213,8 +222,8 @@
     <ClInclude Include="..\code\test\common.h" />
     <ClInclude Include="..\code\test\cases.h" />
     <ClInclude Include="..\code\test\harness.h" />
-    <ClInclude Include="..\code\test\benchmark\thrp_root.h" />
     <ClInclude Include="..\code\test\benchmark\performance.h" />
     <ClInclude Include="..\code\test\correctness\README.h" />
+    <ClInclude Include="..\code\test\correctness\thrp_progress.h" />
   </ItemGroup>
 </Project>

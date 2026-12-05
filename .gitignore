@@ -5,3 +5,12 @@ build-*/
 *.suo
 *.log
 current-analysis-backup.json
+/code/tools/NN_trainer/v2/frozen/*.pt
+/code/tools/NN_trainer/v2/frozen/*.onnx
+/code/tools/NN_trainer/common/excluded_seeds.txt
+/code/tools/NN_trainer/**/__pycache__/
+/code/tools/NN_trainer/v2/build/
+/code/tools/NN_trainer/*/collection/
+/code/tools/NN_trainer/v1/ioe-40000/
+/ioe-40000/
+/mss-engine-sampler-v2.tar.gz

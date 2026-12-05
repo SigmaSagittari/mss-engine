@@ -1,6 +1,10 @@
 #pragma once
 
+#include "algo/thrp_engine/board.h"
+#include "algo/thrp_engine/bruteforce/layout_filter/layout_filter.h"
 #include "algo/thrp_engine/bruteforce/scoring.h"
+#include "algo/thrp_engine/move.h"
+#include "core/datastructure/span.h"
 #include "core/datastructure/vector.h"
 #include "core/datastructure/vector_pool.h"
 #include "game/position.h"
@@ -12,15 +16,16 @@ namespace mss::thrp {
 // 筛出可达到目标 ThrP 的雷图，在这些雷图上求共享策略并评估首招。
 struct Strategy {
     struct Config {
-        Scoring::Config scoring;
-        unsigned long long jointMemoryBytes; // 9×9 联合筛选允许的内存字节数，0 时逐盘筛选。
+        LayoutFilter::Config filter;
+        Scoring::Config::Mode mode;
         unsigned long long queryLimit; // 所有首招共享的首次余击查询上限，0 表示不允许新增查询。
     };
 
     struct Progress {
         enum class Phase { Filtering, Search };
+
         Phase phase;
-        LayoutStatistics filtered; // 搜索阶段沿用筛选结束时的统计。
+        LayoutFilter::Progress filtered; // 筛选阶段的当前统计，搜索阶段沿用筛选结束时的统计。
         unsigned long long queries; // 搜索阶段累计占用的首次余击查询数，筛选时为 0。
     };
 
@@ -59,22 +64,36 @@ struct Strategy {
         bool exhausted; // 至少有一项评估因还需新查询且额度已用完而中断。
 
         Result() : eligible(0), domCalls(0), nodes(0), queries(0), exhausted(false) {}
+
+        // 保留首项的招法（包括空招）。没有评估记录时返回空招。
+        Move move() const { return evaluations.size ? evaluations[0].move : Move{}; }
     };
 
-    // position、geometry、boardState 对应同一有解局面，spent 为进入该局面前已付点击。
-    // requested 非空时评估指定格号上的各招；否则有 fixed 则只评估它，两者皆空时搜索选招。
-    // 额度用尽时保留已完成批次。输入和回调借用至返回，回调不可重入同位宽的搜索。
-    template <int Words> Result solve(const Position::State &position, const Board::Geometry<Words> &geometry,
-                                      const BoardState<Words> &boardState, int spent, const Move &fixed, const vector<int> &requested,
-                                      const Config &config, const std::function<void(const Progress &)> &progress = {});
+    // position 须有解且不超过 512 格。flags 为玩家实旗，spent 为已付点击。
+    // 额度用尽时保留已完成批次。输入和回调借用至返回。
+    // 同一线程的筛选回调不得开始任何位宽的筛选；搜索回调不得再次调用同位宽的 solve。
+    Result solve(const Position::State &position, const DynamicBitset &flags, int spent, const Config &config,
+                 const std::function<void(const Progress &)> &progress = {});
+
+    // 只从已给定的首招出发评估策略。空招时自动选招。
+    Result solve(const Position::State &position, const DynamicBitset &flags, int spent, const Move &fixed,
+                 const Config &config, const std::function<void(const Progress &)> &progress = {});
+
+    // 评估指定格号上的各招。空列表时自动选招。
+    Result solve(const Position::State &position, const DynamicBitset &flags, int spent, const vector<int> &requested,
+                 const Config &config, const std::function<void(const Progress &)> &progress = {});
 
   private:
     template <int Words> struct Workspace;
     template <int Words> Workspace<Words> &getWorkspace();
     template <int Words, typename Score> struct Search;
+    Result solveRoot(const Position::State &position, const DynamicBitset &flags, int spent, const Move &fixed,
+                     span<const int> requested, const Config &config, const std::function<void(const Progress &)> &progress);
+    template <int Words> Result solveSized(const Position::State &position, const DynamicBitset &flags, int spent, const Move &fixed,
+                                           span<const int> requested, const Config &config, const std::function<void(const Progress &)> &progress);
     template <int Words, typename Score>
     void solveScored(const Board::Geometry<Words> &geometry, const BoardState<Words> &boardState, int spent,
-                     const vector<Layout<Words>> &layouts, const Move &fixed, const vector<int> &requested, const Config &config,
+                     const vector<LayoutFilter::Layout<Words>> &layouts, const Move &fixed, span<const int> requested, const Config &config,
                      const std::function<void(const unsigned long long &)> &progress, Result &result);
 };
 

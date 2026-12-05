@@ -2,8 +2,6 @@
 
 #include <compare>
 
-#include "algo/thrp_engine/thrp_type.h"
-
 namespace mss::thrp {
 
 // 按给定目标和评分模式计算单张雷图的结算分。
@@ -32,12 +30,12 @@ struct Scoring {
     };
 
     // 3BV 与总击（含插拔旗）对应同一雷图；0 击或低于门槛返回零分。
-    Score score(int threeBV, int clicks, const Board &board, const Config &config);
+    Score score(int threeBV, int clicks, int rows, int cols, int mines, const Config &config);
 
   private:
     // 判断某个图的难度（WOM 难度） 是否低于 8。
     bool belowEight(int height, int width, int mines);
-    long double ceff(int scaled, int total, const Board &board);
+    long double ceff(int scaled, int total, int rows, int cols, int mines);
 };
 
 } // 命名空间 mss::thrp
