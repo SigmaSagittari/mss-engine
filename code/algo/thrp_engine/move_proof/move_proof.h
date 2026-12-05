@@ -1,25 +1,22 @@
 #pragma once
 
-#include "algo/thrp_engine/thrp_type.h"
-#include "core/datastructure/span.h"
+#include "algo/thrp_engine/move.h"
+#include "core/datastructure/dynamic_bitset.h"
+#include "game/position.h"
 
 namespace mss::thrp {
 
-// 从对全部剩余雷图成立的事实证明可作为最优首招的招法。
+// 先检查单招证优规则，再尝试独立孤岛。
 struct MoveProof {
-    template <int Words> struct Facts {
-        Cells<Words> mines; // 已确定为雷的格，可以只提供其中一部分。
-        Cells<Words> safe; // 已确定安全的格，可以只提供其中一部分。
-        Cells<Words> possibleZeros; // 覆盖全部可能的零格，允许保守扩大。
-    };
-
-    // 只读取已揭格的 digits，数组须有本盘格数个槽。facts 必须对所有候选雷图成立。
-    // 返回已证可作最优首招的单开或双击，规则无结论时返回空招。输入借用至返回。
-    template <int Words> Move prove(const Board::Geometry<Words> &geometry, const BoardState<Words> &boardState,
-                                    span<const std::uint8_t> digits, const Facts<Words> &facts);
+    // 观测、概率及池须对应同一有解盘面。flags 用盘面格号记录实旗。输入借用至返回。
+    // 返回已证可作全局最优首招的单开或双击。无结论或超过 512 格时返回空招。
+    Move prove(const Position::State &position, const Position::Pool &positions,
+               const Position::ProbabilityResult &probability, const DynamicBitset &flags);
 
   private:
-    template <int Words> struct ChordProof;
+    template <int Words>
+    Move proveSized(const Position::State &position, const Position::Pool &positions,
+                    const Position::ProbabilityResult &probability, const DynamicBitset &flags);
 };
 
 } // 命名空间 mss::thrp

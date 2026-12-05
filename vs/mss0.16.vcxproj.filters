@@ -74,6 +74,8 @@
     <Filter Include="tools">
       <UniqueIdentifier>{4466FFB4-B0D1-5240-98CD-EF898281AB6B}</UniqueIdentifier>
     </Filter>
+    <Filter Include="tools\NN_trainer" />
+    <Filter Include="tools\NN_trainer\common" />
     <Filter Include="tools\fifty_fifty_catalog">
       <UniqueIdentifier>{FCDF31B5-EF18-553A-98C5-F74CEEF8C2ED}</UniqueIdentifier>
     </Filter>
@@ -82,19 +84,25 @@
     <ClCompile Include="..\code\algo\thrp_engine\basic\java_safeeff.cpp">
       <Filter>algo\thrp_engine\basic</Filter>
     </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\board.cpp">
+      <Filter>algo\thrp_engine</Filter>
+    </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\dom\dom.cpp">
       <Filter>algo\thrp_engine\dom</Filter>
     </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\effboard_finder\eff_opening.cpp">
       <Filter>algo\thrp_engine\effboard_finder</Filter>
     </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\move_proof\isolated_island.cpp">
+      <Filter>algo\thrp_engine\move_proof</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\move_proof\local_check.cpp">
+      <Filter>algo\thrp_engine\move_proof</Filter>
+    </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\move_proof\move_proof.cpp">
       <Filter>algo\thrp_engine\move_proof</Filter>
     </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\thrp.cpp">
-      <Filter>algo\thrp_engine</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\thrp_type.cpp">
       <Filter>algo\thrp_engine</Filter>
     </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\bruteforce\click_plans.cpp">
@@ -103,7 +111,10 @@
     <ClCompile Include="..\code\algo\thrp_engine\bruteforce\layout_filter\layout_filter.cpp">
       <Filter>algo\thrp_engine\bruteforce\layout_filter</Filter>
     </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\moves.cpp">
+    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\layout_filter\joint_filter.cpp">
+      <Filter>algo\thrp_engine\bruteforce\layout_filter</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\search_moves.cpp">
       <Filter>algo\thrp_engine\bruteforce</Filter>
     </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\bruteforce\scoring.cpp">
@@ -115,19 +126,28 @@
     <ClInclude Include="..\code\algo\thrp_engine\basic\java_safeeff.h">
       <Filter>algo\thrp_engine\basic</Filter>
     </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\board.h">
+      <Filter>algo\thrp_engine</Filter>
+    </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\dom\dom.h">
       <Filter>algo\thrp_engine\dom</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\effboard_finder\eff_opening.h">
       <Filter>algo\thrp_engine\effboard_finder</Filter>
     </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\move.h">
+      <Filter>algo\thrp_engine</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\move_proof\isolated_island.h">
+      <Filter>algo\thrp_engine\move_proof</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\move_proof\local_check.h">
+      <Filter>algo\thrp_engine\move_proof</Filter>
+    </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\move_proof\move_proof.h">
       <Filter>algo\thrp_engine\move_proof</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\thrp.h">
-      <Filter>algo\thrp_engine</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\thrp_type.h">
       <Filter>algo\thrp_engine</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\click_plans.h">
@@ -136,7 +156,10 @@
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\layout_filter\layout_filter.h">
       <Filter>algo\thrp_engine\bruteforce\layout_filter</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\moves.h">
+    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\layout_filter\joint_filter.h">
+      <Filter>algo\thrp_engine\bruteforce\layout_filter</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\search_moves.h">
       <Filter>algo\thrp_engine\bruteforce</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\scoring.h">
@@ -317,6 +340,12 @@
       <Filter>game</Filter>
     </ClInclude>
     <ClCompile Include="..\code\main.cpp" />
+    <ClInclude Include="..\code\tools\NN_trainer\common\adaptive_crn.h">
+      <Filter>tools\NN_trainer\common</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\tools\NN_trainer\common\world_pool.h">
+      <Filter>tools\NN_trainer\common</Filter>
+    </ClInclude>
     <None Include="..\code\tools\fifty_fifty_catalog\generate.cpp">
       <Filter>tools\fifty_fifty_catalog</Filter>
     </None>
@@ -436,13 +465,13 @@
     <ClInclude Include="..\code\test\harness.h">
       <Filter>test</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\test\benchmark\thrp_root.h">
-      <Filter>test\benchmark</Filter>
-    </ClInclude>
     <ClInclude Include="..\code\test\benchmark\performance.h">
       <Filter>test\benchmark</Filter>
     </ClInclude>
     <ClInclude Include="..\code\test\correctness\README.h">
+      <Filter>test\correctness</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\test\correctness\thrp_progress.h">
       <Filter>test\correctness</Filter>
     </ClInclude>
   </ItemGroup>

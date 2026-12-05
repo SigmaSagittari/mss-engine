@@ -1,122 +1,47 @@
 #include "algo/thrp_engine/move_proof/move_proof.h"
 
+#include "algo/thrp_engine/board.h"
+#include "algo/thrp_engine/move_proof/isolated_island.h"
+#include "algo/thrp_engine/move_proof/local_check.h"
+
 namespace mss::thrp {
 
-template <int Words> struct MoveProof::ChordProof {
-    const Board::Geometry<Words> &geometry;
-    Cells<Words> hidden, zeros, centers;
-
-    struct Witness { Cells<Words> opens, chords; };
-
-    Move chord(const Cells<Words> &unpaid, const Cells<Words> &mines,
-                    const Cells<Words> &shownNumbers, span<const std::uint8_t> digits) const;
-    bool witness(const Cells<Words> &targets, int target, Witness &found) const;
-};
-
-template <int Words>
-Move MoveProof::ChordProof<Words>::chord(const Cells<Words> &unpaid, const Cells<Words> &mines,
-                              const Cells<Words> &shownNumbers, span<const std::uint8_t> digits) const {
-    const vector<Cells<Words>> &adjacent = geometry.adjacent();
-    for (Cells<Words> choices = shownNumbers; choices.any();) {
-        const int cell = choices.firstSetBit();
-        choices.reset(cell);
-        const Cells<Words> nearbyMines = adjacent[cell] & mines;
-        if (nearbyMines.popcount() != digits[cell]) continue;
-        const Cells<Words> added = nearbyMines & unpaid;
-        const int flagCost = added.popcount();
-        if (flagCost > 1) continue;
-        const Cells<Words> targets = adjacent[cell] & hidden;
-        if ((targets & zeros).any() || targets.popcount() < 1 + flagCost) continue;
-
-        Cells<Words> payingCenters;
-        if (flagCost) {
-            const Cells<Words> outside = geometry.neighborsOf(hidden & ~targets) & centers;
-            // 还会用来跨出目标的旗不能抵掉双击中新付的旗费。
-            payingCenters = geometry.neighborsOf(added | (unpaid & ~geometry.neighborsOf(outside)));
-        }
-        Witness witnesses[8];
-        int count = 0;
-        const Board::Neighbors &around = geometry.board.neighbors()[cell];
-        for (int slot = 0, end = around.count; slot < end; ++slot) {
-            const int target = around.cells[slot];
-            if (!targets.test(target) || (adjacent[target] & zeros).any()) continue;
-            Witness found;
-            if (!witness(targets, target, found)) continue;
-            if (!flagCost) return {Move::Kind::Chord, cell};
-            for (int i = 0; i < count; ++i) {
-                const Witness &prior = witnesses[i];
-                if ((prior.opens & found.opens).any()) continue;
-                if (!(prior.chords & found.chords & ~payingCenters).any())
-                    return {Move::Kind::Chord, cell, geometry.neighborFlags(cell, added)};
-            }
-            witnesses[count++] = found;
-        }
-    }
+Move MoveProof::prove(const Position::State &position, const Position::Pool &positions,
+        const Position::ProbabilityResult &probability, const DynamicBitset &flags) {
+    const int cells = position.board.cells.rows() * position.board.cells.cols();
+    if (cells <= 128) return proveSized<2>(position, positions, probability, flags);
+    if (cells <= 256) return proveSized<4>(position, positions, probability, flags);
+    if (cells <= Board::maxCells) return proveSized<8>(position, positions, probability, flags);
     return {};
 }
 
 template <int Words>
-bool MoveProof::ChordProof<Words>::witness(const Cells<Words> &targets, int target, Witness &found) const {
-    // 证人给出原策略为揭开 target 所付的一击。双击对外部的揭格须能在目标内重现。
-    const vector<Cells<Words>> &adjacent = geometry.adjacent();
-    found.opens.set(target);
-    const Board::Neighbors &around = geometry.board.neighbors()[target];
-    for (int i = 0, end = around.count; i < end; ++i) {
-        const int center = around.cells[i];
-        if (!centers.test(center)) continue;
-        found.chords.set(center);
-        const Cells<Words> outside = adjacent[center] & hidden & ~targets;
-        if (!outside.any()) continue;
-        if (!targets.test(center)) return false;
-        found.opens.set(center);
-        const Board::Neighbors &neighbors = geometry.board.neighbors()[center];
-        for (int j = 0, end = neighbors.count; j < end; ++j) {
-            const int other = neighbors.cells[j];
-            if (!centers.test(other)) continue;
-            Cells<Words> covered = adjacent[other];
-            covered.set(other);
-            if (!(outside & ~covered).any()) continue;
-            if (zeros.test(other) || (adjacent[other] & hidden & ~targets).any()) return false;
-            found.chords.set(other);
+Move MoveProof::proveSized(const Position::State &position, const Position::Pool &positions,
+        const Position::ProbabilityResult &probability, const DynamicBitset &flags) {
+    const probability::ObservedBoard::Result &board = position.board;
+    const Board::Geometry<Words> geometry(board.cells.rows(), board.cells.cols(), board.totalMines);
+    const int cells = geometry.board.cells;
+    BoardState<Words> state{};
+    flags.forEachSetBit([&](int cell) { state.flags.set(cell); });
+    Cells<Words> mines, safe;
+    // 危险：只填已揭格的数字，单招证优也只访问这些格。
+    std::uint8_t digits[Words * 64];
+    probability::ObservedBoard observed;
+    probability::Probability solver;
+    for (int cell = 0; cell < cells; ++cell) {
+        const probability::ObservedBoard::CellState value = board.cells[0][cell];
+        if (observed.isNumber(value)) {
+            state.revealed.set(cell);
+            digits[cell] = observed.numberValue(value);
+        } else {
+            const long double mine = solver.mineProbability(probability.boxes, positions.probabilities, cell, board, position.basic, position.structure);
+            if (mine == 1.0L) mines.set(cell);
+            else if (mine == 0.0L) safe.set(cell);
         }
     }
-    return true;
+    const Move local = LocalCheck().prove(geometry, state, {digits, cells}, mines, safe, Cells<Words>(cells));
+    if (local.kind != Move::Kind::None) return local;
+    return IsolatedIsland().prove(geometry, state, mines, safe);
 }
-
-template <int Words>
-Move MoveProof::prove(const Board::Geometry<Words> &geometry, const BoardState<Words> &boardState,
-        span<const std::uint8_t> digits, const Facts<Words> &facts) {
-    const Cells<Words> hidden = Cells<Words>(geometry.board.cells) & ~(boardState.revealed | facts.mines);
-    Cells<Words> zeros = facts.possibleZeros & hidden, shownNumbers;
-    facts.mines.forEachSetBit([&](int cell) { zeros &= ~geometry.adjacent()[cell]; });
-    boardState.revealed.forEachSetBit([&](int cell) {
-        if (digits[cell]) shownNumbers.set(cell);
-    });
-    const Cells<Words> centers = hidden | shownNumbers;
-    // 只有所有实旗均已证为雷时，补旗双击的交换论证才成立。
-    if (!(boardState.flags & ~facts.mines).any()) {
-        const ChordProof<Words> proof{geometry, hidden, zeros, centers};
-        const Move chord = proof.chord(facts.mines & ~boardState.flags, facts.mines, shownNumbers, digits);
-        if (chord.kind != Move::Kind::None) return chord;
-    }
-
-    Cells<Words> safe = facts.safe & hidden & ~boardState.flags & ~zeros;
-    const vector<Cells<Words>> &adjacent = geometry.adjacent();
-    while (safe.any()) {
-        const int cell = safe.firstSetBit();
-        safe.reset(cell);
-        if ((adjacent[cell] & zeros).any()) continue;
-        bool single = true;
-        (adjacent[cell] & centers).forEachSetBit([&](int center) {
-            single &= (adjacent[center] & hidden).popcount() <= 1;
-        });
-        if (single) return {Move::Kind::Open, cell};
-    }
-    return {};
-}
-
-template Move MoveProof::prove<2>(const Board::Geometry<2> &, const BoardState<2> &, span<const std::uint8_t>, const Facts<2> &);
-template Move MoveProof::prove<4>(const Board::Geometry<4> &, const BoardState<4> &, span<const std::uint8_t>, const Facts<4> &);
-template Move MoveProof::prove<8>(const Board::Geometry<8> &, const BoardState<8> &, span<const std::uint8_t>, const Facts<8> &);
 
 } // 命名空间 mss::thrp

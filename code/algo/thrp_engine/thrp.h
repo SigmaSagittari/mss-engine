@@ -28,8 +28,12 @@ struct ThrP {
         };
         Phase phase;
         long double legal; // 筛选前的合法摆法总数。
-        thrp::LayoutStatistics filtered; // 策略搜索期间沿用根筛选结束时的统计。
-        unsigned long long searchQueries; // 策略搜索已占用的首次查询次数，筛选阶段为 0。
+        // 枚举阶段以下四项为零，搜索阶段沿用筛选结束时的统计。
+        unsigned long long rootAnalyzed; // 已筛过的合法摆法数。
+        unsigned long long rootEligible; // 已筛过的摆法中能达到目标的数量。
+        unsigned long long rootDomCalls; // 逐盘筛选进入精确余击求解的次数。
+        unsigned long long rootNodes; // 联合筛选处理的中间状态数，回退到逐盘筛选时保留。
+        unsigned long long searchQueries; // 搜索中累计的首次余击查询数，搜索前为零。
     };
 
     struct Result {
@@ -57,18 +61,20 @@ struct ThrP {
         thrp::Strategy::Result strategy; // 持有首招、评估结果和分布；只返回招法时仅填招法。
 
         // 返回当前结果的第一招；没有可用招法时返回空招。
-        thrp::Move move() const { return strategy.evaluations.size ? strategy.evaluations[0].move : thrp::Move{}; }
+        thrp::Move move() const { return strategy.move(); }
     };
+
+    // 是否能对给定格数执行证优和策略搜索。cells 为盘面格数。
+    bool supportsSize(int cells);
 
     // state 须属于 positions 且有解。flags 是实旗，spent 是开局至今已付点击，含插拔旗。
     // requested 借用至返回，空时全盘选招，非空时只评估指定格号并跳过自动证优和回退。
-    // 超过 512 格时只计算合法摆法和配置允许的后备招。回调不可重入同一掩码位宽的分析。
+    // 超过 512 格时只计算合法摆法和配置允许的后备招。
+    // 同一线程的筛选阶段回调不得开始任何位宽的筛选；搜索阶段回调不得进入同位宽的策略求解。
     Result analyze(Position::State &state, Position::Pool &positions, const DynamicBitset &flags, int spent,
                    const vector<int> &requested, const Config &config, const std::function<void(const Progress &)> &progress = {});
 
   private:
-    template <int Words> Result analyzeSized(Position::State &state, Position::Pool &positions, const DynamicBitset &flags, int spent,
-                                            const vector<int> &requested, const Config &config, const std::function<void(const Progress &)> &progress);
     void offerFallback(const thrp::Move &move, Result &result);
 };
 

@@ -1,4 +1,4 @@
-#include "algo/thrp_engine/bruteforce/moves.h"
+#include "algo/thrp_engine/bruteforce/search_moves.h"
 
 #include <algorithm>
 #include <bit>
@@ -9,17 +9,29 @@
 
 namespace mss::thrp {
 
-template <int Words> struct Moves::Target {
+template <int Words>
+void SearchMoves::KnownLayout<Words>::assign(const Board::Geometry<Words> &geometry, const Cells<Words> &mineCells) {
+    const vector<Cells<Words>> &adjacent = geometry.adjacent();
+    mines = mineCells;
+    zeros = {};
+    for (int cell = 0; cell < geometry.board.cells; ++cell) {
+        const int digit = mines.test(cell) ? mineDigit : (mines & adjacent[cell]).popcount();
+        digits[cell] = digit;
+        if (!digit) zeros.set(cell);
+    }
+}
+
+template <int Words> struct SearchMoves::Target {
     Cells<Words> flags, cells;
 
     bool safe(const Cells<Words> &mines, const Cells<Words> &chord) const {
         return !(cells & mines).any() && (chord & mines) == (chord & flags);
     }
 
-    Target(const Board::Geometry<Words> &geometry, const Move &move, const BoardState<Words> &boardState);
+    Target(const Board::Geometry<Words> &geometry, const Step &move, const BoardState<Words> &boardState);
 };
 
-template <int Words> struct Moves::Workspace {
+template <int Words> struct SearchMoves::Workspace {
     struct Footprint {
         int base;
         Cells<Words> opens, flags;
@@ -29,51 +41,51 @@ template <int Words> struct Moves::Workspace {
     vector<int> reordered;
 };
 
-template <int Words> MSS_NOINLINE Moves::Workspace<Words> &Moves::getWorkspace() {
+template <int Words> MSS_NOINLINE SearchMoves::Workspace<Words> &SearchMoves::getWorkspace() {
     static thread_local Workspace<Words> workspace;
     return workspace;
 }
 
 template <int Words>
-Moves::Target<Words>::Target(const Board::Geometry<Words> &geometry, const Move &move, const BoardState<Words> &boardState)
+SearchMoves::Target<Words>::Target(const Board::Geometry<Words> &geometry, const Step &move, const BoardState<Words> &boardState)
     : flags(boardState.flags) {
     if (move.kind == Move::Kind::Unflag) flags.reset(move.cell);
     else if (move.kind == Move::Kind::Open) cells.set(move.cell);
-    else if (move.kind == Move::Kind::Chord || move.kind == Move::Kind::OpenAndChord) {
+    else if (move.kind == Move::Kind::Chord) {
         const Board::Neighbors &neighbors = geometry.board.neighbors()[move.cell];
         for (unsigned int mask = move.addFlags; mask; mask &= mask - 1) flags.set(neighbors.cells[std::countr_zero(mask)]);
         for (unsigned int mask = move.removeFlags; mask; mask &= mask - 1) flags.reset(neighbors.cells[std::countr_zero(mask)]);
         cells = geometry.adjacent()[move.cell] & ~(boardState.revealed | flags);
-        if (move.kind == Move::Kind::OpenAndChord) cells.set(move.cell);
+        if (move.openBeforeChord) cells.set(move.cell);
     }
 }
 
-template <int Words> struct Moves::Generation {
+template <int Words> struct SearchMoves::Generation {
     const Board::Geometry<Words> &geometry;
     const BoardState<Words> &boardState;
     const vector<KnownLayout<Words>> &boards;
-    const vector<int> &layouts;
-    vector<Move> &moves;
+    span<const int> layouts;
+    vector<Step> &moves;
 
     void run(Stage stage);
-    void appendChords(int cell, Move::Kind kind, Stage stage);
+    void appendChords(int cell, Stage stage, bool openBeforeChord = false);
     void removeDominated();
     void postponeChords();
 };
 
 template <int Words>
-void Moves::Generation<Words>::removeDominated() {
+void SearchMoves::Generation<Words>::removeDominated() {
     const vector<Cells<Words>> &adjacent = geometry.adjacent();
     // 基础点击以外只比较多插的旗和仍须单开的格。相同代价与覆盖保留较早生成的一手。
-    Workspace<Words> &workspace = Moves().getWorkspace<Words>();
+    Workspace<Words> &workspace = SearchMoves().getWorkspace<Words>();
     vector<typename Workspace<Words>::Footprint> &footprints = workspace.footprints;
     footprints.resize(moves.size);
     int supply[Words * 64]{};
     for (int i = 0; i < (int)moves.size; ++i) {
-        const Move &move = moves[i];
+        const Step &move = moves[i];
         typename Workspace<Words>::Footprint &step = footprints[i];
-        step = {move.kind == Move::Kind::OpenAndChord ? 2 : 1, {}, {}, false};
-        if (move.kind == Move::Kind::Chord || move.kind == Move::Kind::OpenAndChord) {
+        step = {move.openBeforeChord ? 2 : 1, {}, {}, false};
+        if (move.kind == Move::Kind::Chord) {
             const Target<Words> target(geometry, move, boardState);
             step.opens = target.cells;
             step.flags = target.flags & ~boardState.flags;
@@ -81,7 +93,7 @@ void Moves::Generation<Words>::removeDominated() {
         } else if (move.kind == Move::Kind::Open) step.opens.set(move.cell);
     }
     for (int b = 0; b < (int)moves.size; ++b) {
-        const Move &replaced = moves[b];
+        const Step &replaced = moves[b];
         const typename Workspace<Words>::Footprint &from = footprints[b];
         if (replaced.kind == Move::Kind::Unflag || !from.opens.any()) continue;
         int choices[2]{-1, -1};
@@ -97,14 +109,14 @@ void Moves::Generation<Words>::removeDominated() {
         const Cells<Words> around = adjacent[replaced.cell];
         const Cells<Words> required = Target<Words>(geometry, replaced, boardState).flags & around;
         for (int a = (int)moves.size - 1; a >= 0; --a) {
-            if (a == (int)b || (moves[a].kind != Move::Kind::Chord && moves[a].kind != Move::Kind::OpenAndChord)) continue;
+            if (a == (int)b || moves[a].kind != Move::Kind::Chord) continue;
             const typename Workspace<Words>::Footprint &to = footprints[a];
             if (!(to.opens & rare).any()) continue;
             const Cells<Words> extra = to.flags & ~from.flags;
             if ((from.opens & ~to.opens).popcount() + extra.popcount() > from.base - to.base) continue;
             bool payable = true;
             if (extra.any())
-                for (int id : span<const int>{layouts.data, (int)layouts.size}) {
+                for (int id : layouts) {
                     if ((boards[id].mines & around) != required || !(extra & ~boards[id].mines).any()) continue;
                     payable = false;
                     break;
@@ -122,14 +134,14 @@ void Moves::Generation<Words>::removeDominated() {
 }
 
 template <int Words>
-void Moves::Generation<Words>::postponeChords() {
+void SearchMoves::Generation<Words>::postponeChords() {
     const vector<Cells<Words>> &adjacent = geometry.adjacent();
     const KnownLayout<Words> &first = boards[layouts[0]];
     Cells<Words> postponed;
     int count = 0;
     for (int i = 0; i < (int)moves.size; ++i) {
-        const Move &move = moves[i];
-        if (move.kind != Move::Kind::Chord || move.addFlags || move.removeFlags) continue;
+        const Step &move = moves[i];
+        if (move.kind != Move::Kind::Chord || move.openBeforeChord || move.addFlags || move.removeFlags) continue;
         const Cells<Words> neighbors = adjacent[move.cell] & ~boardState.revealed;
         const Cells<Words> flags = neighbors & boardState.flags;
         const Cells<Words> reveals = neighbors & ~flags;
@@ -139,11 +151,11 @@ void Moves::Generation<Words>::postponeChords() {
             if (!same) return;
             const int digit = first.digits[cell];
             if (!digit || (adjacent[cell] & hidden).popcount() > digit + 1) { same = false; return; }
-            for (int id : span<const int>{layouts.data, (int)layouts.size})
+            for (int id : layouts)
                 if (boards[id].digits[cell] != digit) { same = false; break; }
         });
         if (!same) continue;
-        for (int id : span<const int>{layouts.data, (int)layouts.size})
+        for (int id : layouts)
             if ((boards[id].mines & neighbors) != flags) { same = false; break; }
         if (same) {
             postponed.set(move.cell);
@@ -153,11 +165,11 @@ void Moves::Generation<Words>::postponeChords() {
     if (!count || count == (int)moves.size) return;
     int kept = 0;
     for (int i = 0; i < (int)moves.size; ++i)
-        if (moves[i].kind != Move::Kind::Chord || !postponed.test(moves[i].cell)) moves[kept++] = moves[i];
+        if (moves[i].kind != Move::Kind::Chord || moves[i].openBeforeChord || !postponed.test(moves[i].cell)) moves[kept++] = moves[i];
     moves.size = kept;
 }
 
-template <int Words> struct Moves::Partition {
+template <int Words> struct SearchMoves::Partition {
     const vector<Cells<Words>> &adjacent;
     const vector<KnownLayout<Words>> &boards;
     const Cells<Words> &flags;
@@ -199,10 +211,10 @@ template <int Words> struct Moves::Partition {
 };
 
 template <int Words>
-void Moves::group(const Board::Geometry<Words> &geometry, const BoardState<Words> &boardState,
-        const vector<KnownLayout<Words>> &boards, span<const int> layouts, const Move &move, Result<Words> &result) {
+void SearchMoves::group(const Board::Geometry<Words> &geometry, const BoardState<Words> &boardState,
+        const vector<KnownLayout<Words>> &boards, span<const int> layouts, const Step &move, Result<Words> &result) {
     const Target<Words> target(geometry, move, boardState);
-    const bool chord = move.kind == Move::Kind::Chord || move.kind == Move::Kind::OpenAndChord;
+    const bool chord = move.kind == Move::Kind::Chord;
     const Cells<Words> neighbors = chord ? geometry.adjacent()[move.cell] : Cells<Words>{};
     result.flags = target.flags;
     result.groups.size = 0;
@@ -224,7 +236,7 @@ void Moves::group(const Board::Geometry<Words> &geometry, const BoardState<Words
 }
 
 template <int Words>
-void Moves::Generation<Words>::appendChords(int cell, Move::Kind kind, Stage stage) {
+void SearchMoves::Generation<Words>::appendChords(int cell, Stage stage, bool openBeforeChord) {
     const int digit = boards[layouts[0]].digits[cell];
     const Cells<Words> hidden = geometry.adjacent()[cell] & ~boardState.revealed;
     if (hidden.popcount() <= digit + (stage == Stage::Continuation)) return;
@@ -233,7 +245,7 @@ void Moves::Generation<Words>::appendChords(int cell, Move::Kind kind, Stage sta
     constexpr int absent = std::numeric_limits<int>::max();
     int first[256];
     std::fill_n(first, 256, absent);
-    for (int id : span<const int>{layouts.data, (int)layouts.size}) {
+    for (int id : layouts) {
         const unsigned int flags = geometry.neighborFlags(cell, boards[id].mines & hidden);
         first[flags] = std::min(first[flags], id);
     }
@@ -245,18 +257,18 @@ void Moves::Generation<Words>::appendChords(int cell, Move::Kind kind, Stage sta
         if (first[flags] != absent) patterns[count++] = flags;
         flags = (flags - mask) & mask;
     } while (flags);
-    if (kind == Move::Kind::OpenAndChord)
+    if (openBeforeChord)
         std::sort(patterns, patterns + count, [&](unsigned int a, unsigned int b) { return first[a] < first[b]; });
     for (int k = 0; k < count; ++k)
-        moves.push_back(Move(kind, cell, patterns[k] & ~paid, paid & ~patterns[k]));
+        moves.push_back(Step(Move::Kind::Chord, cell, patterns[k] & ~paid, paid & ~patterns[k], openBeforeChord));
 }
 
-template <int Words> void Moves::Generation<Words>::run(Stage stage) {
+template <int Words> void SearchMoves::Generation<Words>::run(Stage stage) {
     const bool root = stage == Stage::Root;
     const vector<Cells<Words>> &adjacent = geometry.adjacent();
     const int cells = geometry.board.cells;
     Cells<Words> everyMine(cells), anyMine;
-    for (int id : span<const int>{layouts.data, (int)layouts.size}) {
+    for (int id : layouts) {
         everyMine &= boards[id].mines;
         anyMine |= boards[id].mines;
     }
@@ -266,7 +278,7 @@ template <int Words> void Moves::Generation<Words>::run(Stage stage) {
     for (int cell = 0; cell < cells; ++cell) {
         if (boardState.revealed.test(cell)) {
             const int digit = representative.digits[cell];
-            if (digit != 0) appendChords(cell, Move::Kind::Chord, stage);
+            if (digit != 0) appendChords(cell, stage);
         } else if (!everyMine.test(cell)) {
             moves.push_back({boardState.flags.test(cell) ? Move::Kind::Unflag : Move::Kind::Open, cell});
         }
@@ -277,7 +289,7 @@ template <int Words> void Moves::Generation<Words>::run(Stage stage) {
     Cells<Words> covered;
     if (flagsAreMines) {
         for (int i = 0; i < (int)moves.size; ++i) {
-            const Move &move = moves[i];
+            const Step &move = moves[i];
             if (move.kind == Move::Kind::Chord && !move.addFlags && !move.removeFlags)
                 covered |= adjacent[move.cell] & ~boardState.flags;
         }
@@ -286,13 +298,13 @@ template <int Words> void Moves::Generation<Words>::run(Stage stage) {
     Cells<Words> openAndChord;
     int kept = 0;
     for (int i = 0; i < (int)moves.size; ++i) {
-        const Move move = moves[i];
+        const Step move = moves[i];
         if (move.kind == Move::Kind::Open) {
             if (covered.test(move.cell)) continue;
             const int digit = representative.digits[move.cell];
-            bool same = digit > 0 && digit < KnownLayout<Words>::mineDigit && !anyMine.test(move.cell);
+            bool same = digit > 0 && !anyMine.test(move.cell);
             if (same)
-                for (int id : span<const int>{layouts.data, (int)layouts.size}) {
+                for (int id : layouts) {
                     if (boards[id].digits[move.cell] == digit) continue;
                     same = false;
                     break;
@@ -307,30 +319,34 @@ template <int Words> void Moves::Generation<Words>::run(Stage stage) {
     moves.size = kept;
     // 单开这样的非零必安格不会拆分雷图，只有紧接着双击该格才值得单开。
     // 将两步合成一手，才能按完整代价做支配过滤并在优先队列中排序。
-    openAndChord.forEachSetBit([&](int cell) { appendChords(cell, Move::Kind::OpenAndChord, stage); });
+    openAndChord.forEachSetBit([&](int cell) { appendChords(cell, stage, true); });
     if (flagsAreMines) removeDominated();
     if (moves.size > 1) postponeChords();
 }
 
 template <int Words>
-void Moves::generate(const Board::Geometry<Words> &geometry, const BoardState<Words> &boardState,
-        const vector<KnownLayout<Words>> &boards, const vector<int> &layouts, Stage stage, vector<Move> &moves) {
+void SearchMoves::generate(const Board::Geometry<Words> &geometry, const BoardState<Words> &boardState,
+        const vector<KnownLayout<Words>> &boards, span<const int> layouts, Stage stage, vector<Step> &moves) {
     Generation<Words>{geometry, boardState, boards, layouts, moves}.run(stage);
 }
 
-template void Moves::group<2>(const Board::Geometry<2> &, const BoardState<2> &,
-    const vector<KnownLayout<2>> &, span<const int>, const Move &, Result<2> &);
-template void Moves::generate<2>(const Board::Geometry<2> &, const BoardState<2> &,
-    const vector<KnownLayout<2>> &, const vector<int> &, Stage, vector<Move> &);
+template void SearchMoves::KnownLayout<2>::assign(const Board::Geometry<2> &, const Cells<2> &);
+template void SearchMoves::KnownLayout<4>::assign(const Board::Geometry<4> &, const Cells<4> &);
+template void SearchMoves::KnownLayout<8>::assign(const Board::Geometry<8> &, const Cells<8> &);
 
-template void Moves::group<4>(const Board::Geometry<4> &, const BoardState<4> &,
-    const vector<KnownLayout<4>> &, span<const int>, const Move &, Result<4> &);
-template void Moves::generate<4>(const Board::Geometry<4> &, const BoardState<4> &,
-    const vector<KnownLayout<4>> &, const vector<int> &, Stage, vector<Move> &);
+template void SearchMoves::group<2>(const Board::Geometry<2> &, const BoardState<2> &,
+    const vector<KnownLayout<2>> &, span<const int>, const Step &, Result<2> &);
+template void SearchMoves::generate<2>(const Board::Geometry<2> &, const BoardState<2> &,
+    const vector<KnownLayout<2>> &, span<const int>, Stage, vector<Step> &);
 
-template void Moves::group<8>(const Board::Geometry<8> &, const BoardState<8> &,
-    const vector<KnownLayout<8>> &, span<const int>, const Move &, Result<8> &);
-template void Moves::generate<8>(const Board::Geometry<8> &, const BoardState<8> &,
-    const vector<KnownLayout<8>> &, const vector<int> &, Stage, vector<Move> &);
+template void SearchMoves::group<4>(const Board::Geometry<4> &, const BoardState<4> &,
+    const vector<KnownLayout<4>> &, span<const int>, const Step &, Result<4> &);
+template void SearchMoves::generate<4>(const Board::Geometry<4> &, const BoardState<4> &,
+    const vector<KnownLayout<4>> &, span<const int>, Stage, vector<Step> &);
+
+template void SearchMoves::group<8>(const Board::Geometry<8> &, const BoardState<8> &,
+    const vector<KnownLayout<8>> &, span<const int>, const Step &, Result<8> &);
+template void SearchMoves::generate<8>(const Board::Geometry<8> &, const BoardState<8> &,
+    const vector<KnownLayout<8>> &, span<const int>, Stage, vector<Step> &);
 
 } // 命名空间 mss::thrp

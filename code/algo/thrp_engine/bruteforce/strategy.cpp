@@ -10,9 +10,9 @@
 
 #include "algo/thrp_engine/bruteforce/click_plans.h"
 #include "algo/thrp_engine/bruteforce/layout_filter/layout_filter.h"
-#include "algo/thrp_engine/bruteforce/moves.h"
+#include "algo/thrp_engine/bruteforce/search_moves.h"
 #include "algo/thrp_engine/dom/dom.h"
-#include "algo/thrp_engine/move_proof/move_proof.h"
+#include "algo/thrp_engine/move_proof/local_check.h"
 #include "core/assert.h"
 #include "core/compiler.h"
 #include "core/datastructure/span.h"
@@ -57,7 +57,7 @@ template <int Words> struct Strategy::Workspace {
         };
 
         struct Answer {
-            Move move;
+            SearchMoves::Step move;
             Score score;
             enum class Source { Frame, Cache };
             vectorPool<Win>::vector wins;
@@ -101,9 +101,9 @@ template <int Words> struct Strategy::Workspace {
         };
 
         struct Batch {
-            const Move fixed;
+            const SearchMoves::Step fixed;
             int prefix, previousPrefix;
-            Move previousMove;
+            SearchMoves::Step previousMove;
             Score previousScore, slack;
             bool interrupted;
 
@@ -135,7 +135,7 @@ template <int Words> struct Strategy::Workspace {
         };
 
         struct Action {
-            Move move;
+            SearchMoves::Step move;
             Cells flags;
             vectorPool<Branch>::vector branches;
             int spent;
@@ -145,7 +145,7 @@ template <int Words> struct Strategy::Workspace {
             vectorPool<Pending>::vector pending;
             int checked;
 
-            Action(const Move &move, const Cells &flags, int spent,
+            Action(const SearchMoves::Step &move, const Cells &flags, int spent,
                    vectorPool<Branch>::vector branches, vectorPool<Pending>::vector pending)
                 : move(move), flags(flags), branches(branches), spent(spent), upper(), singleEstimate(), largestBranch(),
                   guaranteed(), possibleWins(0), pending(pending), checked(0) {}
@@ -168,9 +168,9 @@ template <int Words> struct Strategy::Workspace {
         };
 
         struct Frame {
-            Moves::Result<Words> trial;
+            SearchMoves::Result<Words> trial;
             vector<int> ids;
-            vector<Move> moves;
+            vector<SearchMoves::Step> moves;
             vector<Estimate> estimates;
             vector<Win> trialWins, bestWins;
             Choices choices;
@@ -245,13 +245,13 @@ template <int Words> struct Strategy::Workspace {
             }
         };
 
-        vector<KnownLayout<Words>> boards;
+        vector<SearchMoves::KnownLayout<Words>> boards;
         vector<unsigned int> conflicts;
         vector<Cells> regions;
         vector<int> rank, position, wonAt;
         Rewards rewards;
         vector<Candidate> initial;
-        vector<Move> rootMoves;
+        vector<SearchMoves::Step> rootMoves;
         vector<Win> completedWins;
         FlatHashTable<Key, Cached, Hash> exact;
         vectorPool<Win> traces;
@@ -313,12 +313,7 @@ struct Strategy::Search {
         int clicks; // 仅 Found 时为精确余击。
     };
 
-    void solve(const Move &fixed, const vector<int> &requested, const Scoring::Config &scoring, Result &result) {
-        if (!layouts.size) {
-            if (!requested.size && fixed.kind != Move::Kind::None) result.evaluations.push_back({fixed});
-            return;
-        }
-
+    void solve(const Move &fixed, span<const int> requested, const Scoring::Config &scoring, Result &result) {
         prepare(scoring);
         resetQueries();
         exact.clear();
@@ -334,13 +329,13 @@ struct Strategy::Search {
         vector<int> &ids = frames[0].ids;
         ids.resize(layouts.size);
         std::iota(ids.data, ids.data + ids.size, 0);
-        vector<Move> &moves = rootMoves;
-        Moves().generate(geometry, root, boards, ids, Moves::Stage::Root, moves);
+        vector<SearchMoves::Step> &moves = rootMoves;
+        SearchMoves().generate(geometry, root, boards, {ids.data, (int)ids.size}, SearchMoves::Stage::Root, moves);
         vectorPool<Result::Ratio>::vector unsearched{};
         for (int i = 0; i < (int)moves.size; ++i) {
-            const Move &move = moves[i];
+            const SearchMoves::Step &move = moves[i];
             if (!targets.test(move.cell)) continue;
-            result.evaluations.push_back({move});
+            result.evaluations.push_back({move.move()});
             Result::Evaluation &entry = result.evaluations[result.evaluations.size - 1];
             if (!result.exhausted) evaluateRoot(entry, result);
             else {
@@ -362,18 +357,18 @@ struct Strategy::Search {
 
     const Board::Geometry<Words> &geometry;
     const BoardState<Words> &root;
-    const vector<Layout<Words>> &layouts;
+    const vector<LayoutFilter::Layout<Words>> &layouts;
     int spent, safe;
     unsigned long long queryLimit;
     const std::function<void(const unsigned long long &)> &progress;
 
-    vector<KnownLayout<Words>> &boards;
+    vector<SearchMoves::KnownLayout<Words>> &boards;
     vector<unsigned int> &conflicts;
     vector<Cells> &regions;
     vector<int> &rank;
     Rewards &rewards;
     vector<Candidate> &initial;
-    vector<Move> &rootMoves;
+    vector<SearchMoves::Step> &rootMoves;
     vector<Win> &completedWins;
     FlatHashTable<Key, Cached, Hash> &exact;
     vectorPool<Win> &traces;
@@ -434,7 +429,7 @@ struct Strategy::Search {
                 result.opens = saved.opens;
                 result.bestChords = saved.bestChords;
             } else {
-                planner.estimate(geometry, boards[id], boardState, plan, planPool, remaining, result, true);
+                planner.refreshFirstMoves(geometry, boardState, plan, planPool, remaining, result);
                 saved.opens = result.opens;
                 saved.bestChords = result.bestChords;
                 saved.remaining = remaining;
@@ -442,7 +437,7 @@ struct Strategy::Search {
             return;
         }
 
-        planner.estimate(geometry, boards[id], boardState, plan, planPool, remaining, result, false);
+        planner.estimate(geometry, boardState, plan, planPool, remaining, result);
         estimateCache.store(key, remaining, result);
     }
 
@@ -457,21 +452,24 @@ struct Strategy::Search {
             if (queries == queryLimit) return {Outcome::LimitReached, 0};
             ++queries;
         }
-        const KnownLayout<Words> &board = boards[id];
+        const SearchMoves::KnownLayout<Words> &board = boards[id];
         Plan &plan = plans[id];
         ClickPlans planner;
         int clicks = 0;
         if (proved) clicks = provedClicks;
         else {
             if (plan.coverage == Coverage::Untried) {
-                const Layout<Words> &layout = layouts[id];
-                plan = planner.build(geometry, board, root, layout.remaining, rewards.limits[layout.threeBV] - spent, planPool);
+                const LayoutFilter::Layout<Words> &layout = layouts[id];
+                plan = planner.build(geometry, board.mines, root,
+                                     layout.remaining, rewards.limits[layout.threeBV] - spent, planPool);
             }
             if (plan.coverage == Coverage::Complete) {
-                if (!planner.minimum(geometry, board, boardState, plan, planPool, budget, clicks)) {
+                const ClickPlans::Minimum minimum = planner.minimum(geometry, boardState, plan, planPool, budget);
+                if (!minimum.found) {
                     distances[key] = {budget, false};
                     return overBudget;
                 }
+                clicks = minimum.clicks;
             } else if (regions.size < 2) clicks = ThrPDom().minimum(geometry.board, board.mines, boardState);
             else {
                 const Cells safeCells = Cells(geometry.board.cells) & ~board.mines;
@@ -501,17 +499,9 @@ struct Strategy::Search {
         boards.resize(layouts.size);
         initial.resize(layouts.size);
         rank.resize(layouts.size);
-        const vector<Cells> &adjacent = geometry.adjacent();
         bool used[Words * 64 + 1]{};
         for (int i = 0; i < (int)layouts.size; ++i) {
-            KnownLayout<Words> &board = boards[i];
-            board.mines = layouts[i].mines;
-            board.zeros = {};
-            for (int cell = 0; cell < cells; ++cell) {
-                const int digit = board.mines.test(cell) ? KnownLayout<Words>::mineDigit : (board.mines & adjacent[cell]).popcount();
-                board.digits[cell] = digit;
-                if (digit == 0) board.zeros.set(cell);
-            }
+            boards[i].assign(geometry, layouts[i].mines);
             initial[i] = {i, spent + layouts[i].remaining};
             used[layouts[i].threeBV] = true;
             if ((i & 4095) == 0 && progress) progress(0);
@@ -524,12 +514,10 @@ struct Strategy::Search {
             bool anyConflict = false;
             for (int a = 0; a < (int)layouts.size; ++a) {
                 for (int b = a + 1; b < (int)layouts.size; ++b) {
+                    const SearchMoves::KnownLayout<Words> &left = boards[a], &right = boards[b];
                     int cell = 0;
-                    for (; cell < cells; ++cell) {
-                        const int x = boards[a].digits[cell], y = boards[b].digits[cell];
-                        constexpr int mine = KnownLayout<Words>::mineDigit;
-                        if (x != mine && y != mine && x != y) break;
-                    }
+                    for (; cell < cells; ++cell)
+                        if (left.digitsDifferOnSafeCell(right, cell)) break;
                     if (cell != cells) continue;
                     // 两张图的共同安全格全同，第一次能分辨它们的点击必定炸掉其中一张。
                     conflicts[a] |= 1U << b;
@@ -554,7 +542,7 @@ struct Strategy::Search {
             if (!used[bv]) continue;
             const span<Score> scores{rewards.values.data + rewards.offsets[bv], rewards.limits[bv] + 1};
             for (int t = 0; t <= rewards.limits[bv]; ++t) {
-                const Scoring::Score value = scorer.score(bv, t, geometry.board, scoring);
+                const Scoring::Score value = scorer.score(bv, t, geometry.board.rows, geometry.board.cols, geometry.board.mines, scoring);
                 if constexpr (!std::is_floating_point_v<Score>) scores[t] = value;
                 else scores[t] = value.points;
             }
@@ -626,7 +614,7 @@ struct Strategy::Search {
         result.queries = queries;
         if (progress) progress(result.queries);
         entry.distribution = summarize({completedWins.data, (int)completedWins.size}, entry.completed, result);
-        if (batch.fixed.kind == Move::Kind::None) entry.move = batch.previousMove;
+        if (batch.fixed.kind == Move::Kind::None) entry.move = batch.previousMove.move();
     }
 
     Score compatibleUpper(span<const Candidate> possible) const {
@@ -683,8 +671,8 @@ struct Strategy::Search {
             bool link = expands.test(cell);
             if (!link && group.popcount() >= 2)
                 for (int i = 0; i < (int)boards.size && !link; ++i) {
-                    const int digit = boards[i].digits[cell];
-                    link = digit > 0 && digit < KnownLayout<Words>::mineDigit && (group & ~boards[i].mines).popcount() >= 2;
+                    const SearchMoves::KnownLayout<Words> &board = boards[i];
+                    link = board.hasPositiveDigit(cell) && (group & ~board.mines).popcount() >= 2;
                 }
             if (!link || !group.any()) continue;
             if (covered.test(cell)) group.set(cell);
@@ -710,8 +698,8 @@ struct Strategy::Search {
         if (!plans[a.id].hasPlans() || !plans[b.id].hasPlans()) return false;
         const int cells = geometry.board.cells;
         const vector<Cells> &adjacent = geometry.adjacent();
-        const KnownLayout<Words> &boardA = boards[a.id], &boardB = boards[b.id];
-        Moves::Result<Words> &trial = frames[node.depth].trial;
+        const SearchMoves::KnownLayout<Words> &boardA = boards[a.id], &boardB = boards[b.id];
+        SearchMoves::Result<Words> &trial = frames[node.depth].trial;
         const int ids[]{a.id, b.id};
         const Cells commonSafe = Cells(cells) & ~(boardA.mines | boardB.mines);
         BoardState<Words> boardState = node.boardState;
@@ -729,7 +717,7 @@ struct Strategy::Search {
             while (candidates.any()) {
                 const int cell = candidates.firstSetBit();
                 candidates.reset(cell);
-                Move move;
+                SearchMoves::Step move;
                 if (hidden.test(cell)) {
                     move = {Move::Kind::Open, cell};
                 } else {
@@ -740,9 +728,9 @@ struct Strategy::Search {
                     const std::uint8_t removed = geometry.neighborFlags(cell, boardState.flags & ~mines);
                     move = {Move::Kind::Chord, cell, added, removed};
                 }
-                const int total = paid + Moves().clicks(move);
+                const int total = paid + move.clicks();
                 if (total > a.clickLowerBound || total > b.clickLowerBound) continue;
-                Moves().group(geometry, boardState, boards, {ids, 2}, move, trial);
+                SearchMoves().group(geometry, boardState, boards, {ids, 2}, move, trial);
                 if (trial.layouts.data.size != 2) continue;
                 if (trial.groups.size > 1) return true;
                 const Cells opened = trial.groups[0].revealed & ~boardState.revealed;
@@ -779,7 +767,7 @@ struct Strategy::Search {
     struct ActionPriority {
         const vector<Action> &actions;
         bool atRoot;
-        const Move &previousMove;
+        const SearchMoves::Step &previousMove;
 
         bool operator()(int a, int b) const {
             const Action &x = actions[a], &y = actions[b];
@@ -796,30 +784,31 @@ struct Strategy::Search {
     Move proveContinuation(const Node &node, Cells &decisions) {
         const span<const Candidate> possibleHere = candidatesIn(node);
         const Cells all(geometry.board.cells);
-        MoveProof::Facts<Words> facts{all, all, {}};
+        Cells mines = all, safe = all, possibleZeros;
         for (Candidate entry : possibleHere) {
-            const KnownLayout<Words> &board = boards[entry.id];
-            facts.mines &= board.mines;
-            facts.safe &= ~board.mines;
-            facts.possibleZeros |= board.zeros;
+            const SearchMoves::KnownLayout<Words> &board = boards[entry.id];
+            mines &= board.mines;
+            safe &= ~board.mines;
+            possibleZeros |= board.zeros;
         }
-        const KnownLayout<Words> &example = boards[possibleHere[0].id];
-        const Move proved = MoveProof().prove(geometry, node.boardState, {example.digits, geometry.board.cells}, facts);
+        const SearchMoves::KnownLayout<Words> &example = boards[possibleHere[0].id];
+        const Move proved = LocalCheck().prove(geometry, node.boardState, {example.digits, geometry.board.cells},
+                                              mines, safe, possibleZeros);
         if (proved.kind != Move::Kind::None) return proved;
-        const Cells variable = all & ~(facts.mines | facts.safe);
+        const Cells variable = all & ~(mines | safe);
         for (int i = 0; i < (int)regions.size; ++i)
             if ((regions[i] & variable).any()) decisions |= regions[i];
         return proved;
     }
 
-    void preferDecisionRegion(const BoardState<Words> &boardState, const Cells &decisions, vector<Move> &moves) {
+    void preferDecisionRegion(const BoardState<Words> &boardState, const Cells &decisions, vector<SearchMoves::Step> &moves) {
         if (!decisions.any()) return;
         // 只要有招能触到仍需区分雷位的区域，已知雷位的独立区域可留到最后处理。
         const Cells hidden = decisions & ~boardState.revealed;
         int kept = 0;
         for (int i = 0; i < (int)moves.size; ++i) {
-            const Move move = moves[i];
-            const bool chord = move.kind == Move::Kind::Chord || move.kind == Move::Kind::OpenAndChord;
+            const SearchMoves::Step move = moves[i];
+            const bool chord = move.kind == Move::Kind::Chord;
             if (decisions.test(move.cell) || (chord && (geometry.adjacent()[move.cell] & hidden).any())) moves[kept++] = move;
         }
         if (kept) moves.size = kept;
@@ -841,16 +830,16 @@ struct Strategy::Search {
         const span<const int> idsView{ids.data, (int)ids.size};
         const bool atRoot = node.depth == 0;
         Cells decisions;
-        const Move forced = atRoot ? batch.fixed : proveContinuation(node, decisions);
+        const SearchMoves::Step forced = atRoot ? batch.fixed : SearchMoves::Step(proveContinuation(node, decisions));
         const bool proved = !atRoot && forced.kind != Kind::None;
 
-        vector<Move> &moves = frame.moves;
+        vector<SearchMoves::Step> &moves = frame.moves;
         if (forced.kind != Kind::None) {
             moves.size = 0;
             moves.push_back(forced);
         } else {
-            const Moves::Stage stage = atRoot ? Moves::Stage::Root : Moves::Stage::Continuation;
-            Moves().generate(geometry, node.boardState, boards, ids, stage, moves);
+            const SearchMoves::Stage stage = atRoot ? SearchMoves::Stage::Root : SearchMoves::Stage::Continuation;
+            SearchMoves().generate(geometry, node.boardState, boards, idsView, stage, moves);
             preferDecisionRegion(node.boardState, decisions, moves);
         }
 
@@ -864,7 +853,7 @@ struct Strategy::Search {
                 estimate(entry.id, node.boardState, entry.clickLowerBound - node.paid, completeOnly, estimates[i]);
             }
         }
-        Moves::Result<Words> &trial = frame.trial;
+        SearchMoves::Result<Words> &trial = frame.trial;
         vector<Action> &actions = choices.actions;
         vectorPool<Branch> &branches = choices.branches;
         vectorPool<Candidate> &candidates = choices.candidates;
@@ -873,19 +862,19 @@ struct Strategy::Search {
         choices.clear();
 
         Score guarantee{};
-        Moves moveRules;
+        SearchMoves searchMoves;
         for (int i = 0; i < (int)moves.size; ++i) {
-            const Move &move = moves[i];
-            const int spent = node.paid + moveRules.clicks(move);
+            const SearchMoves::Step &move = moves[i];
+            const int spent = node.paid + move.clicks();
             if (spent > rewards.limits[safe]) continue;
-            moveRules.group(geometry, node.boardState, boards, idsView, move, trial);
+            searchMoves.group(geometry, node.boardState, boards, idsView, move, trial);
             const int direct = trial.directReveals;
             // 只有直接揭开至少两个邻格的双击才进入点击方案。
             const bool useEstimate = !proved && (move.kind == Kind::Open || move.kind == Kind::Unflag ||
-                                                   direct - (move.kind == Kind::OpenAndChord) >= 2);
+                                                   direct - move.openBeforeChord >= 2);
             Action action(move, trial.flags, spent, branches.push_back(), pending.push_back());
             for (int g = 0; g < (int)trial.groups.size; ++g) {
-                const typename Moves::Result<Words>::Group &group = trial.groups[g];
+                const typename SearchMoves::Result<Words>::Group &group = trial.groups[g];
                 const bool finished = group.revealed.popcount() == safe;
                 Branch branch(group.revealed, candidates.push_back());
                 U128Hasher ids;
@@ -895,7 +884,7 @@ struct Strategy::Search {
                     int minimum = std::max(lower, spent + !finished);
                     Candidate candidate(id, minimum);
                     if (useEstimate) {
-                        const Layout<Words> &layout = layouts[id];
+                        const LayoutFilter::Layout<Words> &layout = layouts[id];
                         const int rootRemaining = this->spent + layout.remaining - node.paid;
                         const typename Estimate::Bound bound = estimates[index].bound(move, lower - node.paid, rootRemaining);
                         minimum = std::max(minimum, node.paid + bound.clicks);
@@ -963,7 +952,7 @@ struct Strategy::Search {
         Branch &branch = branches.span(action.branches)[item.branch];
         Candidate &entry = candidates.span(branch.possible)[item.candidate];
         const BoardState<Words> boardState{branch.revealed, action.flags};
-        const Layout<Words> &layout = layouts[entry.id];
+        const LayoutFilter::Layout<Words> &layout = layouts[entry.id];
         const int limit = rewards.limits[layout.threeBV];
         const unsigned long long before = queries;
         const QueryResult remaining = minimum(entry.id, boardState, limit - action.spent, entry.provedAfterMove, entry.afterMoveClicks);
@@ -1083,7 +1072,7 @@ struct Strategy::Search {
         const ActionPriority worse{actions, atRoot, batch.previousMove};
         if (heap.size) std::make_heap(heap.data, heap.data + heap.size, worse);
         Score best{};
-        Move bestMove;
+        SearchMoves::Step bestMove;
         bool anySkipped = false;
         while (heap.size) {
             const int index = heap[0];
@@ -1188,47 +1177,76 @@ struct Strategy::Search {
 
 template <int Words, typename Score>
 void Strategy::solveScored(const Board::Geometry<Words> &geometry, const BoardState<Words> &root, int spent,
-        const vector<Layout<Words>> &layouts, const Move &fixed, const vector<int> &requested, const Config &config,
+        const vector<LayoutFilter::Layout<Words>> &layouts, const Move &fixed, span<const int> requested, const Config &config,
         const std::function<void(const unsigned long long &)> &progress, Result &result) {
     typename Workspace<Words>::template SearchBuffers<Score> &workspace = getWorkspace<Words>().template search<Score>();
     Search<Words, Score> search{geometry, root, layouts, spent, geometry.board.cells - geometry.board.mines, config.queryLimit, progress,
         workspace.boards, workspace.conflicts, workspace.regions, workspace.rank, workspace.rewards, workspace.initial,
         workspace.rootMoves, workspace.completedWins, workspace.exact, workspace.traces, workspace.frames, workspace.plans,
         workspace.planPool, workspace.distances, workspace.regionIds, workspace.regionalDistances, workspace.estimateCache, 0};
-    search.solve(fixed, requested, config.scoring, result);
+    const Scoring::Config scoring{config.mode, config.filter.minThrPPercent};
+    search.solve(fixed, requested, scoring, result);
+}
+
+Strategy::Result Strategy::solve(const Position::State &position, const DynamicBitset &flags, int spent,
+        const Config &config, const std::function<void(const Progress &)> &progress) {
+    return solveRoot(position, flags, spent, {}, {}, config, progress);
+}
+
+Strategy::Result Strategy::solve(const Position::State &position, const DynamicBitset &flags, int spent, const Move &fixed,
+        const Config &config, const std::function<void(const Progress &)> &progress) {
+    return solveRoot(position, flags, spent, fixed, {}, config, progress);
+}
+
+Strategy::Result Strategy::solve(const Position::State &position, const DynamicBitset &flags, int spent,
+        const vector<int> &requested, const Config &config, const std::function<void(const Progress &)> &progress) {
+    return solveRoot(position, flags, spent, {}, {requested.data, (int)requested.size}, config, progress);
+}
+
+Strategy::Result Strategy::solveRoot(const Position::State &position, const DynamicBitset &flags, int spent, const Move &fixed,
+        span<const int> requested, const Config &config, const std::function<void(const Progress &)> &progress) {
+    const int cells = position.board.cells.rows() * position.board.cells.cols();
+    if (cells <= 128) return solveSized<2>(position, flags, spent, fixed, requested, config, progress);
+    if (cells <= 256) return solveSized<4>(position, flags, spent, fixed, requested, config, progress);
+    assert_(cells <= Board::maxCells, "策略搜索盘面超过 512 格");
+    return solveSized<8>(position, flags, spent, fixed, requested, config, progress);
 }
 
 template <int Words>
-Strategy::Result Strategy::solve(const Position::State &position, const Board::Geometry<Words> &geometry,
-        const BoardState<Words> &boardState, int spent, const Move &fixed, const vector<int> &requested, const Config &config,
-        const std::function<void(const Progress &)> &progress) {
+Strategy::Result Strategy::solveSized(const Position::State &position, const DynamicBitset &flags, int spent, const Move &fixed,
+        span<const int> requested, const Config &config, const std::function<void(const Progress &)> &progress) {
     LayoutFilter::Result<Words> &filtered = getWorkspace<Words>().filtered;
-    LayoutStatistics last{};
-    std::function<void(const LayoutStatistics &)> notifyFilter;
+    LayoutFilter::Progress filterProgress{};
+    std::function<void(const LayoutFilter::Progress &)> notifyFilter;
     std::function<void(const unsigned long long &)> notifySearch;
     if (progress) {
-        notifyFilter = [&](const LayoutStatistics &value) {
-            last = value;
+        notifyFilter = [&](const LayoutFilter::Progress &value) {
+            filterProgress = value;
             progress({Progress::Phase::Filtering, value, 0});
         };
-        notifySearch = [&](const unsigned long long &queries) { progress({Progress::Phase::Search, last, queries}); };
+        notifySearch = [&](const unsigned long long &queries) { progress({Progress::Phase::Search, filterProgress, queries}); };
     }
-    LayoutFilter().select(geometry, boardState, spent, position.board, position.basic, config.scoring.minThrPPercent, config.jointMemoryBytes, filtered, notifyFilter);
+    const probability::ObservedBoard::Result &board = position.board;
+    LayoutFilter().select(board, position.basic, flags, spent, config.filter, filtered, notifyFilter);
     Result result;
-    if (config.scoring.mode == Scoring::Config::Mode::GoalEff)
-        solveScored<Words, Scoring::Score>(geometry, boardState, spent, filtered.layouts, fixed, requested, config, notifySearch, result);
-    else solveScored<Words, long double>(geometry, boardState, spent, filtered.layouts, fixed, requested, config, notifySearch, result);
     result.eligible = filtered.layouts.size;
     result.domCalls = filtered.domCalls;
     result.nodes = filtered.nodes;
+    if (!filtered.layouts.size) {
+        if (!requested.size && fixed.kind != Move::Kind::None) result.evaluations.push_back({fixed});
+        return result;
+    }
+
+    const Board::Geometry<Words> geometry(board.cells.rows(), board.cells.cols(), board.totalMines);
+    BoardState<Words> boardState{};
+    flags.forEachSetBit([&](int cell) { boardState.flags.set(cell); });
+    probability::ObservedBoard observed;
+    for (int cell = 0; cell < geometry.board.cells; ++cell)
+        if (observed.isNumber(board.cells[0][cell])) boardState.revealed.set(cell);
+    if (config.mode == Scoring::Config::Mode::GoalEff)
+        solveScored<Words, Scoring::Score>(geometry, boardState, spent, filtered.layouts, fixed, requested, config, notifySearch, result);
+    else solveScored<Words, long double>(geometry, boardState, spent, filtered.layouts, fixed, requested, config, notifySearch, result);
     return result;
 }
-
-template Strategy::Result Strategy::solve<2>(const Position::State &, const Board::Geometry<2> &, const BoardState<2> &, int,
-    const Move &, const vector<int> &, const Config &, const std::function<void(const Progress &)> &);
-template Strategy::Result Strategy::solve<4>(const Position::State &, const Board::Geometry<4> &, const BoardState<4> &, int,
-    const Move &, const vector<int> &, const Config &, const std::function<void(const Progress &)> &);
-template Strategy::Result Strategy::solve<8>(const Position::State &, const Board::Geometry<8> &, const BoardState<8> &, int,
-    const Move &, const vector<int> &, const Config &, const std::function<void(const Progress &)> &);
 
 } // 命名空间 mss::thrp

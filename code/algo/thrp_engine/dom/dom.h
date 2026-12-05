@@ -1,6 +1,6 @@
 #pragma once
 
-#include "algo/thrp_engine/thrp_type.h"
+#include "algo/thrp_engine/board.h"
 #include "core/datastructure/grid.h"
 
 namespace mss {
