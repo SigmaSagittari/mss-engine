@@ -74,15 +74,25 @@ Game::Game(const Grid<char> &mines, const probability::ObservedBoard::Result &bo
 }
 
 void Game::reset(U128 seed) {
-    const int rows = mines_.rows(), cols = mines_.cols(), mines = position_.board.totalMines;
-    positions_.clear();
-    position_ = Position().analyze(probability::ObservedBoard::Result(rows, cols, mines), positions_, position_.config());
+    position_.board.cells.fill(probability::ObservedBoard::CellState::Hidden);
     mines_.fill(0);
     firstCandidate_ = seed;
-    generated_ = false;
-    state_ = State::Running;
+    resetPosition(false);
+}
+
+void Game::reset(const Grid<char> &mines, const probability::ObservedBoard::Result &board) {
+    mines_ = mines;
+    position_.board = board;
+    firstCandidate_ = {};
+    resetPosition(true);
+}
+
+void Game::resetPosition(bool generated) {
+    Position().rebuild(position_, positions_);
+    generated_ = generated;
+    state_ = generated && position_.remainingSafe() == 0 ? State::Won : State::Running;
     flags_.resize(0);
-    flags_.resize(rows * cols);
+    flags_.resize(mines_.rows() * mines_.cols());
     clicks_ = 0;
 }
 
