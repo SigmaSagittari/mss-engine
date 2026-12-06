@@ -82,13 +82,13 @@ template <bool identity> struct EffOpening::Simulation {
     const vector<thrp::Board::Neighbors> &adjacent;
     int directionBit, count, remaining;
 
-    int highest(span<std::uint8_t> values) const {
+    int highest(span<const std::uint8_t> values) const {
         std::uint8_t best = 0;
         for (std::uint8_t value : values) best = std::max(best, value);
         return best;
     }
 
-    int firstAtLeast(span<std::uint8_t> values, int score) const {
+    int firstAtLeast(span<const std::uint8_t> values, int score) const {
         constexpr unsigned long long high = 0x8080808080808080ULL;
         const unsigned long long threshold = 0x0101010101010101ULL * score;
         for (int i = 0; i < values.size; i += 8) {
@@ -101,9 +101,9 @@ template <bool identity> struct EffOpening::Simulation {
         return values.size;
     }
 
-    int simulate(span<const int> rank, span<const int> ordered, span<std::uint8_t> scores, span<std::uint8_t> upper);
+    int simulate(span<const int> rank, span<const int> ordered, vector<std::uint8_t> &scores, vector<std::uint8_t> &upper);
 
-    template <int delta> void change(int cell, span<const int> rank, span<std::uint8_t> scores, span<std::uint8_t> upper) {
+    template <int delta> void change(int cell, span<const int> rank, vector<std::uint8_t> &scores, vector<std::uint8_t> &upper) {
         const int order = identity ? cell : rank[cell];
         std::uint8_t &score = scores[order];
         score += delta;
@@ -114,13 +114,13 @@ template <bool identity> struct EffOpening::Simulation {
     }
 
     template <typename Reveal>
-    int play(span<const int> rank, span<const int> ordered, span<std::uint8_t> scores,
-             span<std::uint8_t> upper, const Reveal &reveal);
+    int play(span<const int> rank, span<const int> ordered, vector<std::uint8_t> &scores,
+             vector<std::uint8_t> &upper, const Reveal &reveal);
 };
 
 template <bool identity>
 int EffOpening::Simulation<identity>::simulate(span<const int> rank, span<const int> ordered,
-        span<std::uint8_t> scores, span<std::uint8_t> upper) {
+        vector<std::uint8_t> &scores, vector<std::uint8_t> &upper) {
     return play(rank, ordered, scores, upper, [&](int index) {
         vector<Cell> &cells = layout.cells;
         Cell &cell = cells[index];
@@ -146,7 +146,7 @@ int EffOpening::Simulation<identity>::simulate(span<const int> rank, span<const 
 
 template <bool identity> template <typename Reveal>
 int EffOpening::Simulation<identity>::play(span<const int> rank, span<const int> ordered,
-        span<std::uint8_t> scores, span<std::uint8_t> upper, const Reveal &reveal) {
+        vector<std::uint8_t> &scores, vector<std::uint8_t> &upper, const Reveal &reveal) {
     vector<Cell> &cells = layout.cells;
     constexpr int blockSize = Workspace::blockSize;
     const int size = scores.size, blocks = (count + blockSize - 1) / blockSize;
@@ -158,18 +158,18 @@ int EffOpening::Simulation<identity>::play(span<const int> rank, span<const int>
         scores[order] = cell.digit > 0 ? bias + cell.score : inactive;
     }
     for (int start = 0; start < size; start += blockSize)
-        upper[start / blockSize] = highest(scores.subspan(start, std::min<int>(blockSize, size - start)));
+        upper[start / blockSize] = highest({scores.data + start, std::min<int>(blockSize, size - start)});
     for (;;) {
         const int paddedBlocks = (blocks + 15) & ~15;
-        const int best = blocks == 1 ? upper[0] : highest(upper.subspan(0, paddedBlocks));
+        const int best = blocks == 1 ? upper[0] : highest({upper.data, paddedBlocks});
         if (best < bias) break;
-        const int block = blocks == 1 ? 0 : firstAtLeast(upper.subspan(0, paddedBlocks), best);
+        const int block = blocks == 1 ? 0 : firstAtLeast({upper.data, paddedBlocks}, best);
         const int start = block * blockSize;
         const int length = std::min<int>(blockSize, size - start);
-        const int offset = firstAtLeast(scores.subspan(start, length), best);
+        const int offset = firstAtLeast({scores.data + start, length}, best);
         // 这段最高分已经下降，更新缓存的上界后重新按方向顺序选格。
         if (offset == length) {
-            upper[block] = highest(scores.subspan(start, length));
+            upper[block] = highest({scores.data + start, length});
             continue;
         }
         const int order = start + offset;
@@ -201,90 +201,104 @@ struct EffOpening::Search {
     Workspace::Layout &layout;
     vector<std::uint8_t> &priority, &upper;
 
+    int prepare(const Grid<char> &mines);
+    int simulate(int direction, int threeBV);
+
+    template <typename NeedsMore> int tryOtherDirections(int clicks, int threeBV, const NeedsMore &needsMore) {
+        for (int direction = 1; direction < 8 && needsMore(clicks); ++direction)
+            clicks = std::min(clicks, simulate(direction, threeBV));
+        return clicks;
+    }
+
     void check(const Config &config, Result &result);
 };
 
-void EffOpening::Search::check(const Config &config, Result &result) {
+int EffOpening::Search::prepare(const Grid<char> &mines) {
     using Layout = Workspace::Layout;
+    using Cell = Layout::Cell;
+    const int count = adjacent.size;
+    vector<Cell> &cells = layout.cells;
+    vector<Layout::Region> &regions = layout.regions;
+    vectorPool<int> &zeros = layout.zeros, &boundary = layout.boundary;
+    vectorPool<int>::vector &largest = layout.largest;
+    cells.resize(count);
+    std::fill_n(cells.data, count, Cell{-1, 0, 0, 0, 0});
+    regions.size = zeros.data.size = boundary.data.size = 0;
+    for (int index = 0; index < count; ++index) {
+        if (!mines[0][index]) continue;
+        // 此后的邻雷计数最多加八次，雷格的数字始终为负。
+        cells[index].digit = -9;
+        const thrp::Board::Neighbors &near = adjacent[index];
+        for (int j = 0, end = near.count; j < end; ++j) ++cells[near.cells[j]].digit;
+    }
+
+    largest = {0, 0};
+    for (int index = 0; index < count; ++index) {
+        if (cells[index].digit || cells[index].region >= 0) continue;
+        const int id = regions.size;
+        vectorPool<int>::vector region = zeros.push_back();
+        vectorPool<int>::vector edge = boundary.push_back();
+        zeros.push_back(region, index);
+        cells[index].region = id;
+        for (int i = 0; i < (int)region.count; ++i) {
+            const thrp::Board::Neighbors &near = adjacent[zeros.data[region.offset + i]];
+            for (int j = 0, end = near.count; j < end; ++j) {
+                const int next = near.cells[j];
+                Cell &cell = cells[next];
+                // 零格旁没有雷，相邻的零格也都属于同一区。
+                if (cell.region == id) continue;
+                cell.region = id;
+                if (!cell.digit) zeros.push_back(region, next);
+                else {
+                    ++cell.adjacentRegions;
+                    boundary.push_back(edge, next);
+                }
+            }
+        }
+        regions.push_back({edge, 0});
+        if (region.count > largest.count) largest = region;
+    }
+    if (!regions.size) return std::count(mines[0], mines[0] + count, 0);
+
+    int minimumOpens = regions.size;
+    for (int i = 0; i < count; ++i) {
+        Cell &cell = cells[i];
+        if (cell.digit <= 0) continue;
+        cell.score += std::max(0, cell.adjacentRegions - 1) - 1 - cell.digit;
+        if (cell.adjacentRegions) continue;
+        ++minimumOpens;
+        const thrp::Board::Neighbors &near = adjacent[i];
+        for (int j = 0, end = near.count; j < end; ++j) ++cells[near.cells[j]].score;
+    }
+
+    return minimumOpens;
+}
+
+int EffOpening::Search::simulate(int direction, int threeBV) {
+    const int count = adjacent.size;
+    if (!direction) return Simulation<true>{layout, adjacent, 1, count, threeBV}.simulate({}, {}, priority, upper);
+    const int start = direction * count;
+    Simulation<false> simulation{layout, adjacent, 1 << direction, count, threeBV};
+    return simulation.simulate({rank.data + start, count}, {byRank.data + start, count}, priority, upper);
+}
+
+void EffOpening::Search::check(const Config &config, Result &result) {
     const Grid<char> &mines = result.minefield;
     const int count = adjacent.size;
     const double target = config.target;
     const int extraClicks = config.extraClicks;
-    const int threeBV = [&] {
-        using Cell = Layout::Cell;
-        vector<Cell> &cells = layout.cells;
-        vector<Layout::Region> &regions = layout.regions;
-        vectorPool<int> &zeros = layout.zeros, &boundary = layout.boundary;
-        vectorPool<int>::vector &largest = layout.largest;
-        cells.resize(count);
-        std::fill_n(cells.data, count, Cell{-1, 0, 0, 0, 0});
-        regions.size = zeros.data.size = boundary.data.size = 0;
-        const span<const char> mine{mines[0], count};
-        for (int index = 0; index < count; ++index) {
-            if (!mine[index]) continue;
-            // 此后的邻雷计数最多加八次，雷格的数字始终为负。
-            cells[index].digit = -9;
-            const thrp::Board::Neighbors &near = adjacent[index];
-            for (int j = 0, end = near.count; j < end; ++j) ++cells[near.cells[j]].digit;
-        }
+    const int threeBV = prepare(mines);
+    if (!layout.regions.size) return;
 
-        largest = {0, 0};
-        for (int index = 0; index < count; ++index) {
-            if (cells[index].digit || cells[index].region >= 0) continue;
-            const int id = regions.size;
-            vectorPool<int>::vector region = zeros.push_back();
-            vectorPool<int>::vector edge = boundary.push_back();
-            zeros.push_back(region, index);
-            cells[index].region = id;
-            for (int i = 0; i < (int)region.count; ++i) {
-                const thrp::Board::Neighbors &near = adjacent[zeros.data[region.offset + i]];
-                for (int j = 0, end = near.count; j < end; ++j) {
-                    const int next = near.cells[j];
-                    Cell &cell = cells[next];
-                    // 零格旁没有雷，相邻的零格也都属于同一区。
-                    if (cell.region == id) continue;
-                    cell.region = id;
-                    if (!cell.digit) zeros.push_back(region, next);
-                    else {
-                        ++cell.adjacentRegions;
-                        boundary.push_back(edge, next);
-                    }
-                }
-            }
-            regions.push_back({edge, 0});
-            if (region.count > largest.count) largest = region;
-        }
-        if (!regions.size) return 0;
-
-        int minimumOpens = regions.size;
-        for (int i = 0; i < count; ++i) {
-            Cell &cell = cells[i];
-            if (cell.digit <= 0) continue;
-            cell.score += std::max(0, cell.adjacentRegions - 1) - 1 - cell.digit;
-            if (cell.adjacentRegions) continue;
-            ++minimumOpens;
-            const thrp::Board::Neighbors &near = adjacent[i];
-            for (int j = 0, end = near.count; j < end; ++j) ++cells[near.cells[j]].score;
-        }
-
-        return minimumOpens;
-    }();
-    if (!threeBV) return;
-
-    const span<std::uint8_t> scores{priority.data, (int)priority.size}, maxima{upper.data, (int)upper.size};
     const double scaled = 100.0 * threeBV;
-    int clicks = Simulation<true>{layout, adjacent, 1, count, threeBV}.simulate({}, {}, scores, maxima);
+    int clicks = simulate(0, threeBV);
     const int budget = (int)std::min<double>(count, scaled / target), ceiling = budget + extraClicks;
     if (extraClicks) {
         const int adjusted = 115 * clicks - 15 * threeBV - 200;
         if (clicks > ceiling && (adjusted < 0 || adjusted > 100 * ceiling)) return;
     } else if (scaled < target * clicks && scaled / (threeBV - 1.15 * (threeBV - clicks) - 2) < target) return;
 
-    for (int direction = 1; direction < 8 && scaled < target * clicks; ++direction) {
-        const int start = direction * count;
-        Simulation<false> simulation{layout, adjacent, 1 << direction, count, threeBV};
-        clicks = std::min(clicks, simulation.simulate({rank.data + start, count}, {byRank.data + start, count}, scores, maxima));
-    }
+    clicks = tryOtherDirections(clicks, threeBV, [&](int next) { return scaled < target * next; });
     const bool checked = scaled < target * clicks && extraClicks && clicks <= ceiling;
     if (checked) {
         ++result.domCalls;
@@ -299,12 +313,32 @@ void EffOpening::Search::check(const Config &config, Result &result) {
     result.found = true;
 }
 
+EffOpening::Estimate EffOpening::estimate(const Grid<char> &mines, int targetPercent) {
+    Workspace &workspace = getWorkspace();
+    workspace.prepare(mines.rows(), mines.cols());
+    const vector<thrp::Board::Neighbors> &adjacent = workspace.adjacent;
+    const vector<int> &rank = workspace.rank, &byRank = workspace.byRank;
+    Workspace::Layout &layout = workspace.layout;
+    vector<std::uint8_t> &priority = workspace.priority, &upper = workspace.upper;
+    Search search{adjacent, rank, byRank, layout, priority, upper};
+    const int threeBV = search.prepare(mines);
+    if (!layout.regions.size) return {threeBV, threeBV};
+    const int first = search.simulate(0, threeBV);
+    const int clicks = search.tryOtherDirections(first, threeBV, [&](int next) {
+        return 100LL * threeBV <= (long long)targetPercent * next;
+    });
+    return {threeBV, clicks};
+}
+
 void EffOpening::find(int rows, int cols, int mines, U128 seed, const Config &config, Result &result,
         const std::function<bool(int, std::chrono::steady_clock::duration)> &stop) {
     Workspace &workspace = getWorkspace();
     workspace.prepare(rows, cols);
-    Search search{workspace.adjacent, workspace.rank, workspace.byRank,
-                  workspace.layout, workspace.priority, workspace.upper};
+    const vector<thrp::Board::Neighbors> &adjacent = workspace.adjacent;
+    const vector<int> &rank = workspace.rank, &byRank = workspace.byRank;
+    Workspace::Layout &layout = workspace.layout;
+    vector<std::uint8_t> &priority = workspace.priority, &upper = workspace.upper;
+    Search search{adjacent, rank, byRank, layout, priority, upper};
     result.found = false;
     result.attempts = result.domCalls = 0;
     result.opening.size = 0;
