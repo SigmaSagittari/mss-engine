@@ -13,6 +13,7 @@
 | 构建入口、临时目录、运行、硬超时、benchmark、下载与代理 | [`prompts/operations.md`](prompts/operations.md) |
 | 回复表达、表格规范与面向读者的注释写法 | [`prompts/writing.md`](prompts/writing.md) |
 | 待办事项 | [`TODO.md`](TODO.md) |
+| 外部工具链与环境踩坑日志 | [`log/README.md`](log/README.md) |
 
 ## 维护约定
 
