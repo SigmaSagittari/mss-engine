@@ -64,7 +64,7 @@ template <int Words> struct SearchMoves::Generation {
     const Board::Geometry<Words> &geometry;
     const BoardState<Words> &boardState;
     const vector<KnownLayout<Words>> &boards;
-    span<const int> layouts;
+    const vector<int> &layouts;
     vector<Step> &moves;
 
     void run(Stage stage);
@@ -116,7 +116,8 @@ void SearchMoves::Generation<Words>::removeDominated() {
             if ((from.opens & ~to.opens).popcount() + extra.popcount() > from.base - to.base) continue;
             bool payable = true;
             if (extra.any())
-                for (int id : layouts) {
+                for (int layoutIndex = 0; layoutIndex < (int)layouts.size; ++layoutIndex) {
+                    const int id = layouts[layoutIndex];
                     if ((boards[id].mines & around) != required || !(extra & ~boards[id].mines).any()) continue;
                     payable = false;
                     break;
@@ -151,12 +152,12 @@ void SearchMoves::Generation<Words>::postponeChords() {
             if (!same) return;
             const int digit = first.digits[cell];
             if (!digit || (adjacent[cell] & hidden).popcount() > digit + 1) { same = false; return; }
-            for (int id : layouts)
-                if (boards[id].digits[cell] != digit) { same = false; break; }
+            for (int layoutIndex = 0; layoutIndex < (int)layouts.size; ++layoutIndex)
+                if (boards[layouts[layoutIndex]].digits[cell] != digit) { same = false; break; }
         });
         if (!same) continue;
-        for (int id : layouts)
-            if ((boards[id].mines & neighbors) != flags) { same = false; break; }
+        for (int layoutIndex = 0; layoutIndex < (int)layouts.size; ++layoutIndex)
+            if ((boards[layouts[layoutIndex]].mines & neighbors) != flags) { same = false; break; }
         if (same) {
             postponed.set(move.cell);
             ++count;
@@ -245,7 +246,8 @@ void SearchMoves::Generation<Words>::appendChords(int cell, Stage stage, bool op
     constexpr int absent = std::numeric_limits<int>::max();
     int first[256];
     std::fill_n(first, 256, absent);
-    for (int id : layouts) {
+    for (int layoutIndex = 0; layoutIndex < (int)layouts.size; ++layoutIndex) {
+        const int id = layouts[layoutIndex];
         const unsigned int flags = geometry.neighborFlags(cell, boards[id].mines & hidden);
         first[flags] = std::min(first[flags], id);
     }
@@ -268,7 +270,8 @@ template <int Words> void SearchMoves::Generation<Words>::run(Stage stage) {
     const vector<Cells<Words>> &adjacent = geometry.adjacent();
     const int cells = geometry.board.cells;
     Cells<Words> everyMine(cells), anyMine;
-    for (int id : layouts) {
+    for (int layoutIndex = 0; layoutIndex < (int)layouts.size; ++layoutIndex) {
+        const int id = layouts[layoutIndex];
         everyMine &= boards[id].mines;
         anyMine |= boards[id].mines;
     }
@@ -304,8 +307,8 @@ template <int Words> void SearchMoves::Generation<Words>::run(Stage stage) {
             const int digit = representative.digits[move.cell];
             bool same = digit > 0 && !anyMine.test(move.cell);
             if (same)
-                for (int id : layouts) {
-                    if (boards[id].digits[move.cell] == digit) continue;
+                for (int layoutIndex = 0; layoutIndex < (int)layouts.size; ++layoutIndex) {
+                    if (boards[layouts[layoutIndex]].digits[move.cell] == digit) continue;
                     same = false;
                     break;
                 }
@@ -326,7 +329,7 @@ template <int Words> void SearchMoves::Generation<Words>::run(Stage stage) {
 
 template <int Words>
 void SearchMoves::generate(const Board::Geometry<Words> &geometry, const BoardState<Words> &boardState,
-        const vector<KnownLayout<Words>> &boards, span<const int> layouts, Stage stage, vector<Step> &moves) {
+        const vector<KnownLayout<Words>> &boards, const vector<int> &layouts, Stage stage, vector<Step> &moves) {
     Generation<Words>{geometry, boardState, boards, layouts, moves}.run(stage);
 }
 
@@ -337,16 +340,16 @@ template void SearchMoves::KnownLayout<8>::assign(const Board::Geometry<8> &, co
 template void SearchMoves::group<2>(const Board::Geometry<2> &, const BoardState<2> &,
     const vector<KnownLayout<2>> &, span<const int>, const Step &, Result<2> &);
 template void SearchMoves::generate<2>(const Board::Geometry<2> &, const BoardState<2> &,
-    const vector<KnownLayout<2>> &, span<const int>, Stage, vector<Step> &);
+    const vector<KnownLayout<2>> &, const vector<int> &, Stage, vector<Step> &);
 
 template void SearchMoves::group<4>(const Board::Geometry<4> &, const BoardState<4> &,
     const vector<KnownLayout<4>> &, span<const int>, const Step &, Result<4> &);
 template void SearchMoves::generate<4>(const Board::Geometry<4> &, const BoardState<4> &,
-    const vector<KnownLayout<4>> &, span<const int>, Stage, vector<Step> &);
+    const vector<KnownLayout<4>> &, const vector<int> &, Stage, vector<Step> &);
 
 template void SearchMoves::group<8>(const Board::Geometry<8> &, const BoardState<8> &,
     const vector<KnownLayout<8>> &, span<const int>, const Step &, Result<8> &);
 template void SearchMoves::generate<8>(const Board::Geometry<8> &, const BoardState<8> &,
-    const vector<KnownLayout<8>> &, span<const int>, Stage, vector<Step> &);
+    const vector<KnownLayout<8>> &, const vector<int> &, Stage, vector<Step> &);
 
 } // 命名空间 mss::thrp

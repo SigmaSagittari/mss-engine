@@ -23,7 +23,7 @@ struct FiftyFifty {
     Workspace &getWorkspace();
     template <typename Constraint, typename Adjacent>
     void propagate(const vector<Constraint> &constraints, const vector<Adjacent> &adjacent,
-                   span<const unsigned long long> active, Grid<unsigned long long> &mines, Grid<unsigned long long> &safes);
+                   const vector<unsigned long long> &active, Grid<unsigned long long> &mines, Grid<unsigned long long> &safes);
 };
 
 } // 命名空间 mss::winrate

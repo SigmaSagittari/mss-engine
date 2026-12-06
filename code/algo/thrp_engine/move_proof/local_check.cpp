@@ -9,13 +9,13 @@ template <int Words> struct LocalCheck::ChordProof {
     struct Witness { Cells<Words> opens, chords; };
 
     Move chord(const Cells<Words> &unpaid, const Cells<Words> &mines,
-                    const Cells<Words> &shownNumbers, span<const std::uint8_t> digits) const;
+               const Cells<Words> &shownNumbers, const std::uint8_t (&digits)[Words * 64]) const;
     bool witness(const Cells<Words> &targets, int target, Witness &found) const;
 };
 
 template <int Words>
 Move LocalCheck::ChordProof<Words>::chord(const Cells<Words> &unpaid, const Cells<Words> &mines,
-                              const Cells<Words> &shownNumbers, span<const std::uint8_t> digits) const {
+        const Cells<Words> &shownNumbers, const std::uint8_t (&digits)[Words * 64]) const {
     const vector<Cells<Words>> &adjacent = geometry.adjacent();
     for (Cells<Words> choices = shownNumbers; choices.any();) {
         const int cell = choices.firstSetBit();
@@ -85,7 +85,7 @@ bool LocalCheck::ChordProof<Words>::witness(const Cells<Words> &targets, int tar
 
 template <int Words>
 Move LocalCheck::prove(const Board::Geometry<Words> &geometry, const BoardState<Words> &boardState,
-        span<const std::uint8_t> digits, const Cells<Words> &mines, const Cells<Words> &safe, const Cells<Words> &possibleZeros) {
+        const std::uint8_t (&digits)[Words * 64], const Cells<Words> &mines, const Cells<Words> &safe, const Cells<Words> &possibleZeros) {
     const Cells<Words> hidden = Cells<Words>(geometry.board.cells) & ~(boardState.revealed | mines);
     Cells<Words> zeros = possibleZeros & hidden, shownNumbers;
     mines.forEachSetBit([&](int cell) { zeros &= ~geometry.adjacent()[cell]; });
@@ -115,11 +115,11 @@ Move LocalCheck::prove(const Board::Geometry<Words> &geometry, const BoardState<
     return {};
 }
 
-template Move LocalCheck::prove<2>(const Board::Geometry<2> &, const BoardState<2> &, span<const std::uint8_t>,
+template Move LocalCheck::prove<2>(const Board::Geometry<2> &, const BoardState<2> &, const std::uint8_t (&)[2 * 64],
     const Cells<2> &, const Cells<2> &, const Cells<2> &);
-template Move LocalCheck::prove<4>(const Board::Geometry<4> &, const BoardState<4> &, span<const std::uint8_t>,
+template Move LocalCheck::prove<4>(const Board::Geometry<4> &, const BoardState<4> &, const std::uint8_t (&)[4 * 64],
     const Cells<4> &, const Cells<4> &, const Cells<4> &);
-template Move LocalCheck::prove<8>(const Board::Geometry<8> &, const BoardState<8> &, span<const std::uint8_t>,
+template Move LocalCheck::prove<8>(const Board::Geometry<8> &, const BoardState<8> &, const std::uint8_t (&)[8 * 64],
     const Cells<8> &, const Cells<8> &, const Cells<8> &);
 
 } // 命名空间 mss::thrp

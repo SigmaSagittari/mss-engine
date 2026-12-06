@@ -44,10 +44,10 @@ struct Selection {
 
     // detected 为空时从普通候选筛选。coarse 为行优先的粗补偿，空时按原安全率筛选。
     void root(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
-              span<const probability::ObservedBoard::CellId> detected, span<const long double> coarse, Candidates &result);
+              const vector<probability::ObservedBoard::CellId> &detected, const Grid<long double> &coarse, Candidates &result);
     // 按指定格顺序取得观测，格号互异且可点。
     void requested(const Position::State &position, const Position::Pool &positions, const Position::ProbabilityResult &probability,
-                   span<const probability::ObservedBoard::CellId> cells, Candidates &result);
+                   const vector<probability::ObservedBoard::CellId> &cells, Candidates &result);
     // 按候选原顺序估值。根概率来自 positions，分支概率追加到 children。
     void evaluateRoot(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
                       const Candidates &candidates, probability::Probability::Pool &children, Evaluation &result);
@@ -66,8 +66,8 @@ struct Selection {
                          const probability::Probability::Pool &probabilities, probability::ObservedBoard::CellId lhs, probability::ObservedBoard::CellId rhs);
     template <bool Root, typename Cell>
     void collect(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
-                 const probability::Probability::Pool &probabilities, span<const probability::ObservedBoard::CellId> detected,
-                 span<const long double> coarse, vector<Cell> &cells, long long &nodes);
+                 const probability::Probability::Pool &probabilities, const vector<probability::ObservedBoard::CellId> &detected,
+                 const Grid<long double> &coarse, vector<Cell> &cells, long long &nodes);
     template <typename Cell, typename FrontierCell>
     int condition(Position::State &position, Position::Pool &positions, Candidate &candidate,
                   span<Cell> following, Range lastRange, int knownSafe, const vector<FrontierCell> &frontier,

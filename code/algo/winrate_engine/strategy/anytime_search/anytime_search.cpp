@@ -43,10 +43,11 @@ MSS_NOINLINE AnytimeSearch::Workspace &AnytimeSearch::getWorkspace() {
     return workspace;
 }
 
-vectorPool<AnytimeSearch::Pool::Move>::vector AnytimeSearch::append(span<const Selection::Evaluation::Move> selected,
+vectorPool<AnytimeSearch::Pool::Move>::vector AnytimeSearch::append(const vector<Selection::Evaluation::Move> &selected,
     const vectorPool<Selection::Evaluation::Outcome> &outcomes, int parent, int depth, Pool &pool, Pool::ProbabilityLayer &layer) {
     vectorPool<Pool::Move>::vector moves = pool.moves.push_back();
-    for (const Selection::Evaluation::Move &evaluated : selected) {
+    for (int i = 0; i < (int)selected.size; ++i) {
+        const Selection::Evaluation::Move &evaluated = selected[i];
         const int index = pool.moves.data.size;
         vectorPool<Pool::Branch>::vector branches = pool.branches.push_back();
         for (const Selection::Evaluation::Outcome &outcome : outcomes.span(evaluated.outcomes)) {
@@ -96,7 +97,7 @@ void AnytimeSearch::record(const Pool &pool, int root, WinRateResult &result) {
 
 template <bool Publish>
 void AnytimeSearch::buildRoot(Position::State &position, Position::Pool &positions, const Config &config,
-                              span<const probability::ObservedBoard::CellId> requested, Pool &pool, WinRateResult &result) {
+                              const vector<probability::ObservedBoard::CellId> &requested, Pool &pool, WinRateResult &result) {
     using Cell = probability::ObservedBoard::CellState;
     using CellId = probability::ObservedBoard::CellId;
     using Kind = FiftyFifty::Result::Kind;
@@ -116,27 +117,22 @@ void AnytimeSearch::buildRoot(Position::State &position, Position::Pool &positio
     const bool compensate = config.risk.hasValue() && fiftyFifty.kind == Kind::None;
     riskPool.clear();
     Selection select;
-    span<const CellId> riskCells = requested;
+    vector<CellId> &selected = workspace.selectedCells;
     if (requested.size != 0) select.requested(position, positions, probability, requested, candidates);
     else {
-        span<const long double> coarseScores;
+        if (compensate) LongTermRisk().coarse(position, positions, config.risk->coarsePrefix, riskPool, coarse);
+        const Grid<long double> emptyCoarse;
+        select.root(position, positions, probability, fiftyFifty.cells, compensate ? coarse : emptyCoarse, candidates);
         if (compensate) {
-            LongTermRisk().coarse(position, positions, config.risk->coarsePrefix, riskPool, coarse);
-            coarseScores = {coarse[0], coarse.rows() * coarse.cols()};
-        }
-        select.root(position, positions, probability, {fiftyFifty.cells.data, (int)fiftyFifty.cells.size}, coarseScores, candidates);
-        if (compensate) {
-            vector<CellId> &selected = workspace.selectedCells;
             selected.resize(candidates.cells.size);
             for (int i = 0; i < (int)selected.size; ++i) selected[i] = candidates.cells[i].cell;
-            riskCells = {selected.data, (int)selected.size};
         }
     }
     result.nodes = candidates.nodes;
     if (candidates.cells.size == 0 || position.remainingSafe() == 0) return;
     if (compensate) {
         const LongTermRisk::Config riskConfig{config.templatePrefix, config.risk->eventLimit};
-        LongTermRisk().score(position, positions, riskConfig, riskCells, riskPool, risk);
+        LongTermRisk().score(position, positions, riskConfig, requested.size ? requested : selected, riskPool, risk);
     }
 
     vector<probability::ObservedBoard::Delta::Change> &changes = workspace.changes;
@@ -170,7 +166,7 @@ void AnytimeSearch::buildRoot(Position::State &position, Position::Pool &positio
         });
         evaluation.moves.resize(keep);
     }
-    const vectorPool<Pool::Move>::vector roots = append({evaluation.moves.data, (int)evaluation.moves.size}, evaluation.outcomes,
+    const vectorPool<Pool::Move>::vector roots = append(evaluation.moves, evaluation.outcomes,
                                                        -1, 0, pool, initial);
     pool.rootCount = roots.count;
     pool.rootRisk.resize(roots.count);
@@ -208,7 +204,7 @@ void AnytimeSearch::preparePosition(Position::State &position, Position::Pool &p
     Selection().deep(position, positions, probability, parent.probabilities, layer.probabilities,
                      depth == 1 ? pool.secondWidth : pool.deeperWidth, evaluation);
     budget -= evaluation.nodes;
-    const vectorPool<Pool::Move>::vector moves = append({evaluation.moves.data, (int)evaluation.moves.size},
+    const vectorPool<Pool::Move>::vector moves = append(evaluation.moves,
                                                        evaluation.outcomes, index, depth, pool, layer);
     if (--parent.pending == 0) {
         parent.probabilities.clear();
@@ -269,12 +265,12 @@ void AnytimeSearch::expand(Position::State &position, Position::Pool &positions,
     long long budget = nodeBudget;
     // 返回暂停的分支下标，-1 表示当前子树已推进到本轮目标深度或终止。
     auto extendMove = [&]<typename ExtendPosition>(const ExtendPosition &extendPosition, int index, int depth,
-                                                    span<const int> resume) -> int {
+                                                    int resumeCount) -> int {
         const Pool::Move &move = pool.moves.data[index];
         const int moveDepth = move.depth;
         const vectorPool<Pool::Branch>::vector children = move.children;
         const int horizon = depth - moveDepth;
-        const int resumeBranch = resume.size != 0 ? resume.data[--resume.size] : -1;
+        const int resumeBranch = resumeCount != 0 ? path[--resumeCount] : -1;
         const bool terminal = position.remainingSafe() <= 1 || position.board.totalMines == position.basic.mineSum;
         long double contributions[9]{};
         bool finished = true;
@@ -299,7 +295,7 @@ void AnytimeSearch::expand(Position::State &position, Position::Pool &positions,
                 const Position::Delta delta = branch.delta;
                 Position().applyDelta(position, delta, positions);
                 const int next = extendPosition(extendPosition, branchIndex, depth,
-                                                branchIndex == resumeBranch ? resume : span<const int>());
+                                                branchIndex == resumeBranch ? resumeCount : 0);
                 Position().applyDelta(position, delta, positions, true);
                 if (next != -1) return next;
             }
@@ -314,18 +310,18 @@ void AnytimeSearch::expand(Position::State &position, Position::Pool &positions,
         expanded.expandedDepth = depth;
         return -1;
     };
-    auto extendPosition = [&]<typename Extend>(const Extend &self, int index, int depth, span<const int> resume) -> int {
+    auto extendPosition = [&]<typename Extend>(const Extend &self, int index, int depth, int resumeCount) -> int {
         if (pool.branches.data[index].probabilityIndex != -1)
             preparePosition(position, positions, index, pool, evaluation, budget);
         const Pool::Branch &branch = pool.branches.data[index];
         if (branch.finished || branch.expandedDepth >= depth) return -1;
         const vectorPool<Pool::Move>::vector children = branch.children;
-        const int resumeMove = resume.size != 0 ? resume.data[--resume.size] : -1;
+        const int resumeMove = resumeCount != 0 ? path[--resumeCount] : -1;
         const vectorPool<int>::vector moves = orderMoves(children, depth, resumeMove, pool, order);
         int next = -1;
         for (int i = 0; i < (int)moves.count; ++i) {
             const int move = order.data[moves.offset + i];
-            next = extendMove(self, move, depth, move == resumeMove ? resume : span<const int>());
+            next = extendMove(self, move, depth, move == resumeMove ? resumeCount : 0);
             if (next != -1) break;
         }
         order.pop_back(moves);
@@ -347,8 +343,8 @@ void AnytimeSearch::expand(Position::State &position, Position::Pool &positions,
     roots.count = pool.rootCount;
     while (result.completion == WinRateResult::Completion::Searching) {
         const int depth = result.completedDepth + 1;
-        span<const int> resume(path.data, (int)path.size);
-        const int resumeMove = resume.size != 0 ? resume.data[--resume.size] : -1;
+        int resumeCount = path.size;
+        const int resumeMove = resumeCount != 0 ? path[--resumeCount] : -1;
         if (resumeMove == -1) {
             for (int i = 0; i < pool.rootCount; ++i) {
                 Pool::Move &move = pool.moves.data[i];
@@ -360,7 +356,7 @@ void AnytimeSearch::expand(Position::State &position, Position::Pool &positions,
         const vectorPool<int>::vector moves = orderMoves(roots, depth, resumeMove, pool, order);
         for (int i = 0; i < (int)moves.count; ++i) {
             const int index = order.data[moves.offset + i];
-            next = extendMove(extendPosition, index, depth, index == resumeMove ? resume : span<const int>());
+            next = extendMove(extendPosition, index, depth, index == resumeMove ? resumeCount : 0);
             if (next != -1) break;
             if (pool.moves.data[index].finished) pool.rootRisk[index] = 0.0L;
             if constexpr (Publish) record(pool, index, result);
@@ -383,7 +379,7 @@ void AnytimeSearch::expand(Position::State &position, Position::Pool &positions,
 }
 
 void AnytimeSearch::start(Position::State &position, Position::Pool &positions, const Config &config,
-                          span<const probability::ObservedBoard::CellId> requested, Pool &pool, WinRateResult &result) {
+                          const vector<probability::ObservedBoard::CellId> &requested, Pool &pool, WinRateResult &result) {
     buildRoot<true>(position, positions, config, requested, pool, result);
     if (result.completion == WinRateResult::Completion::Finished) pool.clear(positions);
 }
@@ -402,7 +398,7 @@ void AnytimeSearch::recommend(Position::State &position, Position::Pool &positio
     result.nodes = 0;
     result.completedDepth = 0;
     result.completion = WinRateResult::Completion::Finished;
-    buildRoot<false>(position, positions, config, span<const probability::ObservedBoard::CellId>(), pool, result);
+    buildRoot<false>(position, positions, config, {}, pool, result);
     expand<false>(position, positions, *config.recommendationBudget, pool, result);
     const int best = bestRoot(pool);
     if (best != -1) recommendations.push_back(pool.moves.data[best].cell);

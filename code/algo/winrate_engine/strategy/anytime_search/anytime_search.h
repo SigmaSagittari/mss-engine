@@ -72,7 +72,7 @@ struct AnytimeSearch {
     // 将根层结果直接写入已清空的 pool 和 result。空 requested 为自动选招，非空保留全部指定招。
     // 必雷写回后开始记录增量尾段。活动期间不得向 positions 追加外部增量或清空该池。
     void start(Position::State &position, Position::Pool &positions, const Config &config,
-               span<const probability::ObservedBoard::CellId> requested, Pool &pool, WinRateResult &result);
+               const vector<probability::ObservedBoard::CellId> &requested, Pool &pool, WinRateResult &result);
     // 只从当前根盘面推进。返回前恢复带确认必雷的根盘面。
     void advance(Position::State &position, Position::Pool &positions, long long nodeBudget, Pool &pool, WinRateResult &result);
     // 用 recommendationBudget 自动推荐一格。调用结束时回收本次搜索尾段。
@@ -85,10 +85,10 @@ struct AnytimeSearch {
 
     template <bool Publish>
     void buildRoot(Position::State &position, Position::Pool &positions, const Config &config,
-                   span<const probability::ObservedBoard::CellId> requested, Pool &pool, WinRateResult &result);
+                   const vector<probability::ObservedBoard::CellId> &requested, Pool &pool, WinRateResult &result);
     template <bool Publish>
     void expand(Position::State &position, Position::Pool &positions, long long nodeBudget, Pool &pool, WinRateResult &result);
-    vectorPool<Pool::Move>::vector append(span<const Selection::Evaluation::Move> selected,
+    vectorPool<Pool::Move>::vector append(const vector<Selection::Evaluation::Move> &selected,
                                          const vectorPool<Selection::Evaluation::Outcome> &outcomes,
                                          int parent, int depth, Pool &pool, Pool::ProbabilityLayer &layer);
     // resume 是续搜的招法下标，-1 表示从本层开头处理。

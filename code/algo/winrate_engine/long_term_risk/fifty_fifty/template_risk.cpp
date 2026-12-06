@@ -50,11 +50,11 @@ void TemplateRisk::Pool::clear() {
 }
 
 template <typename Force>
-long double TemplateRisk::count(Position::State &position, Position::Pool &positions, Pool &pool, span<const Force> assigned,
+long double TemplateRisk::count(Position::State &position, Position::Pool &positions, Pool &pool, const vector<Force> &assigned,
                                 vector<int> &signature, vector<probability::ObservedBoard::Delta::Change> &changes) {
     // 同一个 Box 内只需区分强制雷／安的数量，T 格同样可互换。
     signature.resize(assigned.size);
-    for (int i = 0; i < assigned.size; ++i)
+    for (int i = 0; i < (int)assigned.size; ++i)
         signature[i] = 2 * pool.boxes[assigned[i].cell] + (assigned[i].value == 1);
     std::sort(signature.data, signature.data + signature.size);
     unsigned long long hash = 1469598103934665603ULL;
@@ -71,7 +71,7 @@ long double TemplateRisk::count(Position::State &position, Position::Pool &posit
     using Cell = probability::ObservedBoard::CellState;
     const probability::ObservedBoard::Result &board = position.board;
     changes.resize(0);
-    for (int i = 0; i < assigned.size; ++i) {
+    for (int i = 0; i < (int)assigned.size; ++i) {
         const Force force = assigned[i];
         const auto [row, col] = board.pos(force.cell);
         changes.push_back({force.cell, board.cells[row][col], force.value == 1 ? Cell::ForcedMine : Cell::ForcedSafe});
@@ -96,7 +96,7 @@ bool TemplateRisk::prepareEvent(const TemplateData::Prefix &templates, const Tem
     vectorPool<Force> &forces = data.forces;
     vectorPool<Forces> &blockers = data.blockers;
     TemplateData catalog;
-    const span<const TemplateData::Pattern> patterns = catalog.patterns(templates);
+    const vector<TemplateData::Pattern> &patterns = catalog.patterns(templates);
     const vectorPool<Offset> &points = catalog.points(templates);
     const TemplateData::Pattern &pattern = patterns[match.pattern];
     const span<const Offset> tiles(points.span(pattern.points).begin(), (int)pattern.points.count);
@@ -250,7 +250,7 @@ void TemplateRisk::match(const Position::State &position, const Position::Probab
     vector<TemplateData::Match> &bodies = workspace.bodies;
     TemplateData catalog;
     const TemplateData::Prefix &rules = catalog.prefix(prefix);
-    const span<const TemplateData::Pattern> patterns = catalog.patterns(rules);
+    const vector<TemplateData::Pattern> &patterns = catalog.patterns(rules);
     const vectorPool<Offset> &points = catalog.points(rules);
     const probability::ObservedBoard::Result &board = position.board;
     const int rows = board.cells.rows(), cols = board.cells.cols(), size = rows * cols;
@@ -353,7 +353,7 @@ long double TemplateRisk::influence(Position::State &position, Position::Pool &p
 
     TemplateData catalog;
     const TemplateData::Prefix &templates = catalog.prefix(pool.prefix);
-    const span<const TemplateData::Pattern> patterns = catalog.patterns(templates);
+    const vector<TemplateData::Pattern> &patterns = catalog.patterns(templates);
     const probability::ObservedBoard::Result &board = position.board;
     vector<int> &group = data.group;
     vector<probability::ObservedBoard::Delta::Change> &changes = data.changes;
@@ -401,7 +401,7 @@ long double TemplateRisk::influence(Position::State &position, Position::Pool &p
     fixed.resize(pool.mine.size);
     std::fill_n(fixed.data, fixed.size, 0);
     vector<int> &signature = data.signature;
-    auto countWays = [&] { return count(position, positions, pool, span<const Force>(assigned.data, (int)assigned.size), signature, changes); };
+    auto countWays = [&] { return count(position, positions, pool, assigned, signature, changes); };
     for (int i = 0; i < (int)eventMasks.size; ++i) for (int direction = 0; direction < 4; ++direction) {
         if (!(eventMasks[i] & (1 << direction))) continue;
         Event event;
@@ -495,7 +495,7 @@ void TemplateRisk::coarse(Position::State &position, Position::Pool &positions, 
 }
 
 void TemplateRisk::score(Position::State &position, Position::Pool &positions, const Config &config,
-                         span<const probability::ObservedBoard::CellId> requested, Pool &pool, Grid<long double> &result) {
+                         const vector<probability::ObservedBoard::CellId> &requested, Pool &pool, Grid<long double> &result) {
     result.resize(position.board.cells.rows(), position.board.cells.cols(), 0.0L);
     if (requested.size == 0) return;
     const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
@@ -507,8 +507,10 @@ void TemplateRisk::score(Position::State &position, Position::Pool &positions, c
     Workspace &workspace = getWorkspace();
     Workspace::Events &events = workspace.events;
     Result &unusedDetails = workspace.unusedDetails;
-    for (probability::ObservedBoard::CellId cell : requested)
+    for (int i = 0; i < (int)requested.size; ++i) {
+        const probability::ObservedBoard::CellId cell = requested[i];
         result[0][cell] = influence<false>(position, positions, probability, cell, pool, events, unusedDetails);
+    }
 }
 
 void TemplateRisk::analyze(Position::State &position, Position::Pool &positions, probability::ObservedBoard::CellId cell,

@@ -1109,7 +1109,7 @@ template <int Words> struct ThrPDom::GraphBuilder {
     const Cells &mines;
     const thrp::BoardState<Words> &boardState;
 
-    int writeIds(const Cells &cells, span<const int> candidateId, span<int> ids) const {
+    int writeIds(const Cells &cells, const int (&candidateId)[Words * 64], int (&ids)[Words * 64]) const {
         int used = 0;
         cells.forEachSetBit([&](int cell) {
             if (candidateId[cell] >= 0) ids[used++] = candidateId[cell];
@@ -1117,7 +1117,7 @@ template <int Words> struct ThrPDom::GraphBuilder {
         return used;
     }
 
-    int adjacentIds(const thrp::Board::Neighbors &near, span<const int> candidateId, span<int> ids) const {
+    int adjacentIds(const thrp::Board::Neighbors &near, const int (&candidateId)[Words * 64], int (&ids)[Words * 64]) const {
         int used = 0;
         for (int i = 0, end = near.count; i < end; ++i) {
             const int next = near.cells[i];
@@ -1126,10 +1126,10 @@ template <int Words> struct ThrPDom::GraphBuilder {
         return used;
     }
 
-    bool build(ClickGraph &graph, span<int> owners, span<int> candidateId, span<int> stack, span<int> scope) const {
+    bool build(ClickGraph &graph, int (&owners)[Words * 64], int (&candidateId)[Words * 64], int (&stack)[Words * 64],
+               int (&scope)[Words * 64]) const {
         graph.clear();
-        const span<const int> candidateIds{candidateId.data, candidateId.size};
-        const span<const thrp::Board::Neighbors> neighbors{board.neighbors().data, board.cells};
+        const vector<thrp::Board::Neighbors> &neighbors = board.neighbors();
 
         const Cells safe = Cells(board.cells) & ~mines;
         const Cells hidden = safe & ~boardState.revealed;
@@ -1140,7 +1140,7 @@ template <int Words> struct ThrPDom::GraphBuilder {
         });
         numbered &= safe;
         const Cells zeros = safe & ~numbered;
-        std::fill_n(candidateId.begin(), board.cells, noCandidate);
+        std::fill_n(candidateId, board.cells, noCandidate);
         graph.candidates.resize(numbered.popcount());
         int used = 0;
         numbered.forEachSetBit([&](int cell) {
@@ -1154,7 +1154,7 @@ template <int Words> struct ThrPDom::GraphBuilder {
         });
         graph.candidates.size = used;
         for (int i = 0; i < used; ++i)
-            graph.neighbors.append({scope.data, adjacentIds(neighbors[graph.candidates[i]], candidateIds, scope)});
+            graph.neighbors.append({scope, adjacentIds(neighbors[graph.candidates[i]], candidateId, scope)});
 
         // 零区按其中最小格号排序。只在仍盖住的零格之间传播，直接保留边界。
         Cells pending = zeros, borders;
@@ -1181,32 +1181,32 @@ template <int Words> struct ThrPDom::GraphBuilder {
                 }
             }
             owners[graph.baseClicks()] = noCandidate;
-            graph.zeroScopes.append({scope.data, writeIds(boundary, candidateIds, scope)});
+            graph.zeroScopes.append({scope, writeIds(boundary, candidateId, scope)});
             borders |= boundary;
         }
 
-        const int anchors = writeIds(boardState.revealed, candidateIds, scope);
+        const int anchors = writeIds(boardState.revealed, candidateId, scope);
         if (anchors) {
             graph.prepaidSeed = true;
             owners[graph.baseClicks()] = noCandidate;
-            graph.zeroScopes.append({scope.data, anchors});
+            graph.zeroScopes.append({scope, anchors});
         }
 
         mines.forEachSetBit([&](int cell) {
-            const int count = boardState.flags.test(cell) ? 0 : adjacentIds(neighbors[cell], candidateIds, scope);
-            graph.mineScopes.append({scope.data, count});
+            const int count = boardState.flags.test(cell) ? 0 : adjacentIds(neighbors[cell], candidateId, scope);
+            graph.mineScopes.append({scope, count});
         });
         (hidden & numbered & ~borders).forEachSetBit([&](int cell) {
-            int count = adjacentIds(neighbors[cell], candidateIds, scope);
+            int count = adjacentIds(neighbors[cell], candidateId, scope);
             const int own = candidateId[cell];
             if (own != noCandidate) {
-                const int offset = std::lower_bound(scope.begin(), scope.begin() + count, own) - scope.begin();
-                std::copy_backward(scope.begin() + offset, scope.begin() + count, scope.begin() + count + 1);
+                const int offset = std::lower_bound(scope, scope + count, own) - scope;
+                std::copy_backward(scope + offset, scope + count, scope + count + 1);
                 scope[offset] = own;
                 ++count;
             }
             owners[graph.baseClicks()] = own;
-            graph.singleScopes.append({scope.data, count});
+            graph.singleScopes.append({scope, count});
         });
         return partial;
     }
@@ -1240,7 +1240,7 @@ template <int Words> struct ThrPDom::Reduction {
         return false;
     }
 
-    bool rejects(const ClickGraph &graph, const Cells &mines, const Cells &flagged, span<const int> owners, int budget) const {
+    bool rejects(const ClickGraph &graph, const Cells &mines, const Cells &flagged, const int (&owners)[Words * 64], int budget) const {
         const int count = graph.baseClicks() - graph.prepaidSeed;
         if (count <= budget) return false;
         Workspace<Words> &workspace = ThrPDom().getWorkspace<Words>();
@@ -1527,13 +1527,12 @@ ThrPDom::Result ThrPDom::minimum(const thrp::Board &board, const thrp::Cells<Wor
 
     Workspace<Words> &workspace = getWorkspace<Words>();
     thrp::dom::ClickGraph &graph = workspace.graph, &ordered = workspace.ordered;
-    const int cells = board.cells;
-    const span<int> owners{workspace.build.owners, cells};
-    const bool partial = GraphBuilder<Words>{board, mines, boardState}.build(graph, owners, {workspace.build.candidateId, cells},
-        {workspace.build.stack, cells}, {workspace.build.scope, cells});
+    int (&owners)[Words * 64] = workspace.build.owners, (&candidateId)[Words * 64] = workspace.build.candidateId;
+    int (&stack)[Words * 64] = workspace.build.stack, (&scope)[Words * 64] = workspace.build.scope;
+    const bool partial = GraphBuilder<Words>{board, mines, boardState}.build(graph, owners, candidateId, stack, scope);
     const Reduction<Words> reduction;
     if (!partial && board.mines <= Reduction<Words>::flagCapacity &&
-        reduction.rejects(graph, mines, boardState.flags, {owners.data, owners.size}, budget)) return {Outcome::Pruned, 0};
+        reduction.rejects(graph, mines, boardState.flags, owners, budget)) return {Outcome::Pruned, 0};
 
     const thrp::Cells<Words> keep = reduction.reduce(graph);
     if (!keep.any()) {
@@ -1554,9 +1553,8 @@ template ThrPDom::Result ThrPDom::minimum(const thrp::Board &, const thrp::Cells
 template <int Words> ThrPDom::Result ThrPDom::minimumClosed(const Grid<char> &layout, int budget) {
     const int rows = layout.rows(), cols = layout.cols();
     thrp::Cells<Words> mines;
-    const span<const char> cells{layout[0], rows * cols};
-    for (int cell = 0; cell < cells.size; ++cell)
-        if (cells[cell]) mines.set(cell);
+    for (int cell = 0; cell < rows * cols; ++cell)
+        if (layout[0][cell]) mines.set(cell);
     const thrp::Board board(rows, cols, mines.popcount());
     return minimum(board, mines, thrp::BoardState<Words>{}, budget);
 }

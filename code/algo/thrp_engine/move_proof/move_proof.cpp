@@ -39,7 +39,7 @@ Move MoveProof::proveSized(const Position::State &position, const Position::Pool
             else if (mine == 0.0L) safe.set(cell);
         }
     }
-    const Move local = LocalCheck().prove(geometry, state, {digits, cells}, mines, safe, Cells<Words>(cells));
+    const Move local = LocalCheck().prove(geometry, state, digits, mines, safe, Cells<Words>(cells));
     if (local.kind != Move::Kind::None) return local;
     return IsolatedIsland().prove(geometry, state, mines, safe);
 }

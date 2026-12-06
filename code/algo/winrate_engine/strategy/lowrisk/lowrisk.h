@@ -1,6 +1,5 @@
 #pragma once
 
-#include "core/datastructure/span.h"
 #include "game/position.h"
 
 namespace mss::winrate {
@@ -17,7 +16,7 @@ struct LowRisk {
                    const probability::Probability::Pool &probabilities, vector<probability::ObservedBoard::CellId> &result);
     // 指定格按输入顺序评分。空 requested 时只评分自动推荐格。
     void score(const Position::State &position, const Position::ProbabilityResult &probability,
-               const probability::Probability::Pool &probabilities, span<const probability::ObservedBoard::CellId> requested, vector<Score> &result);
+               const probability::Probability::Pool &probabilities, const vector<probability::ObservedBoard::CellId> &requested, vector<Score> &result);
   private:
     // 没有安全率大于零的可点格时，返回的 cell 为 -1。
     Score choose(const Position::State &position, const Position::ProbabilityResult &probability,

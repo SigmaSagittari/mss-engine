@@ -34,7 +34,7 @@ struct TemplateData {
     int count();
     // limit 在 1 至 count()。已发布规则及查询切片在进程结束前有效。
     const Prefix &prefix(int limit);
-    span<const Pattern> patterns(const Prefix &rules);
+    const vector<Pattern> &patterns(const Prefix &rules);
     const vectorPool<Offset> &points(const Prefix &rules);
     span<const Blocker> blockers(const Prefix &rules, int pattern);
     // safeOffset 为必安格相对于假定根雷的偏移。

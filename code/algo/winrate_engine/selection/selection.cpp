@@ -124,8 +124,8 @@ int Selection::condition(Position::State &position, Position::Pool &positions, C
 
 template <bool Root, typename Cell>
 void Selection::collect(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
-                        const probability::Probability::Pool &probabilities, span<const probability::ObservedBoard::CellId> detected,
-                        span<const long double> coarse, vector<Cell> &cells, long long &nodes) {
+                         const probability::Probability::Pool &probabilities, const vector<probability::ObservedBoard::CellId> &detected,
+                         const Grid<long double> &coarse, vector<Cell> &cells, long long &nodes) {
     // 可点格较多的逻辑块有优先权，雷率两档都需要足够的候选才停止扩围。
     constexpr int spaceThreshold = 8;
     constexpr long double selectionThreshold = 0.10L, selectionThreshold2 = 0.20L;
@@ -140,10 +140,10 @@ void Selection::collect(Position::State &position, Position::Pool &positions, co
         const auto [row, col] = board.pos(cell);
         return basic.marks[row][col] == probability::Basic::Mark::T;
     };
-    const bool useLongTermRisk = coarse.size != 0;
+    const bool useLongTermRisk = coarse.rows() != 0 && coarse.cols() != 0;
     long double lowestBoardMine = basic.unknownSum == 0 ? 1.0L : offEdgeMine;
     bool shiftedThresholds = false;
-    auto influence = [&](probability::ObservedBoard::CellId cell) { return coarse[cell]; };
+    auto influence = [&](probability::ObservedBoard::CellId cell) { return coarse[0][cell]; };
     auto longTermRiskCandidate = [&](probability::ObservedBoard::CellId cell, long double mine) {
         if (!useLongTermRisk) return false;
         const long double compensation = influence(cell);
@@ -151,7 +151,7 @@ void Selection::collect(Position::State &position, Position::Pool &positions, co
         return compensation > 0.0L && 1.0L - mine + compensation > cutoff;
     };
     if (detected.size != 0) {
-        for (int i = 0; i < detected.size; ++i) {
+        for (int i = 0; i < (int)detected.size; ++i) {
             const probability::ObservedBoard::CellId cell = detected[i];
             const long double mine = probability::Probability().mineProbability(probability.boxes, probabilities, cell, board, basic, structure);
             cells.push_back({cell, mine, true, Range::First, false});
@@ -254,7 +254,7 @@ void Selection::collect(Position::State &position, Position::Pool &positions, co
 }
 
 void Selection::root(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
-                     span<const probability::ObservedBoard::CellId> detected, span<const long double> coarse, Candidates &result) {
+                     const vector<probability::ObservedBoard::CellId> &detected, const Grid<long double> &coarse, Candidates &result) {
     Workspace &workspace = getWorkspace();
     vector<Workspace::Cell> &cells = workspace.cells;
     vector<Workspace::FrontierCell> &frontierCells = workspace.frontier;
@@ -317,11 +317,12 @@ void Selection::root(Position::State &position, Position::Pool &positions, const
 }
 
 void Selection::requested(const Position::State &position, const Position::Pool &positions,
-                          const Position::ProbabilityResult &probability, span<const probability::ObservedBoard::CellId> cells,
+                          const Position::ProbabilityResult &probability, const vector<probability::ObservedBoard::CellId> &cells,
                           Candidates &result) {
     result.cells.resize(0);
     result.nodes = cells.size;
-    for (probability::ObservedBoard::CellId cell : cells) {
+    for (int i = 0; i < (int)cells.size; ++i) {
+        const probability::ObservedBoard::CellId cell = cells[i];
         probability::Observe::Result observation;
         Position().observe(position, probability, positions.probabilities, cell, observation);
         result.cells.push_back({cell, observation, 0, false});
@@ -471,7 +472,7 @@ void Selection::deep(Position::State &position, Position::Pool &positions, const
     if (safeOnly) {
         cells.resize(1);
         cells[0] = {safe, 0.0L, true, Range::First, false};
-    } else collect<false>(position, positions, probability, probabilities, span<const CellId>(), span<const long double>(), cells, result.nodes);
+    } else collect<false>(position, positions, probability, probabilities, {}, {}, cells, result.nodes);
 
     Range range = Range::First;
     const int end = cells.size;

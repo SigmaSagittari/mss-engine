@@ -27,7 +27,7 @@ void LowRisk::recommend(const Position::State &position, const Position::Probabi
 }
 
 void LowRisk::score(const Position::State &position, const Position::ProbabilityResult &probability,
-                    const probability::Probability::Pool &probabilities, span<const probability::ObservedBoard::CellId> requested,
+                    const probability::Probability::Pool &probabilities, const vector<probability::ObservedBoard::CellId> &requested,
                     vector<Score> &result) {
     result.resize(0);
     if (requested.size == 0) {
@@ -35,7 +35,8 @@ void LowRisk::score(const Position::State &position, const Position::Probability
         if (best.cell != -1) result.push_back(best);
         return;
     }
-    for (probability::ObservedBoard::CellId cell : requested) {
+    for (int i = 0; i < (int)requested.size; ++i) {
+        const probability::ObservedBoard::CellId cell = requested[i];
         const long double risk = probability::Probability().mineProbability(probability.boxes, probabilities, cell, position.board,
                                                                position.basic, position.structure);
         if (risk != 1.0L) result.push_back({cell, 1.0L - risk});

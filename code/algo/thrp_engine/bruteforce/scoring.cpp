@@ -60,11 +60,11 @@ long double Scoring::ceff(int scaled, int total, int rows, int cols, int mines) 
     // 超过最高档时继续使用最后一段的增长倍率。
     int upper = 1;
     while (upper + 1 < thresholds.size && scaled > thresholds[upper] * total) ++upper;
-    const span<const long double> points{scores + (isExpert ? 12 : isBeginner ? 0 : 6), thresholds.size};
-    if (scaled == thresholds[upper] * total) return points[upper];
+    const int pointsIndex = upper + (isExpert ? 12 : isBeginner ? 0 : 6);
+    if (scaled == thresholds[upper] * total) return scores[pointsIndex];
     const int lower = thresholds[upper - 1], width = thresholds[upper] - lower;
     const long double fraction = (long double)(scaled - lower * total) / (width * total);
-    return points[upper - 1] * std::pow(points[upper] / points[upper - 1], fraction);
+    return scores[pointsIndex - 1] * std::pow(scores[pointsIndex] / scores[pointsIndex - 1], fraction);
 }
 
 Scoring::Score Scoring::score(int threeBV, int clicks, int rows, int cols, int mines, const Config &config) {
