@@ -25,7 +25,7 @@
 | --- | --- |
 | 写代码或审查代码 | `docs/prompts/review.md`、`docs/prompts/writing.md`（若适用） |
 | 涉及 C++ 实现 | 再加 `docs/prompts/style.md` |
-| 重构、整理头文件、接口或风格审查 | 再加 `docs/prompts/design.md` |
+| 重构、整理头文件、接口、性能敏感实现或风格审查 | 再加 `docs/prompts/design.md` |
 | 修改实现代码 | 再加 `docs/prompts/implementation.md` |
 | 新增或修改测试 | 再加 `docs/prompts/implementation.md` 与 `docs/prompts/test.md` |
 | 运行程序、测试、benchmark 或下载工具 | 再加 `docs/prompts/operations.md` |
@@ -56,4 +56,9 @@
 
 ## 约束级别
 
-除 `docs/prompts/design.md` 外，本文件及各子文档中的条款均为硬约束。`design.md` 规范可读性与接口品味，重构、整理头文件和风格审查时必须遵守，快速功能迭代时可按需暂缓。
+除 `docs/prompts/design.md` 外，本文件及各子文档中的条款均为硬约束。`design.md` 规范可读性与接口品味，重构、整理头文件、性能敏感实现和风格审查时必须与 `style.md` 同时遵守；仅非性能敏感的快速原型阶段可按需暂缓。
+
+性能敏感的判定边界：
+- **绝对敏感**：所有部署上服务器或消耗计费算力的任务（如采集器、大规模批跑等），无论是否处于快速迭代阶段，均须同时严格遵守 `style.md` 与 `design.md`，不得以快速迭代为由堆砌低效抽象或放任硬件跑不满。
+- **默认不敏感**：不涉及核心算力热路径的 UI 层代码，前提是用户感知不到卡顿；一旦写出可感知的卡顿（如无谓全量传输或重绘），同样按性能敏感处理。
+- **视表现而定**：本地计算实验原型若用户认可当前性能，可暂按非敏感处理；一旦用户认为性能过慢，或实测打不过平替的 SOTA 基线（基线须取已有已调优的最佳结果，不得挑弱基线充数），即升格为性能敏感。

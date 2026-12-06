@@ -1,6 +1,6 @@
 # 设计与可读性（软规则）
 
-本文件规范 `code/` 的接口品味、头文件组织、命名与注释清晰度，标杆为 `code/algo/probability_engine/`（如 `probability.h`、`structure.h`、`shape_solver.h`、`graph_solver/`）。快速原型或功能验证阶段可暂缓本文件条款，进入重构、头文件整理或风格审查时须按此收敛。
+本文件规范 `code/` 的接口品味、头文件组织、命名与注释清晰度，标杆为 `code/algo/probability_engine/`（如 `probability.h`、`structure.h`、`shape_solver.h`、`graph_solver/`）。仅 `AGENTS.md` 定义的非性能敏感快速原型阶段可暂缓本文件条款；涉及性能敏感路径、重构、头文件整理或风格审查时须按此收敛。
 
 ## 最小概念面与调用边界
 
