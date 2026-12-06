@@ -627,10 +627,10 @@ function render() {
         for (let cell = 0; cell < state.cells.length; ++cell)
             updateCell(boardElement.children[cell], cell, state);
     const playing = mode === "play";
-    playStats.hidden = !playing || state.won;
+    const finished = playing && (state.lost || state.won);
+    playStats.hidden = !playing || finished;
     if (!playStats.hidden) updateText(playClicks, numberText(state.clicks));
     renderPlayTime();
-    const finished = playing && (state.lost || state.won);
     if (operationBusy || finished)
         boardPresses.clear();
     updatePressedCells();
