@@ -35,9 +35,14 @@ void Position::Pool::popDelta(const Delta &delta) {
 }
 
 Position::State::State(const probability::ObservedBoard::Result &board, const Config &config)
-    : board(board), config_(config), remainingSafe_(board.cells.rows() * board.cells.cols() - board.totalMines),
+    : board(board), config_(config), remainingSafe_(0),
       pendingBoard{}, pendingBasic{}, probabilityVersion(0) {
+    recountSafe();
+}
+
+void Position::State::recountSafe() {
     const int count = board.cells.rows() * board.cells.cols();
+    remainingSafe_ = count - board.totalMines;
     for (int cell = 0; cell < count; ++cell)
         remainingSafe_ -= probability::ObservedBoard().isNumber(board.cells[0][cell]);
 }
@@ -47,6 +52,17 @@ Position::State Position::analyze(const probability::ObservedBoard::Result &boar
     probability::Basic().analyze(result.basic, result.board);
     probability::Structure().analyze(result.structure, result.board, result.basic, pool.structure);
     return result;
+}
+
+void Position::rebuild(State &result, Pool &pool) {
+    pool.clear();
+    result.recountSafe();
+    result.pendingBoard = {};
+    result.pendingBasic = {};
+    result.probabilityVersion = 0;
+    result.logicComponents.valid = false;
+    probability::Basic().analyze(result.basic, result.board);
+    probability::Structure().analyze(result.structure, result.board, result.basic, pool.structure);
 }
 
 Position::CheckedResult Position::analyzeChecked(const probability::ObservedBoard::Result &board, Pool &pool, const Config &config, probability::Probability::Pool &probabilityPool) {

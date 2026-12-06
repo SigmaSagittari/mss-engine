@@ -41,6 +41,7 @@ struct Position {
 
       private:
         friend struct Position;
+        void recountSafe();
         Config config_; // 该盘面及其所有假设局面共用的概率求解配置。
         int remainingSafe_; // 尚未揭开的安全格数，含已知安全格。
         LogicComponentResult logicComponents;
@@ -104,6 +105,8 @@ struct Position {
 
     // 从可信盘面构建 Basic 和 Structure。
     State analyze(const probability::ObservedBoard::Result &board, Pool &pool, const Config &config);
+    // 用 result.board 重建可信局面，沿用本局配置与容器容量。原局面的池切片与缓存全部失效。
+    void rebuild(State &result, Pool &pool);
     // 从人工盘面构建局面并返回合法摆法数。分布存入 probabilityPool.distributions，它须绑定 pool.structure。
     CheckedResult analyzeChecked(const probability::ObservedBoard::Result &board, Pool &pool, const Config &config, probability::Probability::Pool &probabilityPool);
 

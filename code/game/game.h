@@ -27,6 +27,8 @@ struct Game {
 
     // 按原尺寸和雷数重开空盘。
     void reset(U128 seed);
+    // 以指定雷图和观测重开，计击和实旗清零。复用本局的盘面与计算池存储。
+    void reset(const Grid<char> &mines, const probability::ObservedBoard::Result &board);
     State state() const;
     // 借用当前局面和所属池，仅供分析同步推导、更新缓存和在返回前还原假设盘面。
     // 实际揭格和玩家操作须由 Game 执行。重开后旧池切片失效。
@@ -56,6 +58,7 @@ struct Game {
   private:
     struct Workspace;
     Workspace &getWorkspace();
+    void resetPosition(bool generated);
     void reveal(const probability::ObservedBoard::CellId *cells, int count, bool chordClick);
 
     Grid<char> mines_;
