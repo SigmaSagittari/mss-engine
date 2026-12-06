@@ -13,7 +13,7 @@ void LongTermRisk::coarse(Position::State &position, Position::Pool &positions, 
 }
 
 void LongTermRisk::score(Position::State &position, Position::Pool &positions, const Config &config,
-                         span<const probability::ObservedBoard::CellId> requested, Pool &pool, Grid<long double> &result) {
+                         const vector<probability::ObservedBoard::CellId> &requested, Pool &pool, Grid<long double> &result) {
     winrate::TemplateRisk().score(position, positions, config, requested, pool, result);
 }
 

@@ -87,7 +87,7 @@ int BruteForce::enumerate(const probability::Structure::Pool::Instances &instanc
     return count;
 }
 
-bool BruteForce::solve(Position::State &position, Position::Pool &positions, span<const probability::ObservedBoard::CellId> requested,
+bool BruteForce::solve(Position::State &position, Position::Pool &positions, const vector<probability::ObservedBoard::CellId> &requested,
                       const Config &config, BruteForceType::Result &result) {
     result.layouts = 0;
     result.nodes = 0;
@@ -188,9 +188,10 @@ bool BruteForce::solve(Position::State &position, Position::Pool &positions, spa
     else
         BruteForceMultimask().solve(layouts, scoreAll, config.threads, result);
     if (requested.size != 0) {
+        const probability::ObservedBoard::CellId *begin = requested.data, *end = begin + requested.size;
         int kept = 0;
         for (int i = 0; i < (int)result.moves.size; ++i)
-            if (std::find(requested.begin(), requested.end(), result.moves[i].cell) != requested.end())
+            if (std::find(begin, end, result.moves[i].cell) != end)
                 result.moves[kept++] = result.moves[i];
         result.moves.resize(kept);
     }

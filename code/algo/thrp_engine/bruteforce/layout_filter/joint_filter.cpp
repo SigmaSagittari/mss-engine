@@ -9,7 +9,6 @@
 
 #include "core/compiler.h"
 #include "core/datastructure/flat_hashtable.h"
-#include "core/datastructure/span.h"
 
 namespace mss::thrp {
 
@@ -220,8 +219,8 @@ struct LayoutFilter::JointFilter::FrontierStep {
         vector<unsigned int> transitions;
     };
 
-    // scan 按几何顺序排列。保留的格在 relevant 中，只有 active 中的格能激活接触集合。
-    bool project(span<const MineGraph::Step> scan, const Cells<8> &relevant, const Cells<8> &active,
+    // mines.steps 按几何顺序排列。保留的格在 relevant 中，只有 active 中的格能激活接触集合。
+    bool project(const MineGraph::Result &mines, const Cells<8> &relevant, const Cells<8> &active,
                  bool useRevealedCenters, Layer (&layers)[MineGraph::cells]);
     bool next(unsigned int state, Cell cell, Layer &layer, Pool &pool, SearchBudget::Bytes &memoryLeft, Transition &result) {
         // 几何状态编号限于 24 位，每个状态只有 cellKinds 条转移。
@@ -254,7 +253,7 @@ struct LayoutFilter::JointFilter::MineGraph::Buffers {
     };
 
     Memo memo[MineGraph::cells];
-    ScanCell scans[8 * MineGraph::cells];
+    ScanCell scans[8][MineGraph::cells];
     Level levels[MineGraph::cells];
 };
 
@@ -457,18 +456,20 @@ struct LayoutFilter::JointFilter::MineGraph::Placement {
 
         const int left = n - depth - 1;
         bool canBeSafe = minesLeft <= left, canBeMine = minesLeft > 0;
-        const span<const unsigned short> used{level.used, level.usedCount};
-        for (int e : used) {
+        const int usedCount = level.usedCount;
+        for (int i = 0; i < usedCount; ++i) {
+            const int e = level.used[i];
             canBeSafe &= --remaining[e] >= demand[e];
             canBeMine &= demand[e] > 0;
         }
         const unsigned int safe = canBeSafe ? add(depth + 1, minesLeft) : 0;
         unsigned int mine = 0;
         if (canBeMine) {
-            for (int e : used) --demand[e];
+            for (int i = 0; i < usedCount; ++i) --demand[level.used[i]];
             mine = add(depth + 1, minesLeft - 1);
         }
-        for (int e : used) {
+        for (int i = 0; i < usedCount; ++i) {
+            const int e = level.used[i];
             ++remaining[e];
             demand[e] += canBeMine;
         }
@@ -498,10 +499,11 @@ bool LayoutFilter::JointFilter::MineGraph::buildGraph(const Board::Geometry<Word
         Buffers &placement, Result &result, SearchBudget &budget) {
     SearchBudget::Bytes &memoryLeft = budget.memoryLeft;
     constexpr int radius = windowRadius;
+    constexpr int directions = 8; // 四种行列翻转，各扫描横向和纵向。
     const Board &board = geometry.board;
     const vector<Cells<Words>> &adjacent = geometry.adjacent();
     Buffers::Memo (&memo)[cells] = placement.memo;
-    Buffers::ScanCell (&scans)[8 * cells] = placement.scans;
+    Buffers::ScanCell (&scans)[directions][cells] = placement.scans;
     Buffers::Level (&levels)[cells] = placement.levels;
     result.variableCount = unknownCells.popcount();
     const int minesLeft = constraints.remainingMines - (constraints.unknown & fixedMines).popcount();
@@ -530,7 +532,6 @@ bool LayoutFilter::JointFilter::MineGraph::buildGraph(const Board::Geometry<Word
     result.stepCount = keepCells.popcount();
     const int stepCount = result.stepCount;
 
-    constexpr int directions = 8; // 四种行列翻转，各扫描横向和纵向。
     struct Order {
         bool outsideWindow;
         int width, work, direction;
@@ -539,7 +540,7 @@ bool LayoutFilter::JointFilter::MineGraph::buildGraph(const Board::Geometry<Word
     for (int direction = 0; direction < directions; ++direction) {
         Order &order = orders[direction];
         order = {false, 0, 0, direction};
-        const span<Buffers::ScanCell> scan{scans + direction * cells, stepCount};
+        Buffers::ScanCell (&scan)[cells] = scans[direction];
         // 危险：rank 只写保留格；active 只使用本次扫描的区间及其终点。
         int rank[cells], active[cells + 1];
         std::fill_n(active, stepCount + 1, 0);
@@ -557,7 +558,7 @@ bool LayoutFilter::JointFilter::MineGraph::buildGraph(const Board::Geometry<Word
             }
         });
         if (stepCount != board.cells) {
-            std::sort(scan.begin(), scan.end(), [](const Buffers::ScanCell &a, const Buffers::ScanCell &b) {
+            std::sort(scan, scan + stepCount, [](const Buffers::ScanCell &a, const Buffers::ScanCell &b) {
                 return a.first < b.first;
             });
             for (int i = 0; i < stepCount; ++i) rank[scan[i].cell] = i;
@@ -601,7 +602,7 @@ bool LayoutFilter::JointFilter::MineGraph::buildGraph(const Board::Geometry<Word
 
     for (const Order &order : orders) {
         if (order.outsideWindow) break;
-        const span<const Buffers::ScanCell> scan{scans + order.direction * cells, stepCount};
+        const Buffers::ScanCell (&scan)[cells] = scans[order.direction];
         int rank[cells], unknown[cells], n = 0;
         for (int at = 0; at < stepCount; ++at) {
             rank[scan[at].cell] = at;
@@ -817,8 +818,8 @@ bool LayoutFilter::JointFilter::MineGraph::measure(const Board::Geometry<Words> 
     });
 
     Cells<8> relevant, active;
-    const span<const Step> steps{mines.steps, mines.stepCount};
-    for (const Step &step : steps) {
+    for (int i = 0; i < mines.stepCount; ++i) {
+        const Step &step = mines.steps[i];
         if (!step.digit) {
             shownZeros.reset(step.cell);
         } else if ((step.fixedMines & currentCellBit) ||
@@ -834,7 +835,7 @@ bool LayoutFilter::JointFilter::MineGraph::measure(const Board::Geometry<Words> 
         ++knownBv;
     }
 
-    if (!FrontierStep().project(steps, relevant, active, false, layers)) return false;
+    if (!FrontierStep().project(mines, relevant, active, false, layers)) return false;
     if (!diagram.clear()) return false;
     Walk walk{mines, relevant, memo, layers, frontiers, diagram, budget, 0, false};
     result.root = walk.advance(0, 0, 0, mines.root, 0);
@@ -887,7 +888,7 @@ bool LayoutFilter::JointFilter::Clicks::prepareScan(vector<Step> &steps, Frontie
         for (; variable < end; ++variable)
             steps[count++] = {index, index, (unsigned short)variable, true, settle && variable + 1 == end};
     }
-    if (!FrontierStep().project({mines.steps, mines.stepCount}, relevant, active, true, layers)) return false;
+    if (!FrontierStep().project(mines, relevant, active, true, layers)) return false;
     for (int i = 0; i + 1 < count; ++i) steps[i].projectThrough = steps[i + 1].scanIndex;
     if (count) steps[count - 1].projectThrough = mines.stepCount - 1;
     steps.resize(count);
@@ -1219,29 +1220,29 @@ bool LayoutFilter::JointFilter::FrontierStep::Pool::clear(SearchBudget::Bytes &m
     return index.emplace(states[0], 0, memoryLeft);
 }
 
-bool LayoutFilter::JointFilter::FrontierStep::project(span<const MineGraph::Step> scan, const Cells<8> &relevant,
+bool LayoutFilter::JointFilter::FrontierStep::project(const MineGraph::Result &mines, const Cells<8> &relevant,
         const Cells<8> &active, bool useRevealedCenters, Layer (&layers)[MineGraph::cells]) {
     int rank[MineGraph::cells];
-    for (int i = 0, count = 0; i < scan.size; ++i)
-        rank[i] = relevant.test(scan[i].cell) ? count++ : -1; // 跳过此格，不占几何状态的接触位。
+    for (int i = 0, count = 0; i < mines.stepCount; ++i)
+        rank[i] = relevant.test(mines.steps[i].cell) ? count++ : -1; // 跳过此格，不占几何状态的接触位。
     // 倒序保留后续最近的已揭中心，位置按参与几何计算的格编号。
     unsigned int revealed = 0;
-    for (int i = scan.size - 1; i >= 0; --i) {
+    for (int i = mines.stepCount - 1; i >= 0; --i) {
         Layer &layer = layers[i];
         layer.transitions.size = 0;
         if (rank[i] < 0) continue;
         layer.contacts = layer.activations = 0;
         layer.revealedCenters = revealed;
-        const bool opened = useRevealedCenters && scan[i].digit < unrevealedDigit;
+        const bool opened = useRevealedCenters && mines.steps[i].digit < unrevealedDigit;
         revealed = ((revealed << 1) | opened) & contactMask;
-        const unsigned int future = scan[i].neighbors >> (MineGraph::windowRadius + 1);
+        const unsigned int future = mines.steps[i].neighbors >> (MineGraph::windowRadius + 1);
         for (unsigned int bits = future; bits; bits &= bits - 1) {
             const int other = i + 1 + std::countr_zero(bits);
             if (rank[other] < 0) continue;
             const int offset = rank[other] - rank[i] - 1;
             if (offset >= contactBits) return false;
             layer.contacts |= 1U << offset;
-            if (active.test(scan[other].cell)) layer.activations |= 1U << offset;
+            if (active.test(mines.steps[other].cell)) layer.activations |= 1U << offset;
         }
     }
     return true;

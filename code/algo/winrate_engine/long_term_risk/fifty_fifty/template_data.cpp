@@ -264,8 +264,8 @@ span<const TemplateData::Root> TemplateData::roots(const Prefix &rules, Offset s
     return {rules.roots.data + range.offset, (int)range.count};
 }
 
-span<const TemplateData::Pattern> TemplateData::patterns(const Prefix &rules) {
-    return {rules.patterns.data, (int)rules.patterns.size};
+const vector<TemplateData::Pattern> &TemplateData::patterns(const Prefix &rules) {
+    return rules.patterns;
 }
 
 span<const TemplateData::Blocker> TemplateData::blockers(const Prefix &rules, int pattern) {

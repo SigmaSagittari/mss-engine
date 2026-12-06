@@ -32,7 +32,7 @@ MSS_NOINLINE FiftyFifty::Workspace &FiftyFifty::getWorkspace() {
 
 template <typename Constraint, typename Adjacent>
 void FiftyFifty::propagate(const vector<Constraint> &constraints, const vector<Adjacent> &adjacent,
-                          span<const unsigned long long> active, Grid<unsigned long long> &mines, Grid<unsigned long long> &safes) {
+                          const vector<unsigned long long> &active, Grid<unsigned long long> &mines, Grid<unsigned long long> &safes) {
     Workspace &workspace = getWorkspace();
     vector<int> &pending = workspace.pending;
     vector<unsigned char> &queued = workspace.queued;
@@ -121,7 +121,7 @@ void FiftyFifty::detect(const Position::State &position, const Position::Probabi
 
     TemplateData templates;
     const TemplateData::Prefix &rules = templates.prefix(prefix);
-    const span<const TemplateData::Pattern> patterns = templates.patterns(rules);
+    const vector<TemplateData::Pattern> &patterns = templates.patterns(rules);
     adjacent.resize(count);
     constraints.resize(0);
     mines.resize(count, words, 0);
@@ -151,7 +151,7 @@ void FiftyFifty::detect(const Position::State &position, const Position::Probabi
         }
         constraints.push_back(constraint);
     }
-    propagate(constraints, adjacent, {active.data, words}, mines, safes);
+    propagate(constraints, adjacent, active, mines, safes);
 
     using Offset = TemplateData::Offset;
     const vectorPool<Offset> &points = templates.points(rules);

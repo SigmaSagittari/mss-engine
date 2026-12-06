@@ -5,7 +5,6 @@
 #include "algo/thrp_engine/bruteforce/layout_filter/joint_filter.h"
 #include "algo/thrp_engine/dom/dom.h"
 #include "core/compiler.h"
-#include "core/datastructure/span.h"
 
 namespace mss::thrp {
 
@@ -28,8 +27,8 @@ template <int Words> struct LayoutFilter::Enumeration {
 
     void evaluate(const Cells<Words> &mines);
     void enumerate(const Constraints<Words> &constraints);
-    void place(span<const int> cells, int depth, int minesLeft, Cells<Words> &mines,
-               span<const typename Buffers::Variable> vars, span<typename Buffers::Balance> equations);
+    void place(const vector<int> &cells, int depth, int minesLeft, Cells<Words> &mines,
+               const typename Buffers::Variable (&vars)[Words * 64], typename Buffers::Balance (&equations)[Words * 64]);
     void report() const {
         if (publish) publish({examined, result.layouts.size, result.domCalls, result.nodes});
     }
@@ -133,27 +132,29 @@ void LayoutFilter::Enumeration<Words>::evaluate(const Cells<Words> &mines) {
 }
 
 template <int Words>
-void LayoutFilter::Enumeration<Words>::place(span<const int> cells, int depth, int minesLeft, Cells<Words> &mines,
-        span<const typename Buffers::Variable> vars, span<typename Buffers::Balance> equations) {
-    if (depth == cells.size) {
+void LayoutFilter::Enumeration<Words>::place(const vector<int> &cells, int depth, int minesLeft, Cells<Words> &mines,
+        const typename Buffers::Variable (&vars)[Words * 64], typename Buffers::Balance (&equations)[Words * 64]) {
+    if (depth == (int)cells.size) {
         evaluate(mines);
         return;
     }
     const typename Buffers::Variable &var = vars[depth];
-    const span<const int> used{var.equations, var.count};
-    bool canSkip = minesLeft < cells.size - depth, canTake = minesLeft > 0;
-    for (int e : used) {
+    const int usedCount = var.count;
+    bool canSkip = minesLeft < (int)cells.size - depth, canTake = minesLeft > 0;
+    for (int i = 0; i < usedCount; ++i) {
+        const int e = var.equations[i];
         canSkip &= --equations[e].remaining >= equations[e].demand;
         canTake &= equations[e].demand > 0;
     }
     if (canSkip) place(cells, depth + 1, minesLeft, mines, vars, equations);
     if (canTake) {
         mines.set(cells[depth]);
-        for (int e : used) --equations[e].demand;
+        for (int i = 0; i < usedCount; ++i) --equations[var.equations[i]].demand;
         place(cells, depth + 1, minesLeft - 1, mines, vars, equations);
         mines.reset(cells[depth]);
     }
-    for (int e : used) {
+    for (int i = 0; i < usedCount; ++i) {
+        const int e = var.equations[i];
         ++equations[e].remaining;
         equations[e].demand += canTake;
     }
@@ -180,7 +181,7 @@ void LayoutFilter::Enumeration<Words>::enumerate(const Constraints<Words> &const
         });
     }
     Cells<Words> mines = constraints.fixedMines;
-    place({constraints.cells.data, count}, 0, constraints.remainingMines, mines, {variables, count}, {equations, (int)constraints.equations.size});
+    place(constraints.cells, 0, constraints.remainingMines, mines, variables, equations);
 }
 
 template <int Words>

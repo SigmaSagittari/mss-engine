@@ -4,7 +4,6 @@
 #include "algo/thrp_engine/bruteforce/layout_filter/layout_filter.h"
 #include "algo/thrp_engine/bruteforce/scoring.h"
 #include "algo/thrp_engine/move.h"
-#include "core/datastructure/span.h"
 #include "core/datastructure/vector.h"
 #include "core/datastructure/vector_pool.h"
 #include "game/position.h"
@@ -88,12 +87,12 @@ struct Strategy {
     template <int Words> Workspace<Words> &getWorkspace();
     template <int Words, typename Score> struct Search;
     Result solveRoot(const Position::State &position, const DynamicBitset &flags, int spent, const Move &fixed,
-                     span<const int> requested, const Config &config, const std::function<void(const Progress &)> &progress);
+                     const vector<int> &requested, const Config &config, const std::function<void(const Progress &)> &progress);
     template <int Words> Result solveSized(const Position::State &position, const DynamicBitset &flags, int spent, const Move &fixed,
-                                           span<const int> requested, const Config &config, const std::function<void(const Progress &)> &progress);
+                                           const vector<int> &requested, const Config &config, const std::function<void(const Progress &)> &progress);
     template <int Words, typename Score>
     void solveScored(const Board::Geometry<Words> &geometry, const BoardState<Words> &boardState, int spent,
-                     const vector<LayoutFilter::Layout<Words>> &layouts, const Move &fixed, span<const int> requested, const Config &config,
+                     const vector<LayoutFilter::Layout<Words>> &layouts, const Move &fixed, const vector<int> &requested, const Config &config,
                      const std::function<void(const unsigned long long &)> &progress, Result &result);
 };
 

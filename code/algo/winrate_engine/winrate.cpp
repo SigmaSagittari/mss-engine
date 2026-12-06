@@ -62,10 +62,9 @@ void WinRate::start(Position::State &position, Position::Pool &positions, const 
     }
     if (position.remainingSafe() == 0) return;
 
-    const span<const probability::ObservedBoard::CellId> targets(requested.data, (int)requested.size);
     if (config.exact.hasValue()) {
         winrate::BruteForceType::Result &exact = getWorkspace().exact;
-        if (winrate::BruteForce().solve(position, positions, targets, *config.exact, exact)) {
+        if (winrate::BruteForce().solve(position, positions, requested, *config.exact, exact)) {
             result.engine = Result::Engine::BruteForce;
             result.reason = Result::Reason::ScoreWins;
             result.nodes = exact.nodes;
@@ -75,11 +74,11 @@ void WinRate::start(Position::State &position, Position::Pool &positions, const 
     }
     if (result.engine == Result::Engine::None) {
         if (config.anytime.hasValue()) {
-            winrate::AnytimeSearch().start(position, positions, *config.anytime, targets, pool.anytime, result);
+            winrate::AnytimeSearch().start(position, positions, *config.anytime, requested, pool.anytime, result);
             return;
         }
         vector<winrate::LowRisk::Score> &scores = getWorkspace().lowRisk;
-        winrate::LowRisk().score(position, probability, positions.probabilities, targets, scores);
+        winrate::LowRisk().score(position, probability, positions.probabilities, requested, scores);
         result.engine = Result::Engine::LowRisk;
         result.reason = Result::Reason::ScoreWins;
         for (int i = 0; i < (int)scores.size; ++i)
@@ -112,7 +111,7 @@ bool WinRate::recommendAfterBasic(Position::State &position, Position::Pool &pos
         winrate::BruteForceType::Result &exact = getWorkspace().exact;
         winrate::BruteForce::Config solver = *config.exact;
         solver.rootMode = winrate::BruteForce::Config::RootMode::Best;
-        if (winrate::BruteForce().solve(position, positions, span<const probability::ObservedBoard::CellId>(), solver, exact)) {
+        if (winrate::BruteForce().solve(position, positions, {}, solver, exact)) {
             if (exact.moves.size != 0) recommendations.push_back(exact.moves[0].cell);
             return recommendations.size != 0;
         }

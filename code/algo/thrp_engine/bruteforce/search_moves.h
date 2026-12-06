@@ -77,7 +77,7 @@ struct SearchMoves {
     // layouts 是符合当前观测的非空雷图 ID 序列，影响同分招法先后。覆写 moves。
     template <int Words>
     void generate(const Board::Geometry<Words> &geometry, const BoardState<Words> &boardState, const vector<KnownLayout<Words>> &boards,
-                  span<const int> layouts, Stage stage, vector<Step> &moves);
+                  const vector<int> &layouts, Stage stage, vector<Step> &moves);
 
   private:
     template <int Words> struct Workspace;

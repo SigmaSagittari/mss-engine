@@ -8,7 +8,6 @@
 #include "core/algorithm/neighbors.h"
 #include "core/compiler.h"
 #include "core/datastructure/bit_mask.h"
-#include "core/datastructure/span.h"
 
 namespace mss {
 
@@ -66,22 +65,22 @@ int JavaSafeEff::mark(const Position::State &position, const Position::Pool &pos
     const int rows = board.cells.rows(), cols = board.cells.cols();
     marked.totalMines = board.totalMines;
     marked.cells.resize(rows, cols, Cell::Hidden);
-    const span<Cell> digits{marked.cells[0], rows * cols};
-    std::copy_n(board.cells[0], digits.size, digits.begin());
+    Grid<Cell> &digits = marked.cells;
+    std::copy_n(board.cells[0], rows * cols, digits[0]);
     int added = 0;
     witnesses.size = 0;
-    const span<const probability::Basic::Mark> marks{position.basic.marks[0], digits.size};
+    const Grid<probability::Basic::Mark> &marks = position.basic.marks;
     for (int cell = 0; cell < rows * cols; ++cell) {
-        const Cell digit = digits[cell];
+        const Cell digit = digits[0][cell];
         if (digit > Cell::Num0 && probability::ObservedBoard().isNumber(digit)) witnesses.push_back(cell);
-        else if (digit == Cell::Hidden && marks[cell] == probability::Basic::Mark::F) {
-            digits[cell] = Cell::ForcedMine;
+        else if (digit == Cell::Hidden && marks[0][cell] == probability::Basic::Mark::F) {
+            digits[0][cell] = Cell::ForcedMine;
             ++added;
         }
     }
     determined(position, boxes, positions, 1.0L, [&](CellId cell) {
-        if (digits[cell] != Cell::Hidden) return;
-        digits[cell] = Cell::ForcedMine;
+        if (digits[0][cell] != Cell::Hidden) return;
+        digits[0][cell] = Cell::ForcedMine;
         ++added;
     });
     return added;

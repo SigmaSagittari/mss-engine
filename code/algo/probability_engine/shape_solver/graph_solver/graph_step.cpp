@@ -59,7 +59,7 @@ std::pair<int, int> ShapeSolverGraphStep::orderScore(const vector<int> &offsets,
     selected.resize(boxCount);
     std::fill(selected.data, selected.data + boxCount, 0);
     for (Structure::BoxId box = 0; box < boxCount; ++box)
-        remaining.data[box] = neighbors(offsets, adjacentBoxes, box).size;
+        remaining.data[box] = offsets[box + 1] - offsets[box];
     int frontier = 0;
     int peak = 0;
     int area = 0;
@@ -115,7 +115,7 @@ void ShapeSolverGraphStep::makeGreedyOrder(const vector<int> &offsets, const vec
     selected.resize(boxCount);
     std::fill(selected.data, selected.data + boxCount, 0);
     for (Structure::BoxId box = 0; box < boxCount; ++box)
-        remaining.data[box] = neighbors(offsets, adjacentBoxes, box).size;
+        remaining.data[box] = offsets[box + 1] - offsets[box];
     for (int step = 0; step < boxCount; ++step) {
         Structure::BoxId best = -1;
         if (step == 0 && first >= 0) {
