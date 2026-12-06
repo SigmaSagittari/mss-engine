@@ -26,7 +26,8 @@
 - 禁用 `std::optional` 与 `std::span`。
 - 仅在 `Config` 中需要表达可选子配置时，允许使用 `core/datastructure/optional.h` 提供的 `mss::optional<T>`（空时为 `nullptr`，有值时独占副本）；严禁用于热路径、`Result`、`Pool` 或 `Workspace`。
 - 项目自带的 `mss::span` 仅可用作短命的同步视图（局部变量、函数参数或由池覆盖生命期的即时返回值），禁止存为 `Config`、`Result` 或任何长寿命对象的成员。
-- 需要持久化保存变长切片时，统一使用 `vectorPool<T>::vector`（保存 offset 与 count，扩容不失效）；传递完整容器时优先使用容器引用（如 `const vector<T> &`）。
+- 需要持久化保存变长切片时，统一使用 `vectorPool<T>::vector`（保存 offset 与 count，扩容不失效）。
+- 能直接用原容器或其引用表达所需的元素范围和读写权限时，禁止把完整容器转换为 `mss::span`。此规则适用于局部使用、传参和返回借用。跨函数只读借用完整容器时，使用 `const` 引用（如 `const vector<T> &`）。
 - 对外头文件不暴露内部容器的槽位裸指针，也不在对外结构体中保存无所有权的裸指针。
 - 回调形式：高频热路径回调使用 `template <typename Callback>` 传参；低频回调（如进度通知、停止判断、遍历导出）允许使用 `const std::function<...> &`。禁止为回调引入虚基类或 `void *`。
 - 内存密度底线：禁止为压缩代码行数或简化写法而显著破坏缓存与热路径的内存布局（例如将变长紧凑池改为大定长数组并直接内嵌到开放寻址哈希槽中）。
