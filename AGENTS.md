@@ -23,7 +23,7 @@
 
 | 任务类型 | 需读取的文档 |
 | --- | --- |
-| 写代码或审查代码 | `docs/prompts/review.md`、`docs/prompts/writing.md`（若适用） |
+| 写代码或审查代码 | `docs/MEMORY.md`、`docs/prompts/review.md`、`docs/prompts/writing.md`（若适用） |
 | 涉及 C++ 实现 | 再加 `docs/prompts/style.md` |
 | 重构、整理头文件、接口、性能敏感实现或风格审查 | 再加 `docs/prompts/design.md` |
 | 修改实现代码 | 再加 `docs/prompts/implementation.md` |
