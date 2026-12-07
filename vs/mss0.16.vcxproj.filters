@@ -4,13 +4,6 @@
     <Filter Include="algo">
       <UniqueIdentifier>{91E509BB-8A79-4C9A-B2E9-8E5C884E3158}</UniqueIdentifier>
     </Filter>
-    <Filter Include="algo\thrp_engine" />
-    <Filter Include="algo\thrp_engine\basic" />
-    <Filter Include="algo\thrp_engine\dom" />
-    <Filter Include="algo\thrp_engine\effboard_finder" />
-    <Filter Include="algo\thrp_engine\move_proof" />
-    <Filter Include="algo\thrp_engine\bruteforce\layout_filter" />
-    <Filter Include="algo\thrp_engine\bruteforce" />
     <Filter Include="algo\probability_engine">
       <UniqueIdentifier>{02BAD26E-5226-43F3-802D-9B2AC2A5CDF5}</UniqueIdentifier>
     </Filter>
@@ -35,20 +28,50 @@
     <Filter Include="algo\probability_engine\structure">
       <UniqueIdentifier>{0696BA35-AC9A-4C44-A5FB-617539E7D0A1}</UniqueIdentifier>
     </Filter>
+    <Filter Include="algo\thrp_engine">
+      <UniqueIdentifier>{7E4DD203-FE8A-55C6-8784-2E4B772B023F}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="algo\thrp_engine\basic">
+      <UniqueIdentifier>{1DCFF220-A3D9-5AF1-AC9A-F82C75F52FF4}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="algo\thrp_engine\bruteforce">
+      <UniqueIdentifier>{89A064C6-CE68-51D7-AAD0-771918491325}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="algo\thrp_engine\bruteforce\layout_filter">
+      <UniqueIdentifier>{03A4EDF7-340F-58D4-BF02-272E5B7E95F4}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="algo\thrp_engine\dom">
+      <UniqueIdentifier>{5B1EB345-29B8-5604-AAA9-AC702A7FBB1A}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="algo\thrp_engine\effboard_finder">
+      <UniqueIdentifier>{4943003F-C5D5-55D8-B78F-5EBEDEC3AE74}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="algo\thrp_engine\move_proof">
+      <UniqueIdentifier>{97EC9669-CAE3-565C-A435-38AAF7F21793}</UniqueIdentifier>
+    </Filter>
     <Filter Include="algo\winrate_engine">
       <UniqueIdentifier>{CCD93B4D-3F8A-4972-9021-600DE3CC2008}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="algo\winrate_engine\selection">
-      <UniqueIdentifier>{E82AD98B-A1E7-4D12-B162-68A584985953}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="algo\winrate_engine\strategy\anytime_search">
-      <UniqueIdentifier>{8A8749E8-2BDB-416A-B0EA-00E7BEF1A7D8}</UniqueIdentifier>
     </Filter>
     <Filter Include="algo\winrate_engine\bruteforce">
       <UniqueIdentifier>{FE59AFAE-2F67-4789-8C47-2B3CD5060C58}</UniqueIdentifier>
     </Filter>
+    <Filter Include="algo\winrate_engine\long_term_risk">
+      <UniqueIdentifier>{CA626093-6A0F-54E3-B606-9603957927F8}</UniqueIdentifier>
+    </Filter>
     <Filter Include="algo\winrate_engine\long_term_risk\fifty_fifty">
       <UniqueIdentifier>{5E450DAB-52B3-4D60-AED8-8879728FA55E}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="algo\winrate_engine\selection">
+      <UniqueIdentifier>{E82AD98B-A1E7-4D12-B162-68A584985953}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="algo\winrate_engine\strategy">
+      <UniqueIdentifier>{44EBEC9E-94AB-5A04-86C1-04F26EA406A9}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="algo\winrate_engine\strategy\anytime_search">
+      <UniqueIdentifier>{8A8749E8-2BDB-416A-B0EA-00E7BEF1A7D8}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="algo\winrate_engine\strategy\lowrisk">
+      <UniqueIdentifier>{03C7205C-FC02-59C2-8EC2-1E2111A12247}</UniqueIdentifier>
     </Filter>
     <Filter Include="core">
       <UniqueIdentifier>{53348232-C395-4FBC-9D9A-40F6FFFD3FDB}</UniqueIdentifier>
@@ -62,6 +85,27 @@
     <Filter Include="game">
       <UniqueIdentifier>{12F7C34E-DBB8-4B93-AE00-DAB957E2552B}</UniqueIdentifier>
     </Filter>
+    <Filter Include="test">
+      <UniqueIdentifier>{C92FC496-145B-42E1-9DE8-EEACF91DA83C}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="test\benchmark">
+      <UniqueIdentifier>{3345C6D7-DDA6-460C-9B4B-098D5B7F85D5}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="test\correctness">
+      <UniqueIdentifier>{6F0A4C1E-2D3E-4CBF-9A32-3C8BDB9DB64C}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="tools">
+      <UniqueIdentifier>{4466FFB4-B0D1-5240-98CD-EF898281AB6B}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="tools\fifty_fifty_catalog">
+      <UniqueIdentifier>{FCDF31B5-EF18-553A-98C5-F74CEEF8C2ED}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="tools\NN_trainer">
+      <UniqueIdentifier>{4840EEA9-EA11-52AC-B2BB-3BF9284C53E2}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="tools\NN_trainer\train">
+      <UniqueIdentifier>{81D0ED63-8F4E-5C54-AAEC-167D8A3B0EAF}</UniqueIdentifier>
+    </Filter>
     <Filter Include="ui">
       <UniqueIdentifier>{FEF879E7-24C0-4113-811C-A7C39E6731B1}</UniqueIdentifier>
     </Filter>
@@ -71,21 +115,61 @@
     <Filter Include="ui\web">
       <UniqueIdentifier>{3FCE96F2-695E-4232-B5FE-0ED55E3547EC}</UniqueIdentifier>
     </Filter>
-    <Filter Include="tools">
-      <UniqueIdentifier>{4466FFB4-B0D1-5240-98CD-EF898281AB6B}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="tools\NN_trainer" />
-    <Filter Include="tools\NN_trainer\common" />
-    <Filter Include="tools\fifty_fifty_catalog">
-      <UniqueIdentifier>{FCDF31B5-EF18-553A-98C5-F74CEEF8C2ED}</UniqueIdentifier>
-    </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="..\code\algo\probability_engine\basic\basic.cpp">
+      <Filter>algo\probability_engine\basic</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\probability_engine\logic_component\logic_component.cpp">
+      <Filter>algo\probability_engine\logic_component</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\probability_engine\observed_board\observed_board.cpp">
+      <Filter>algo\probability_engine\observed_board</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\probability_engine\probability\observe.cpp">
+      <Filter>algo\probability_engine\probability</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\probability_engine\probability\probability.cpp">
+      <Filter>algo\probability_engine\probability</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\probability_engine\shape_solver\dfs_solver.cpp">
+      <Filter>algo\probability_engine\shape_solver</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\probability_engine\shape_solver\graph_solver\graph_solver.cpp">
+      <Filter>algo\probability_engine\shape_solver\graph_solver</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\probability_engine\shape_solver\graph_solver\graph_step.cpp">
+      <Filter>algo\probability_engine\shape_solver\graph_solver</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\probability_engine\shape_solver\shape_solver.cpp">
+      <Filter>algo\probability_engine\shape_solver</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\probability_engine\structure\structure.cpp">
+      <Filter>algo\probability_engine\structure</Filter>
+    </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\basic\java_safeeff.cpp">
       <Filter>algo\thrp_engine\basic</Filter>
     </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\board.cpp">
       <Filter>algo\thrp_engine</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\click_plans.cpp">
+      <Filter>algo\thrp_engine\bruteforce</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\layout_filter\joint_filter.cpp">
+      <Filter>algo\thrp_engine\bruteforce\layout_filter</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\layout_filter\layout_filter.cpp">
+      <Filter>algo\thrp_engine\bruteforce\layout_filter</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\scoring.cpp">
+      <Filter>algo\thrp_engine\bruteforce</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\search_moves.cpp">
+      <Filter>algo\thrp_engine\bruteforce</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\strategy.cpp">
+      <Filter>algo\thrp_engine\bruteforce</Filter>
     </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\dom\dom.cpp">
       <Filter>algo\thrp_engine\dom</Filter>
@@ -105,29 +189,117 @@
     <ClCompile Include="..\code\algo\thrp_engine\thrp.cpp">
       <Filter>algo\thrp_engine</Filter>
     </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\click_plans.cpp">
-      <Filter>algo\thrp_engine\bruteforce</Filter>
+    <ClCompile Include="..\code\algo\winrate_engine\bruteforce\bruteforce.cpp">
+      <Filter>algo\winrate_engine\bruteforce</Filter>
     </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\layout_filter\layout_filter.cpp">
-      <Filter>algo\thrp_engine\bruteforce\layout_filter</Filter>
+    <ClCompile Include="..\code\algo\winrate_engine\bruteforce\bruteforce_multimask.cpp">
+      <Filter>algo\winrate_engine\bruteforce</Filter>
     </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\layout_filter\joint_filter.cpp">
-      <Filter>algo\thrp_engine\bruteforce\layout_filter</Filter>
+    <ClCompile Include="..\code\algo\winrate_engine\bruteforce\bruteforce_normal.cpp">
+      <Filter>algo\winrate_engine\bruteforce</Filter>
     </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\search_moves.cpp">
-      <Filter>algo\thrp_engine\bruteforce</Filter>
+    <ClCompile Include="..\code\algo\winrate_engine\long_term_risk\fifty_fifty\fifty_fifty.cpp">
+      <Filter>algo\winrate_engine\long_term_risk\fifty_fifty</Filter>
     </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\scoring.cpp">
-      <Filter>algo\thrp_engine\bruteforce</Filter>
+    <ClCompile Include="..\code\algo\winrate_engine\long_term_risk\fifty_fifty\template_data.cpp">
+      <Filter>algo\winrate_engine\long_term_risk\fifty_fifty</Filter>
     </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\strategy.cpp">
-      <Filter>algo\thrp_engine\bruteforce</Filter>
+    <ClCompile Include="..\code\algo\winrate_engine\long_term_risk\fifty_fifty\template_risk.cpp">
+      <Filter>algo\winrate_engine\long_term_risk\fifty_fifty</Filter>
     </ClCompile>
+    <ClCompile Include="..\code\algo\winrate_engine\long_term_risk\long_term_risk.cpp">
+      <Filter>algo\winrate_engine\long_term_risk</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\winrate_engine\selection\selection.cpp">
+      <Filter>algo\winrate_engine\selection</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\winrate_engine\strategy\anytime_search\anytime_search.cpp">
+      <Filter>algo\winrate_engine\strategy\anytime_search</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\winrate_engine\strategy\lowrisk\lowrisk.cpp">
+      <Filter>algo\winrate_engine\strategy\lowrisk</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\winrate_engine\winrate.cpp">
+      <Filter>algo\winrate_engine</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\core\algorithm\combination.cpp">
+      <Filter>core\algorithm</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\game\game.cpp">
+      <Filter>game</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\game\position.cpp">
+      <Filter>game</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\main.cpp" />
+    <ClCompile Include="..\code\ui\http_server.cpp">
+      <Filter>ui</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\ui\session.cpp">
+      <Filter>ui</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\ui\ui.cpp">
+      <Filter>ui</Filter>
+    </ClCompile>
+    <ClInclude Include="..\code\algo\probability_engine\basic\basic.h">
+      <Filter>algo\probability_engine\basic</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\probability_engine\logic_component\logic_component.h">
+      <Filter>algo\probability_engine\logic_component</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\probability_engine\observed_board\observed_board.h">
+      <Filter>algo\probability_engine\observed_board</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\probability_engine\probability\observe.h">
+      <Filter>algo\probability_engine\probability</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\probability_engine\probability\probability.h">
+      <Filter>algo\probability_engine\probability</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\probability_engine\shape_solver\dfs_solver.h">
+      <Filter>algo\probability_engine\shape_solver</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\probability_engine\shape_solver\graph_solver\graph_solver.h">
+      <Filter>algo\probability_engine\shape_solver\graph_solver</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\probability_engine\shape_solver\graph_solver\graph_step.h">
+      <Filter>algo\probability_engine\shape_solver\graph_solver</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\probability_engine\shape_solver\shape_solver.h">
+      <Filter>algo\probability_engine\shape_solver</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\probability_engine\shape_solver\shape_solver_config.h">
+      <Filter>algo\probability_engine\shape_solver</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\probability_engine\shape_solver\shape_solver_type.h">
+      <Filter>algo\probability_engine\shape_solver</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\probability_engine\structure\structure.h">
+      <Filter>algo\probability_engine\structure</Filter>
+    </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\basic\java_safeeff.h">
       <Filter>algo\thrp_engine\basic</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\board.h">
       <Filter>algo\thrp_engine</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\click_plans.h">
+      <Filter>algo\thrp_engine\bruteforce</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\layout_filter\joint_filter.h">
+      <Filter>algo\thrp_engine\bruteforce\layout_filter</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\layout_filter\layout_filter.h">
+      <Filter>algo\thrp_engine\bruteforce\layout_filter</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\scoring.h">
+      <Filter>algo\thrp_engine\bruteforce</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\search_moves.h">
+      <Filter>algo\thrp_engine\bruteforce</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\strategy.h">
+      <Filter>algo\thrp_engine\bruteforce</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\dom\dom.h">
       <Filter>algo\thrp_engine\dom</Filter>
@@ -150,131 +322,47 @@
     <ClInclude Include="..\code\algo\thrp_engine\thrp.h">
       <Filter>algo\thrp_engine</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\click_plans.h">
-      <Filter>algo\thrp_engine\bruteforce</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\layout_filter\layout_filter.h">
-      <Filter>algo\thrp_engine\bruteforce\layout_filter</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\layout_filter\joint_filter.h">
-      <Filter>algo\thrp_engine\bruteforce\layout_filter</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\search_moves.h">
-      <Filter>algo\thrp_engine\bruteforce</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\scoring.h">
-      <Filter>algo\thrp_engine\bruteforce</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\strategy.h">
-      <Filter>algo\thrp_engine\bruteforce</Filter>
-    </ClInclude>
-    <ClCompile Include="..\code\algo\probability_engine\basic\basic.cpp">
-      <Filter>algo\probability_engine\basic</Filter>
-    </ClCompile>
-    <ClInclude Include="..\code\algo\probability_engine\basic\basic.h">
-      <Filter>algo\probability_engine\basic</Filter>
-    </ClInclude>
-    <ClCompile Include="..\code\algo\probability_engine\logic_component\logic_component.cpp">
-      <Filter>algo\probability_engine\logic_component</Filter>
-    </ClCompile>
-    <ClInclude Include="..\code\algo\probability_engine\logic_component\logic_component.h">
-      <Filter>algo\probability_engine\logic_component</Filter>
-    </ClInclude>
-    <ClCompile Include="..\code\algo\probability_engine\observed_board\observed_board.cpp">
-      <Filter>algo\probability_engine\observed_board</Filter>
-    </ClCompile>
-    <ClInclude Include="..\code\algo\probability_engine\observed_board\observed_board.h">
-      <Filter>algo\probability_engine\observed_board</Filter>
-    </ClInclude>
-    <ClCompile Include="..\code\algo\probability_engine\probability\observe.cpp">
-      <Filter>algo\probability_engine\probability</Filter>
-    </ClCompile>
-    <ClInclude Include="..\code\algo\probability_engine\probability\observe.h">
-      <Filter>algo\probability_engine\probability</Filter>
-    </ClInclude>
-    <ClCompile Include="..\code\algo\probability_engine\probability\probability.cpp">
-      <Filter>algo\probability_engine\probability</Filter>
-    </ClCompile>
-    <ClInclude Include="..\code\algo\probability_engine\probability\probability.h">
-      <Filter>algo\probability_engine\probability</Filter>
-    </ClInclude>
-    <ClCompile Include="..\code\algo\probability_engine\shape_solver\dfs_solver.cpp">
-      <Filter>algo\probability_engine\shape_solver</Filter>
-    </ClCompile>
-    <ClInclude Include="..\code\algo\probability_engine\shape_solver\dfs_solver.h">
-      <Filter>algo\probability_engine\shape_solver</Filter>
-    </ClInclude>
-    <ClCompile Include="..\code\algo\probability_engine\shape_solver\graph_solver\graph_solver.cpp">
-      <Filter>algo\probability_engine\shape_solver\graph_solver</Filter>
-    </ClCompile>
-    <ClInclude Include="..\code\algo\probability_engine\shape_solver\graph_solver\graph_solver.h">
-      <Filter>algo\probability_engine\shape_solver\graph_solver</Filter>
-    </ClInclude>
-    <ClCompile Include="..\code\algo\probability_engine\shape_solver\graph_solver\graph_step.cpp">
-      <Filter>algo\probability_engine\shape_solver\graph_solver</Filter>
-    </ClCompile>
-    <ClInclude Include="..\code\algo\probability_engine\shape_solver\graph_solver\graph_step.h">
-      <Filter>algo\probability_engine\shape_solver\graph_solver</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\probability_engine\shape_solver\shape_solver_config.h">
-      <Filter>algo\probability_engine\shape_solver</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\probability_engine\shape_solver\shape_solver_type.h">
-      <Filter>algo\probability_engine\shape_solver</Filter>
-    </ClInclude>
-    <ClCompile Include="..\code\algo\probability_engine\shape_solver\shape_solver.cpp">
-      <Filter>algo\probability_engine\shape_solver</Filter>
-    </ClCompile>
-    <ClInclude Include="..\code\algo\probability_engine\shape_solver\shape_solver.h">
-      <Filter>algo\probability_engine\shape_solver</Filter>
-    </ClInclude>
-    <ClCompile Include="..\code\algo\probability_engine\structure\structure.cpp">
-      <Filter>algo\probability_engine\structure</Filter>
-    </ClCompile>
-    <ClInclude Include="..\code\algo\probability_engine\structure\structure.h">
-      <Filter>algo\probability_engine\structure</Filter>
-    </ClInclude>
-    <ClCompile Include="..\code\algo\winrate_engine\strategy\anytime_search\anytime_search.cpp">
-      <Filter>algo\winrate_engine\strategy\anytime_search</Filter>
-    </ClCompile>
-    <ClInclude Include="..\code\algo\winrate_engine\strategy\anytime_search\anytime_search.h">
-      <Filter>algo\winrate_engine\strategy\anytime_search</Filter>
-    </ClInclude>
-    <ClCompile Include="..\code\algo\winrate_engine\bruteforce\bruteforce_multimask.cpp">
+    <ClInclude Include="..\code\algo\winrate_engine\bruteforce\bruteforce.h">
       <Filter>algo\winrate_engine\bruteforce</Filter>
-    </ClCompile>
+    </ClInclude>
     <ClInclude Include="..\code\algo\winrate_engine\bruteforce\bruteforce_multimask.h">
       <Filter>algo\winrate_engine\bruteforce</Filter>
     </ClInclude>
-    <ClCompile Include="..\code\algo\winrate_engine\bruteforce\bruteforce_normal.cpp">
-      <Filter>algo\winrate_engine\bruteforce</Filter>
-    </ClCompile>
     <ClInclude Include="..\code\algo\winrate_engine\bruteforce\bruteforce_normal.h">
       <Filter>algo\winrate_engine\bruteforce</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\winrate_engine\bruteforce\bruteforce_type.h">
       <Filter>algo\winrate_engine\bruteforce</Filter>
     </ClInclude>
-    <ClCompile Include="..\code\algo\winrate_engine\bruteforce\bruteforce.cpp">
-      <Filter>algo\winrate_engine\bruteforce</Filter>
-    </ClCompile>
-    <ClInclude Include="..\code\algo\winrate_engine\bruteforce\bruteforce.h">
-      <Filter>algo\winrate_engine\bruteforce</Filter>
+    <ClInclude Include="..\code\algo\winrate_engine\long_term_risk\fifty_fifty\fifty_fifty.h">
+      <Filter>algo\winrate_engine\long_term_risk\fifty_fifty</Filter>
     </ClInclude>
-    <ClCompile Include="..\code\algo\winrate_engine\winrate.cpp">
-      <Filter>algo\winrate_engine</Filter>
-    </ClCompile>
+    <ClInclude Include="..\code\algo\winrate_engine\long_term_risk\fifty_fifty\template_catalog.h">
+      <Filter>algo\winrate_engine\long_term_risk\fifty_fifty</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\winrate_engine\long_term_risk\fifty_fifty\template_data.h">
+      <Filter>algo\winrate_engine\long_term_risk\fifty_fifty</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\winrate_engine\long_term_risk\fifty_fifty\template_risk.h">
+      <Filter>algo\winrate_engine\long_term_risk\fifty_fifty</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\winrate_engine\long_term_risk\long_term_risk.h">
+      <Filter>algo\winrate_engine\long_term_risk</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\winrate_engine\selection\selection.h">
+      <Filter>algo\winrate_engine\selection</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\winrate_engine\strategy\anytime_search\anytime_search.h">
+      <Filter>algo\winrate_engine\strategy\anytime_search</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\winrate_engine\strategy\lowrisk\lowrisk.h">
+      <Filter>algo\winrate_engine\strategy\lowrisk</Filter>
+    </ClInclude>
     <ClInclude Include="..\code\algo\winrate_engine\winrate.h">
       <Filter>algo\winrate_engine</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\winrate_engine\winrate_result.h">
       <Filter>algo\winrate_engine</Filter>
-    </ClInclude>
-    <ClCompile Include="..\code\algo\winrate_engine\selection\selection.cpp">
-      <Filter>algo\winrate_engine\selection</Filter>
-    </ClCompile>
-    <ClInclude Include="..\code\algo\winrate_engine\selection\selection.h">
-      <Filter>algo\winrate_engine\selection</Filter>
     </ClInclude>
     <ClInclude Include="..\code\core\algorithm\combination.h">
       <Filter>core\algorithm</Filter>
@@ -318,33 +406,68 @@
     <ClInclude Include="..\code\core\datastructure\span.h">
       <Filter>core\datastructure</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\core\datastructure\vector_pool.h">
-      <Filter>core\datastructure</Filter>
-    </ClInclude>
     <ClInclude Include="..\code\core\datastructure\vector.h">
       <Filter>core\datastructure</Filter>
     </ClInclude>
-    <ClCompile Include="..\code\core\algorithm\combination.cpp">
-      <Filter>core\algorithm</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\game\game.cpp">
-      <Filter>game</Filter>
-    </ClCompile>
+    <ClInclude Include="..\code\core\datastructure\vector_pool.h">
+      <Filter>core\datastructure</Filter>
+    </ClInclude>
     <ClInclude Include="..\code\game\game.h">
       <Filter>game</Filter>
     </ClInclude>
-    <ClCompile Include="..\code\game\position.cpp">
-      <Filter>game</Filter>
-    </ClCompile>
     <ClInclude Include="..\code\game\position.h">
       <Filter>game</Filter>
     </ClInclude>
-    <ClCompile Include="..\code\main.cpp" />
-    <ClInclude Include="..\code\tools\NN_trainer\common\adaptive_crn.h">
-      <Filter>tools\NN_trainer\common</Filter>
+    <ClInclude Include="..\code\test\benchmark\performance.h">
+      <Filter>test\benchmark</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\tools\NN_trainer\common\world_pool.h">
-      <Filter>tools\NN_trainer\common</Filter>
+    <ClInclude Include="..\code\test\cases.h">
+      <Filter>test</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\test\common.h">
+      <Filter>test</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\test\correctness\README.h">
+      <Filter>test\correctness</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\test\correctness\thrp_progress.h">
+      <Filter>test\correctness</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\test\harness.h">
+      <Filter>test</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\tools\NN_trainer\composer.h">
+      <Filter>tools\NN_trainer</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\tools\NN_trainer\distiller.h">
+      <Filter>tools\NN_trainer</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\tools\NN_trainer\evaluator.h">
+      <Filter>tools\NN_trainer</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\tools\NN_trainer\game_play.h">
+      <Filter>tools\NN_trainer</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\tools\NN_trainer\infer_reservoir.h">
+      <Filter>tools\NN_trainer</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\tools\NN_trainer\parallel_game_runner.h">
+      <Filter>tools\NN_trainer</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\tools\NN_trainer\policy.h">
+      <Filter>tools\NN_trainer</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\tools\NN_trainer\sampler.h">
+      <Filter>tools\NN_trainer</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\ui\internal\http_server.h">
+      <Filter>ui\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\ui\internal\session.h">
+      <Filter>ui\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\ui\ui.h">
+      <Filter>ui</Filter>
     </ClInclude>
     <None Include="..\code\tools\fifty_fifty_catalog\generate.cpp">
       <Filter>tools\fifty_fifty_catalog</Filter>
@@ -352,34 +475,70 @@
     <None Include="..\code\tools\fifty_fifty_catalog\patterns.csv">
       <Filter>tools\fifty_fifty_catalog</Filter>
     </None>
+    <None Include="..\code\tools\NN_trainer\build.sh">
+      <Filter>tools\NN_trainer</Filter>
+    </None>
+    <None Include="..\code\tools\NN_trainer\composer.cpp">
+      <Filter>tools\NN_trainer</Filter>
+    </None>
+    <None Include="..\code\tools\NN_trainer\distill.sh">
+      <Filter>tools\NN_trainer</Filter>
+    </None>
+    <None Include="..\code\tools\NN_trainer\distiller.cpp">
+      <Filter>tools\NN_trainer</Filter>
+    </None>
+    <None Include="..\code\tools\NN_trainer\evaluator.cpp">
+      <Filter>tools\NN_trainer</Filter>
+    </None>
+    <None Include="..\code\tools\NN_trainer\game_play.cpp">
+      <Filter>tools\NN_trainer</Filter>
+    </None>
+    <None Include="..\code\tools\NN_trainer\infer_reservoir.cpp">
+      <Filter>tools\NN_trainer</Filter>
+    </None>
+    <None Include="..\code\tools\NN_trainer\main.cpp">
+      <Filter>tools\NN_trainer</Filter>
+    </None>
+    <None Include="..\code\tools\NN_trainer\parallel_game_runner.cpp">
+      <Filter>tools\NN_trainer</Filter>
+    </None>
+    <None Include="..\code\tools\NN_trainer\README.md">
+      <Filter>tools\NN_trainer</Filter>
+    </None>
+    <None Include="..\code\tools\NN_trainer\sampler.cpp">
+      <Filter>tools\NN_trainer</Filter>
+    </None>
+    <None Include="..\code\tools\NN_trainer\train\distill.py">
+      <Filter>tools\NN_trainer\train</Filter>
+    </None>
+    <None Include="..\code\tools\NN_trainer\train\export_onnx.py">
+      <Filter>tools\NN_trainer\train</Filter>
+    </None>
+    <None Include="..\code\tools\NN_trainer\train\model.py">
+      <Filter>tools\NN_trainer\train</Filter>
+    </None>
+    <None Include="..\code\tools\NN_trainer\train\read_shards.py">
+      <Filter>tools\NN_trainer\train</Filter>
+    </None>
+    <None Include="..\code\tools\NN_trainer\train\train.py">
+      <Filter>tools\NN_trainer\train</Filter>
+    </None>
     <None Include="..\code\ui\build_wasm.py">
       <Filter>ui</Filter>
     </None>
-    <ClCompile Include="..\code\ui\http_server.cpp">
-      <Filter>ui</Filter>
-    </ClCompile>
-    <ClInclude Include="..\code\ui\internal\http_server.h">
-      <Filter>ui\internal</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\ui\internal\session.h">
-      <Filter>ui\internal</Filter>
-    </ClInclude>
-    <ClCompile Include="..\code\ui\session.cpp">
-      <Filter>ui</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\ui\ui.cpp">
-      <Filter>ui</Filter>
-    </ClCompile>
-    <ClInclude Include="..\code\ui\ui.h">
-      <Filter>ui</Filter>
-    </ClInclude>
     <None Include="..\code\ui\web\analysis.js">
       <Filter>ui\web</Filter>
     </None>
     <None Include="..\code\ui\web\anytime_search.js">
       <Filter>ui\web</Filter>
     </None>
+    <None Include="..\code\ui\web\api.js">
+      <Filter>ui\web</Filter>
+    </None>
     <None Include="..\code\ui\web\game.js">
+      <Filter>ui\web</Filter>
+    </None>
+    <None Include="..\code\ui\web\i18n.js">
       <Filter>ui\web</Filter>
     </None>
     <None Include="..\code\ui\web\index.html">
@@ -389,9 +548,6 @@
       <Filter>ui\web</Filter>
     </None>
     <None Include="..\code\ui\web\solver_worker.js">
-      <Filter>ui\web</Filter>
-    </None>
-    <None Include="..\code\ui\web\i18n.js">
       <Filter>ui\web</Filter>
     </None>
     <None Include="..\code\ui\web\state.js">
@@ -406,84 +562,11 @@
     <None Include="..\code\ui\web\wasm.js">
       <Filter>ui\web</Filter>
     </None>
-  </ItemGroup>
-  <ItemGroup>
-    <ClCompile Include="..\code\algo\winrate_engine\strategy\lowrisk\lowrisk.cpp">
-      <Filter>algo\winrate_engine\strategy\lowrisk</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\algo\winrate_engine\long_term_risk\fifty_fifty\fifty_fifty.cpp">
-      <Filter>algo\winrate_engine\long_term_risk\fifty_fifty</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\algo\winrate_engine\long_term_risk\long_term_risk.cpp">
-      <Filter>algo\winrate_engine\long_term_risk</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\algo\winrate_engine\long_term_risk\fifty_fifty\template_data.cpp">
-      <Filter>algo\winrate_engine\long_term_risk\fifty_fifty</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\algo\winrate_engine\long_term_risk\fifty_fifty\template_risk.cpp">
-      <Filter>algo\winrate_engine\long_term_risk\fifty_fifty</Filter>
-    </ClCompile>
-    <ClInclude Include="..\code\algo\winrate_engine\strategy\lowrisk\lowrisk.h">
-      <Filter>algo\winrate_engine\strategy\lowrisk</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\winrate_engine\long_term_risk\fifty_fifty\fifty_fifty.h">
-      <Filter>algo\winrate_engine\long_term_risk\fifty_fifty</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\winrate_engine\long_term_risk\fifty_fifty\template_catalog.h">
-      <Filter>algo\winrate_engine\long_term_risk\fifty_fifty</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\winrate_engine\long_term_risk\fifty_fifty\template_data.h">
-      <Filter>algo\winrate_engine\long_term_risk\fifty_fifty</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\winrate_engine\long_term_risk\long_term_risk.h">
-      <Filter>algo\winrate_engine\long_term_risk</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\winrate_engine\long_term_risk\fifty_fifty\template_risk.h">
-      <Filter>algo\winrate_engine\long_term_risk\fifty_fifty</Filter>
-    </ClInclude>
-  </ItemGroup>
-  <ItemGroup>
-    <Filter Include="algo\winrate_engine\strategy\lowrisk">
-      <UniqueIdentifier>{03C7205C-FC02-59C2-8EC2-1E2111A12247}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="algo\winrate_engine\long_term_risk">
-      <UniqueIdentifier>{CA626093-6A0F-54E3-B606-9603957927F8}</UniqueIdentifier>
-    </Filter>
-  </ItemGroup>
-  <ItemGroup>
-    <Filter Include="algo\winrate_engine\strategy">
-      <UniqueIdentifier>{44EBEC9E-94AB-5A04-86C1-04F26EA406A9}</UniqueIdentifier>
-    </Filter>
-  </ItemGroup>
-  <ItemGroup>
-    <ClInclude Include="..\code\test\common.h">
-      <Filter>test</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\test\cases.h">
-      <Filter>test</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\test\harness.h">
-      <Filter>test</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\test\benchmark\performance.h">
-      <Filter>test\benchmark</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\test\correctness\README.h">
-      <Filter>test\correctness</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\test\correctness\thrp_progress.h">
-      <Filter>test\correctness</Filter>
-    </ClInclude>
-  </ItemGroup>
-  <ItemGroup>
-    <Filter Include="test">
-      <UniqueIdentifier>{C92FC496-145B-42E1-9DE8-EEACF91DA83C}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="test\benchmark">
-      <UniqueIdentifier>{3345C6D7-DDA6-460C-9B4B-098D5B7F85D5}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="test\correctness">
-      <UniqueIdentifier>{6F0A4C1E-2D3E-4CBF-9A32-3C8BDB9DB64C}</UniqueIdentifier>
-    </Filter>
+    <None Include="..\code\ui\web\znt.js">
+      <Filter>ui\web</Filter>
+    </None>
+    <None Include="..\code\ui\web\znt_data.js">
+      <Filter>ui\web</Filter>
+    </None>
   </ItemGroup>
 </Project>
