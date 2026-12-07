@@ -12,6 +12,7 @@
 | 测试数据源、正确性判定、回归组织与真实盘面定义 | [`prompts/test.md`](prompts/test.md) |
 | 构建入口、临时目录、运行、硬超时、benchmark、下载与代理 | [`prompts/operations.md`](prompts/operations.md) |
 | 回复表达、表格规范与面向读者的注释写法 | [`prompts/writing.md`](prompts/writing.md) |
+| 用户已拍板的长期设计决策与禁止事项（反悔即删） | [`MEMORY.md`](MEMORY.md) |
 | 待办事项 | [`TODO.md`](TODO.md) |
 | 外部工具链与环境踩坑日志 | [`log/README.md`](log/README.md) |
 
