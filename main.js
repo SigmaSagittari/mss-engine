@@ -497,6 +497,17 @@ for (const input of [probabilityDisplay, shapeAlgo]) input.addEventListener("cha
     if (input === shapeAlgo && mode === "analysis" && selectedCell >= 0) requestDetail(selectedCell);
     render();
 });
+const thrpStrategy = document.getElementById("thrp-strategy");
+function updateThrPStrategy() {
+    document.getElementById("thrp-nn-hint").hidden = thrpStrategy.value !== "nn";
+}
+thrpStrategy.addEventListener("change", () => {
+    clearThrPResult();
+    updateThrPStrategy();
+    render();
+});
+updateThrPStrategy();
+
 function updatePolicySettings() {
     document.getElementById("brute-settings").hidden = !bruteEnabled.checked;
     document.getElementById("endgame-max-threads-row").hidden = !endgameMultithread.checked;

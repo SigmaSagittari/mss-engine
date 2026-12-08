@@ -3,7 +3,7 @@ const SearchAction = { Pause: 1, Resume: 2 };
 const ThrPPhase = { Enumeration: 0, Filtering: 1, Search: 2 };
 const ThrPStatus = { Exact: 0, TooManyLayouts: 1, QueryLimit: 2, ProofOnly: 4, UnsupportedBoard: 5 };
 const ThrPReason = { None: 0, Proved: 1, Searched: 2 };
-const ThrPEngine = { None: 0, MoveProof: 1, BruteForce: 2, JavaSafeEff: 3 };
+const ThrPEngine = { None: 0, MoveProof: 1, BruteForce: 2, JavaSafeEff: 3, NN: 4 };
 const ThrPAction = { Open: 1, Unflag: 2, Chord: 3 };
 
 // 前端校验和接口失败响应共用这些编号来查找翻译提示，对应 code/ui/internal/session.h 的 Session::Error。
@@ -42,7 +42,9 @@ const ApiError = {
     RequestOrigin: 33, // 请求来源或会话令牌未通过原生服务校验。
     WorkerFailed: 34, // solver_worker.js 启动或执行求解失败时返回，异常细节见控制台。
     ThrPRootMemoryLimit: 35, // 根筛前沿表内存上限须为正整数，单位为 MiB。
-    ThrPMinPercent: 36, // ThrP 的最低百分比须为正整数。
+    ThrPMinPercent: 36, // 最低百分比无效。
+    NetworkWeights: 38,
+    ThrPStrategy: 39,
     ThrPScoreTable: 37, // ThrP 的评分表选项无效。
 };
 
@@ -76,12 +78,20 @@ const messages = {
     candidateMoves: ["候选招法", "Candidate moves", "Các nước đi ứng viên"],
     move: ["招法", "Move", "Nước đi"],
     thrpUnsupportedCandidates: ["ThrP 指定候选搜索最多支持 512 格。", "ThrP search for selected candidates supports up to 512 cells.", "Tìm kiếm ThrP cho ứng viên đã chọn hỗ trợ tối đa 512 ô."],
+    thrpAllDistribution: ["最高 ThrP 分布（全部合法摆法）", "Best possible ThrP distribution (all legal layouts)", "Phân bố ThrP tối đa (mọi cách bố trí hợp lệ)"],
+    thrpNoMove: ["没有可用首招。", "No first move available.", "Không có nước đầu khả dụng."],
+    thrpCusSearching: [
+        p => "正在搜索全部 " + numberText(p.rootEligible) + " 张合法摆法，首次查询 " + numberText(p.searchDomCalls) + " / " + numberText(p.domLimit) + " 次。",
+        p => "Searching all " + numberText(p.rootEligible) + " legal layouts. First-time queries: " + numberText(p.searchDomCalls) + " / " + numberText(p.domLimit) + ".",
+        p => "Đang tìm trên cả " + numberText(p.rootEligible) + " cách bố trí hợp lệ. Truy vấn lần đầu: " + numberText(p.searchDomCalls) + " / " + numberText(p.domLimit) + "."
+    ],
     thrpDistribution: [percent => `最高 ThrP 分布（≥ ${percent}%）`, percent => `Best possible ThrP distribution (≥ ${percent}%)`, percent => "Phân bố ThrP tối đa (≥ " + percent + "%)"],
     thrpMaximum: ["最高 ThrP", "Best possible ThrP", "ThrP tối đa"],
     thrpFeasible: ["可行", "Achieved", "Đạt mục tiêu"],
     thrpExtraPrefix: ["多", "Extra clicks", "Thêm"],
     thrpExtraSuffix: ["次点击", "", "lượt bấm"],
     thrpExtraClicks: [count => `多 ${count} 次点击`, count => count === 1 ? "1 extra click" : `${count} extra clicks`, count => "Thêm " + count + " lượt bấm"],
+    thrpLost: ["未获胜", "Lost", "Không thắng"],
     thrpDiscarded: ["未达标或踩雷", "Missed target or hit a mine", "Không đạt mục tiêu hoặc trúng mìn"],
     thrpUnsearched: ["未纳入已完成搜索", "Outside completed search", "Chưa tìm kiếm xong"],
     thrpLayoutCount: ["摆法数", "Layouts", "Số cách bố trí"],
@@ -157,13 +167,20 @@ const messages = {
     multithreading: ["多线程", "Multithreading", "Đa luồng"],
     threadLimit: ["线程上限", "Thread limit", "Giới hạn số luồng"],
     thrpScoring: ["评分", "Scoring", "Chấm điểm"],
-    thrpSearchLimits: ["搜索限制", "Search limits", "Giới hạn tìm kiếm"],
+    thrpStrategy: ["策略", "Strategy", "Chiến lược"],
+    thrpNNHint: ["NN 仅在中级（16×16，40 雷）生效。模型仍在迭代，对非效率打法到达的局面可能表现较差。", "NN applies only to Intermediate (16×16, 40 mines). The model is still in development and may perform poorly on positions reached without playing for efficiency.", "NN chỉ áp dụng ở cấp Trung bình (16×16, 40 mìn). Mô hình đang được phát triển và có thể chơi kém ở các thế cờ đạt được bằng lối chơi không ưu tiên hiệu suất."],
+    thrpNN: ["NN 中局推荐", "NN midgame recommendation", "Đề xuất trung cuộc của NN"],
+    thrpNNNoMove: ["NN 没有可行候选招法。", "NN found no viable candidate moves.", "NN không tìm thấy nước đi khả thi."],
+    networkScore: ["网络评分", "Network score", "Điểm mạng nơ-ron"],
     thrpScoreTable: ["评分表", "Scoring table", "Bảng chấm điểm"],
     thrpScoreExponential: ["指数表", "Exponential", "Bảng hàm mũ"],
     thrpScoreCeff: ["CEFF(TOPAZ)", "CEFF(TOPAZ)", "CEFF(TOPAZ)"],
     thrpScoreGoalEff: ["Goal Eff", "Goal Eff", "Goal Eff"],
-    thrpGoalEffTip: ["达到最低 ThrP 得 1 分，低于它得 0 分。", "Score 1 at or above the minimum ThrP, and 0 below it.", "Đạt ThrP tối thiểu được 1 điểm, thấp hơn được 0 điểm."],
+    thrpGoalEffTip: ["优先最大化达到本组最低 ThrP 的胜局数。", "Prioritize wins that meet the active takeover’s minimum ThrP.", "Ưu tiên số ván thắng đạt mức ThrP tối thiểu của nhóm đang áp dụng."],
     thrpMinPercent: ["最低 ThrP（%）", "Minimum ThrP (%)", "ThrP tối thiểu (%)"],
+    thrpBeginnerTakeover: ["初级暴力接管", "Beginner brute-force takeover", "Vét cạn cho bàn dễ"],
+    thrpCusTakeover: ["CUS 暴力接管", "CUS brute-force takeover", "Vét cạn cho CUS"],
+    thrpCusRule: ["适用于初级以外、最多 512 格的盘面。最低 ThrP 设为 0 时，全部合法摆法参与评分，无需根筛前沿表。", "Applies to non-beginner boards up to 512 cells. A minimum ThrP of 0 scores all legal layouts without using the root frontier table.", "Áp dụng cho bàn ngoài cấp dễ có tối đa 512 ô. Đặt ThrP tối thiểu bằng 0 để chấm điểm mọi cách bố trí hợp lệ mà không dùng bảng biên ở gốc."],
     thrpCandidateLimit: ["根筛候选摆法上限", "Root candidate layout limit", "Giới hạn số cách bố trí khi lọc ở gốc"],
     thrpRootMemoryLimit: ["根筛前沿表内存上限（MiB）", "Root frontier memory limit (MiB)", "Giới hạn bộ nhớ bảng biên khi lọc ở gốc (MiB)"],
     thrpDomLimit: ["后续搜索首次查询上限", "Search first-time query limit", "Giới hạn số truy vấn lần đầu khi tìm kiếm tiếp"],
@@ -266,6 +283,7 @@ const messages = {
     invalidThrPLimits: ["请在设置中填写有效的 ThrP 上限。", "Enter valid ThrP limits in Settings.", "Nhập các giới hạn ThrP hợp lệ trong Cài đặt."],
     countingLayouts: ["正在计算候选摆法数…", "Counting possible layouts…", "Đang đếm số cách bố trí hợp lệ…"],
     tooManyLayouts: [count => "有 " + formatCount(count) + " 张候选摆法，超过根筛上限。", count => formatCount(count) + " possible layouts exceed the root candidate limit.", count => formatCount(count) + " cách bố trí hợp lệ vượt giới hạn lọc ở gốc."],
+    thrpJavaNoMove: ["JavaSafeEff 没有找到安全招法。", "JavaSafeEff found no safe move.", "JavaSafeEff không tìm thấy nước đi an toàn."],
     thrpSafeEff: ["Java SafeEFF 建议", "Java SafeEFF recommendation", "Đề xuất của Java SafeEFF"],
     thrpProvedTooManyLayouts: [count => "已证明首招最优。" + formatCount(count) + " 张候选摆法超过根筛上限，详情未计算。", count => "First move proved optimal. Details skipped because " + formatCount(count) + " possible layouts exceed the root candidate limit.", count => "Đã chứng minh nước đầu tối ưu. Bỏ qua chi tiết vì " + formatCount(count) + " cách bố trí hợp lệ vượt giới hạn lọc ở gốc."],
     thrpLimitReached: ["已到搜索上限。", "Search limit reached.", "Đã đạt giới hạn tìm kiếm."],
@@ -317,7 +335,9 @@ const messages = {
     [ApiError.PlayerFlags]: ["玩家旗数据无效", "Invalid player flag data.", "Dữ liệu cờ của người chơi không hợp lệ."],
     [ApiError.ThrPCandidateLimit]: ["根筛候选摆法上限无效", "Invalid root candidate layout limit.", "Giới hạn số cách bố trí khi lọc ở gốc không hợp lệ."],
     [ApiError.ThrPRootMemoryLimit]: ["根筛前沿表内存上限无效", "Invalid root frontier memory limit.", "Giới hạn bộ nhớ bảng biên khi lọc ở gốc không hợp lệ."],
-    [ApiError.ThrPMinPercent]: ["最低 ThrP 百分比须为正整数", "Enter a positive whole percentage for minimum ThrP.", "Nhập phần trăm ThrP tối thiểu là số nguyên dương."],
+    [ApiError.ThrPMinPercent]: ["最低 ThrP 须为整数，初级至少为 1，CUS 至少为 0。", "Minimum ThrP must be a whole number, at least 1 for beginner or 0 for CUS.", "ThrP tối thiểu phải là số nguyên, ít nhất 1 cho cấp dễ hoặc 0 cho CUS."],
+    [ApiError.NetworkWeights]: ["无法读取 NN 权重。", "Could not load the NN weights.", "Không thể tải trọng số NN."],
+    [ApiError.ThrPStrategy]: ["未知的 ThrP 中局策略。", "Unknown ThrP midgame strategy.", "Chiến lược trung cuộc ThrP không xác định."],
     [ApiError.ThrPScoreTable]: ["ThrP 评分表选项无效", "Invalid ThrP scoring table.", "Bảng chấm điểm ThrP không hợp lệ."],
     [ApiError.ThrPDomLimit]: ["ThrP 后续搜索首次查询上限无效", "Invalid ThrP search first-time query limit.", "Giới hạn số truy vấn lần đầu khi tìm kiếm tiếp không hợp lệ."],
     [ApiError.ThrPFlagOnOpen]: ["已揭格上不能有玩家旗", "An open cell cannot have a player flag.", "Không thể cắm cờ trên ô đã mở."],
