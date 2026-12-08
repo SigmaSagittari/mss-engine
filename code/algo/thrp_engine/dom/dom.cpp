@@ -124,22 +124,23 @@ void ClickGraph::clear() {
 struct FrontierSolver {
     // model 至少有一个候选，各段按扫掠后的候选下标升序排列，同一前沿最多 64 个活跃因子。
     // budget 是扣除拔错旗费用后的非负余击。恰好用完也算求得，已付种子不再计费。
-    ThrPDom::Result minimum(const ClickGraph &model, int budget);
+    ThrPDom::Result minimum(const ClickGraph &model, int budget, const int *singleCells);
 
   private:
     struct Workspace;
     Workspace &getWorkspace();
     struct Schedule;
+    struct RemainingClickBound;
     struct Step;
     struct Dominance;
-    int prepare(const ClickGraph &model, Schedule &schedule);
+    int prepare(const ClickGraph &model, Schedule &schedule, const int *singleCells);
 };
 
 struct FrontierSolver::Schedule {
     enum { signatureCapacity = (Board::maxCells + 63) / 64 };
 
     struct FactorLayer {
-        unsigned long long flagMember, baseMember, activeAfter, baseAfter;
+        unsigned long long flagMember, baseMember, activeAfter, baseAfter, ownBase;
         int futureCredits;
     };
 
@@ -424,7 +425,7 @@ MSS_NOINLINE FrontierSolver::Workspace &FrontierSolver::getWorkspace() {
     return workspace;
 }
 
-int FrontierSolver::prepare(const ClickGraph &model, Schedule &schedule) {
+int FrontierSolver::prepare(const ClickGraph &model, Schedule &schedule, const int *singleCells) {
     Workspace &workspace = getWorkspace();
     {
         using FactorLayer = Schedule::FactorLayer;
@@ -460,6 +461,9 @@ int FrontierSolver::prepare(const ClickGraph &model, Schedule &schedule) {
             slotLast[slot] = last;
             const unsigned long long bit = 1ULL << slot;
             for (int center : scope) (flag ? layers[center].flagMember : layers[center].baseMember) |= bit;
+            if (!flag && singleCells)
+                for (int center : scope)
+                    if (model.candidates[center] == singleCells[factor.index]) layers[center].ownBase = bit;
             if (!flag) ++layers[first].futureCredits;
             for (int center = first; center < last; ++center) {
                 layers[center].activeAfter |= bit;
@@ -563,6 +567,119 @@ struct FrontierSolver::Dominance {
     TargetBounds filterTargets(vector<mss::size_t> &targets, const vector<Item> &items, const vector<FactorTable::Entry> &entries);
 };
 
+// 中级空盘抽图原型。两张小表分别跟踪六个原始旗/数字位和两个零区位。
+// 对同一双击，两份费用之和始终为一击。允许两表各自选招可得到下界。
+struct FrontierSolver::RemainingClickBound {
+    using Word = unsigned long long;
+    enum {width = 6, mask = 63, centers = 256, scale = 4};
+    struct Layer {
+        unsigned flags, bases, active, openedZeros;
+        int selectCost, freeBases;
+    };
+    struct Part {
+        Layer layers[centers];
+        short cost[centers + 1][256];
+    } parts[2];
+    Word untrackedBases[centers];
+
+    int prepare(const ClickGraph &graph, const FrontierSolver::Schedule &schedule) {
+        const int count = graph.candidates.size;
+        const Word keep = (1ULL << (2 * width)) - 1;
+        for (Part &part : parts) std::fill_n(part.layers, count, Layer{});
+        for (int i = 0; i < count; ++i) {
+            const FrontierSolver::Schedule::FactorLayer &f = schedule.layers[i];
+            const Word before = i ? schedule.layers[i - 1].activeAfter : 0;
+            // 双击不能揭开自己的中心。未来单独使用该中心仍须为它付一次起手。
+            const Word bases = f.baseMember & ~f.ownBase;
+            for (int p = 0; p < 2; ++p) {
+                Layer &l = parts[p].layers[i];
+                l.flags = (f.flagMember >> (p * width)) & mask;
+                l.bases = (bases >> (p * width)) & mask;
+                l.active = (f.activeAfter >> (p * width)) & mask;
+            }
+            // 未跟踪的旗只向首次可用的中心收费；跨层数字在首次可用时先发放抵扣。
+            Layer &first = parts[0].layers[i];
+            first.selectCost = scale * (CountBits()(f.flagMember & ~before & ~keep) - CountBits()(bases & ~(before | f.activeAfter) & ~keep));
+            first.freeBases = scale * CountBits()(f.baseMember & ~before & f.activeAfter & ~keep);
+            untrackedBases[i] = f.baseAfter & ~keep;
+        }
+        struct Range { int first, last, region; };
+        Range ranges[centers];
+        int used = 0;
+        for (int z = 0; z < graph.zeroScopes.size(); ++z) {
+            const span<const int> scope = graph.zeroScopes[z];
+            if (!scope.size) continue;
+            if (scope.size == 1) parts[0].layers[scope[0]].selectCost -= scale;
+            else ranges[used++] = {scope[0], scope[scope.size - 1], z};
+        }
+        std::sort(ranges, ranges + used, [](const Range &x, const Range &y) { return x.last - x.first < y.last - y.first; });
+        unsigned busy[centers]{};
+        for (int j = 0; j < used; ++j) {
+            const Range &r = ranges[j];
+            unsigned occupied = 0;
+            for (int i = r.first; i <= r.last; ++i) occupied |= busy[i];
+            const unsigned available = 15u & ~occupied;
+            if (!available) {
+                parts[0].layers[r.first].freeBases += scale;
+                continue;
+            }
+            const unsigned slot = std::countr_zero(available), bit = 1u << (width + slot / 2);
+            Part &part = parts[slot % 2];
+            for (int i = r.first; i <= r.last; ++i) busy[i] |= 1u << slot;
+            for (int i = r.first; i < r.last; ++i) {
+                part.layers[i].openedZeros |= bit;
+                part.layers[i].active |= bit;
+            }
+            for (int id : graph.zeroScopes[r.region]) part.layers[id].bases |= bit;
+        }
+        parts[0].cost[count][0] = parts[1].cost[count][0] = 0;
+        for (int i = count - 1; i >= 0; --i) {
+            Layer &a = parts[0].layers[i], &b = parts[1].layers[i];
+            int share;
+            if (!b.flags && !b.bases) share = scale;
+            else if (!a.flags && !a.bases) share = 0;
+            else share = std::clamp(2 + CountBits()(a.bases) - CountBits()(a.flags) - CountBits()(b.bases) + CountBits()(b.flags), 0, scale + 0);
+            a.selectCost += share;
+            b.selectCost += scale - share;
+            int difference[2]{};
+            for (int p = 0; p < 2; ++p) {
+                const Part &part = parts[p];
+                const Layer &l = part.layers[i];
+                const unsigned before = i ? part.layers[i - 1].active : 0;
+                for (unsigned h : {0u, before}) {
+                    const int take = l.selectCost + scale * (CountBits()(l.flags & ~h) - CountBits()(l.bases & ~h));
+                    difference[p] += take + part.cost[i + 1][(h | l.flags | l.bases) & l.active] - part.cost[i + 1][h & l.active];
+                }
+            }
+            // 在两种边界状态下估计选与不选的代价差；转移费用时仅改变分摊。
+            const int transfer = std::clamp((difference[1] - difference[0]) / 4, -20, 20);
+            a.selectCost += transfer;
+            b.selectCost -= transfer;
+            for (Part &part : parts) {
+                const Layer &l = part.layers[i];
+                const unsigned before = i ? part.layers[i - 1].active : 0;
+                unsigned h = before;
+                for (;;) {
+                    const int take = l.selectCost + scale * (CountBits()(l.flags & ~h) - CountBits()(l.bases & ~h)) +
+                                     part.cost[i + 1][(h | l.flags | l.bases) & l.active];
+                    part.cost[i][h] = (short)(std::min(take, (int)part.cost[i + 1][h & l.active]) - l.freeBases);
+                    if (!h) break;
+                    h = (h - 1) & before;
+                }
+            }
+        }
+        return parts[0].cost[0][0] + parts[1].cost[0][0];
+    }
+
+    int after(int i, Word hits, bool connected) const {
+        const unsigned a = (hits & mask) | parts[0].layers[i].openedZeros;
+        const unsigned b = ((hits >> width) & mask) | parts[1].layers[i].openedZeros;
+        // 已引入零区已在精确前缀扣过。活跃分量最终至少还须结算一次。
+        return parts[0].cost[i + 1][a] + parts[1].cost[i + 1][b] +
+               scale * ((int)connected - CountBits()(untrackedBases[i] & ~hits));
+    }
+};
+
 struct FrontierSolver::Step {
     using FactorTable = Workspace::FactorTable;
     using Signature = Workspace::Signature;
@@ -576,6 +693,7 @@ struct FrontierSolver::Step {
     const Schedule::FactorLayer &factors;
     int candidate, words, budget;
     bool bounded;
+    const RemainingClickBound *remaining;
 
     template <int fixedWords>
     Connection::Transition intern(ComponentProjection &part, ConnectivityPool &next, Workspace::Signatures &signatures) const {
@@ -660,6 +778,7 @@ struct FrontierSolver::Step {
             const int cost = previous + follow.closed + (selected ? 1 + extra : 0);
             const int refund = factors.futureCredits + CountBits()(factors.baseAfter & ~hits);
             if (bounded && cost - refund > budget) continue;
+            if (remaining && 4 * (cost - budget) + remaining->after(candidate, hits, follow.connectivityId != 0) > 0) continue;
             next.add(follow.connectivityId, hits, splitmix64(follow.hashSeed ^ hits), cost);
         }
     }
@@ -1010,7 +1129,7 @@ void FrontierSolver::Dominance::prune(FactorTable &table, unsigned long long bas
         if (cached.data[i].dominated) table.erase(table.entries[cached.data[i].entry]);
 }
 
-ThrPDom::Result FrontierSolver::minimum(const ClickGraph &model, int budget) {
+ThrPDom::Result FrontierSolver::minimum(const ClickGraph &model, int budget, const int *singleCells) {
     using Outcome = ThrPDom::Result::Outcome;
     const int seed = model.prepaidSeed;
     budget += seed;
@@ -1018,7 +1137,7 @@ ThrPDom::Result FrontierSolver::minimum(const ClickGraph &model, int budget) {
     const int count = model.candidates.size;
     Workspace &workspace = getWorkspace();
     using FactorTable = Workspace::FactorTable;
-    const int words = prepare(model, workspace.schedule);
+    const int words = prepare(model, workspace.schedule, singleCells);
     Schedule::FactorLayer (&factors)[Board::maxCells] = workspace.schedule.layers;
     const Schedule::Contacts &contacts = workspace.schedule.contacts;
     for (int i = count - 1, later = 0; i >= 0; --i) {
@@ -1027,6 +1146,12 @@ ThrPDom::Result FrontierSolver::minimum(const ClickGraph &model, int budget) {
         later += introduced;
     }
 
+    static thread_local RemainingClickBound bound;
+    const RemainingClickBound *remaining = nullptr;
+    if (singleCells && budget < initial) {
+        if (4 * (initial - budget) + bound.prepare(model, workspace.schedule) > 0) return {Outcome::OverBudget, 0};
+        remaining = &bound;
+    }
     FactorTable (&layers)[2] = workspace.factorTables;
     Workspace::ConnectivityPool (&pools)[2] = workspace.connectivityPools;
     layers[0].reset(16);
@@ -1036,7 +1161,7 @@ ThrPDom::Result FrontierSolver::minimum(const ClickGraph &model, int budget) {
     for (int i = 0; i < count; ++i) {
         const int current = i & 1, next = 1 - current;
         const Step step{.contacts = contacts, .factors = factors[i], .candidate = i, .words = words,
-                        .budget = budget, .bounded = budget < initial};
+                        .budget = budget, .bounded = budget < initial, .remaining = remaining};
         if (!step.advance(layers[current], pools[current], layers[next], pools[next])) return {Outcome::OverBudget, 0};
         if (i % 2 == 1 || i + 1 == count) dominance.prune(layers[next], factors[i].baseAfter, pools[next], words);
     }
@@ -1335,7 +1460,7 @@ template <int Words> struct ThrPDom::Reduction {
         }
         return true;
     }
-    void order(const thrp::Board &board, const ClickGraph &graph, const Cells &keep, ClickGraph &output) const;
+    void order(const thrp::Board &board, const ClickGraph &graph, const Cells &keep, ClickGraph &output, bool tryGreedy) const;
 
     using Center = typename Workspace<Words>::Center;
     static constexpr int width = std::numeric_limits<unsigned long long>::digits - 1;
@@ -1439,8 +1564,72 @@ template <int Words> struct ThrPDom::Reduction {
     }
 };
 
+// Research prototype for the unopened 16 x 16, 40-mine sampling gate.
+// Each candidate belongs to at most 8 flag groups, 9 single groups, 8 opening
+// groups and 9 candidate neighborhoods. Total groups <= 40 + 216 + 216.
+struct GreedyChordOrder {
+    static constexpr int cells = 256, maxMembers = 34;
+    int members[cells * maxMembers], incident[cells][maxMembers], degree[cells];
+    int offset[2 * cells + 1], remaining[2 * cells], groups;
+
+    void prepare(const thrp::dom::ClickGraph &graph, const thrp::Cells<4> &keep) {
+        groups = 0;
+        offset[0] = 0;
+        std::fill_n(degree, graph.candidates.size, 0);
+        auto group = [&](span<const int> scope, int owner) {
+            int used = offset[groups];
+            auto append = [&](int id) {
+                incident[id][degree[id]++] = groups;
+                members[used++] = id;
+            };
+            if (owner >= 0) append(owner);
+            for (int id : scope) if (keep.test(id)) append(id);
+            offset[++groups] = used;
+        };
+        for (auto scopes : {&graph.mineScopes, &graph.singleScopes, &graph.zeroScopes})
+            for (int i = 0; i < scopes->size(); ++i) group((*scopes)[i], -1);
+        keep.forEachSetBit([&](int id) { group(graph.neighbors[id], id); });
+    }
+
+    void choose(int count, const int *incumbent, bool reverse, int *order) {
+        int rank[cells], delta[cells], available[cells];
+        for (int i = 0; i < count; ++i) {
+            const int id = incumbent[i];
+            rank[id] = reverse ? count - 1 - i : i;
+            available[i] = id;
+            delta[id] = 0;
+        }
+        auto change = [&](int group) {
+            const int size = offset[group + 1] - offset[group];
+            if (size <= 1) return 0;
+            return remaining[group] == size ? 1 : remaining[group] == 1 ? -1 : 0;
+        };
+        for (int e = 0; e < groups; ++e) {
+            remaining[e] = offset[e + 1] - offset[e];
+            if (remaining[e] > 1)
+                for (int k = offset[e]; k < offset[e + 1]; ++k) ++delta[members[k]];
+        }
+        for (int i = 0; i < count; ++i) {
+            int pick = i;
+            for (int j = i + 1; j < count; ++j) {
+                const int a = available[j], b = available[pick];
+                if (delta[a] < delta[b] || (delta[a] == delta[b] && rank[a] < rank[b])) pick = j;
+            }
+            std::swap(available[i], available[pick]);
+            const int id = order[i] = available[i];
+            for (int k = 0; k < degree[id]; ++k) {
+                const int e = incident[id][k], old = change(e);
+                --remaining[e];
+                const int diff = change(e) - old;
+                if (diff)
+                    for (int j = offset[e]; j < offset[e + 1]; ++j) delta[members[j]] += diff;
+            }
+        }
+    }
+};
+
 template <int Words>
-void ThrPDom::Reduction<Words>::order(const thrp::Board &board, const ClickGraph &graph, const Cells &keep, ClickGraph &output) const {
+void ThrPDom::Reduction<Words>::order(const thrp::Board &board, const ClickGraph &graph, const Cells &keep, ClickGraph &output, bool tryGreedy) const {
     struct Width {
         int peakWithContacts, peak;
         unsigned long long work;
@@ -1471,18 +1660,27 @@ void ThrPDom::Reduction<Words>::order(const thrp::Board &board, const ClickGraph
     const int width = std::max(64 / 3, std::min(board.rows, board.cols));
     const int first = board.rows <= width ? 0 : 2, end = board.cols <= width ? 4 : 2;
     Width minimum{};
-    for (int direction = first; direction < end; ++direction) {
-        std::fill_n(byRank, board.cells, -1);
-        keep.forEachSetBit([&](int id) {
-            const int y = direction == 3 ? board.rows - 1 - row[id] : row[id];
-            const int x = direction == 1 ? board.cols - 1 - col[id] : col[id];
-            byRank[direction < 2 ? x * board.rows + y : y * board.cols + x] = id;
-        });
-        for (int cell = 0, next = 0; cell < board.cells; ++cell) {
-            const int id = byRank[cell];
-            if (id < 0) continue;
-            positions[id] = next;
-            order[next++] = id;
+    static thread_local GreedyChordOrder greedy;
+    if constexpr (Words == 4) {
+        if (tryGreedy) greedy.prepare(graph, keep);
+    }
+    for (int direction = first; direction < end + (tryGreedy ? 2 : 0); ++direction) {
+        if (direction >= end) {
+            greedy.choose(centers, best, direction > end, order);
+            for (int i = 0; i < centers; ++i) positions[order[i]] = i;
+        } else {
+            std::fill_n(byRank, board.cells, -1);
+            keep.forEachSetBit([&](int id) {
+                const int y = direction == 3 ? board.rows - 1 - row[id] : row[id];
+                const int x = direction == 1 ? board.cols - 1 - col[id] : col[id];
+                byRank[direction < 2 ? x * board.rows + y : y * board.cols + x] = id;
+            });
+            for (int cell = 0, next = 0; cell < board.cells; ++cell) {
+                const int id = byRank[cell];
+                if (id < 0) continue;
+                positions[id] = next;
+                order[next++] = id;
+            }
         }
 
         std::fill_n(contactDelta.data, centers, 0);
@@ -1509,6 +1707,8 @@ void ThrPDom::Reduction<Words>::order(const thrp::Board &board, const ClickGraph
             const unsigned long long cost = 1ULL << std::min(active, 60);
             work = std::min(work, std::numeric_limits<unsigned long long>::max() - cost) + cost;
         }
+        // New groups opened by one center include at most eight flags and nine singles.
+        if (direction >= end && peak > 40) continue;
         const Width score{peak + peakContacts, peak, work};
         if (direction == first || score < minimum) {
             minimum = score;
@@ -1540,8 +1740,17 @@ ThrPDom::Result ThrPDom::minimum(const thrp::Board &board, const thrp::Cells<Wor
         if (remaining > budget) return {Outcome::OverBudget, 0};
         return {Outcome::Found, remaining + wrongFlags};
     }
-    reduction.order(board, graph, keep, ordered);
-    Result result = thrp::dom::FrontierSolver().minimum(ordered, budget);
+    const bool tryGreedy = Words == 4 && board.rows == 16 && board.cols == 16 && board.mines == 40 &&
+                           !boardState.revealed.any() && !boardState.flags.any();
+    reduction.order(board, graph, keep, ordered, tryGreedy);
+    int singleCells[Words * 64];
+    const bool boundedOpening = tryGreedy && budget < ordered.baseClicks();
+    if (boundedOpening)
+        for (int i = 0; i < ordered.singleScopes.size(); ++i) {
+            const int owner = owners[ordered.zeroScopes.size() + i];
+            singleCells[i] = owner < 0 ? -1 : graph.candidates[owner];
+        }
+    Result result = thrp::dom::FrontierSolver().minimum(ordered, budget, boundedOpening ? singleCells : nullptr);
     if (result.found()) result.clicks += wrongFlags;
     return result;
 }
