@@ -369,6 +369,19 @@ GamePlay::Opening GamePlay::open(Match &match, U128 seed) {
     return {seed, match.state_->threeBV(layout)};
 }
 
+int GamePlay::open(Match &match, const Grid<char> &layout) {
+    assert_(layout.rows() == 16 && layout.cols() == 16, "回放雷图须为 16×16");
+    int mines = 0;
+    for (int cell = 0; cell < 256; ++cell) {
+        const char value = layout[0][cell];
+        assert_(value == 0 || value == 1, "回放雷图须以 0 和 1 表示");
+        mines += value;
+    }
+    assert_(mines == 40 && !layout[0][0], "回放雷图须为 40 雷，且首格安全");
+    match.state_->begin(layout, getWorkspace().unopened, OpeningMode::Match, {});
+    return match.state_->threeBV(layout);
+}
+
 void GamePlay::startRollout(Match &rollout, const Match &root, const bitMask<4> &mines, int worldBv, const Move &first) {
     Grid<char> &layout = getWorkspace().layout;
     layout.fill(0);
@@ -384,29 +397,48 @@ void GamePlay::startRollout(Match &rollout, const Match &root, const bitMask<4> 
 }
 
 bool GamePlay::nextDecision(Match &match, Turn &turn, InferReservoir::Input &input) {
+    return advance<false>(match, turn, input, nullptr);
+}
+
+bool GamePlay::nextDecision(Match &match, Turn &turn, InferReservoir::Input &input,
+                            const std::function<void(const Move &, AutomaticSource)> &observe) {
+    return advance<true>(match, turn, input, &observe);
+}
+
+template <bool Observe>
+bool GamePlay::advance(Match &match, Turn &turn, InferReservoir::Input &input,
+                       const std::function<void(const Move &, AutomaticSource)> *observe) {
     Match::State &state = *match.state_;
     Game &game = state.game;
     vector<ObservedBoard::Delta::Change> &assumptions = getWorkspace().assumptions;
     const bool exact = state.limit == std::numeric_limits<int>::max();
+    auto apply = [&](const Move &move, AutomaticSource source) {
+        state.apply(move);
+        if constexpr (Observe) (*observe)(move, source);
+    };
     while (game.state() == Game::State::Running && state.paid() <= state.limit) {
         Position::State &position = game.position();
         Position::Pool &positions = game.positions();
         const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
         Move move = thrp::MoveProof().prove(position, positions, probability, game.flags());
-        if (move.kind == Move::Kind::None && state.mode == OpeningMode::Sample && position.remainingSafe() <= 20 && probability.totalWays <= 8) {
+        if (move.kind != Move::Kind::None) {
+            apply(move, AutomaticSource::ProvedOptimal);
+            continue;
+        }
+        if (state.mode == OpeningMode::Sample && position.remainingSafe() <= 20 && probability.totalWays <= 8) {
             const thrp::Strategy::Config config{{100, 0}, thrp::Scoring::Config::Mode::Exponential, 500};
             move = thrp::Strategy().solve(position, game.flags(), state.paid(), config).move();
-        }
-        if (move.kind != Move::Kind::None) {
-            state.apply(move);
-            continue;
+            if (move.kind != Move::Kind::None) {
+                apply(move, AutomaticSource::Endgame);
+                continue;
+            }
         }
         const int survivors = turn.state->build(game, state.paid(), probability, exact, turn, input, assumptions);
         if (survivors <= 0) state.fail("需要模型决策时没有存活候选");
         if (survivors > 1 || !exact) return true;
         for (int i = 0; i < (int)turn.candidates.size; ++i) {
             if (input.alive[i]) {
-                state.apply(turn.candidates[i]);
+                apply(turn.candidates[i], AutomaticSource::ProvedOptimal);
                 break;
             }
         }
