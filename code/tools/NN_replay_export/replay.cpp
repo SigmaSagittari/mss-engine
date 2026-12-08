@@ -359,7 +359,7 @@ function scoreGap(candidates) {
     }
     return second === -Infinity ? Infinity : first - second;
 }
-const rowLabel = row => String.fromCharCode(65 + row);
+const rowLabel = row => "ABEFGHJKMNPTVWXY"[row];
 const coordinate = cell => rowLabel(cell >> 4) + ((cell & 15) + 1);
 const label = ([kind, target, add = [], remove = []]) => {
     const flags = [...add, ...remove].map(coordinate);

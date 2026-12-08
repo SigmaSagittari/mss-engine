@@ -5,6 +5,7 @@
 #include <cstring>
 #include <limits>
 
+#include "algo/thrp_engine/move_proof/move_proof.h"
 #include "core/compiler.h"
 
 namespace mss::thrp {
@@ -240,7 +241,8 @@ template <int Words>
 void SearchMoves::Generation<Words>::appendChords(int cell, Stage stage, bool openBeforeChord) {
     const int digit = boards[layouts[0]].digits[cell];
     const Cells<Words> hidden = geometry.adjacent()[cell] & ~boardState.revealed;
-    if (hidden.popcount() <= digit + (stage == Stage::Continuation)) return;
+    const int reveals = hidden.popcount() - digit;
+    if (reveals < (stage == Stage::Continuation ? 2 : 1)) return;
     const unsigned int mask = geometry.neighborFlags(cell, hidden);
     const unsigned int paid = geometry.neighborFlags(cell, hidden & boardState.flags);
     constexpr int absent = std::numeric_limits<int>::max();
@@ -261,8 +263,11 @@ void SearchMoves::Generation<Words>::appendChords(int cell, Stage stage, bool op
     } while (flags);
     if (openBeforeChord)
         std::sort(patterns, patterns + count, [&](unsigned int a, unsigned int b) { return first[a] < first[b]; });
-    for (int k = 0; k < count; ++k)
-        moves.push_back(Step(Move::Kind::Chord, cell, patterns[k] & ~paid, paid & ~patterns[k], openBeforeChord));
+    for (int k = 0; k < count; ++k) {
+        const unsigned int added = patterns[k] & ~paid, removed = paid & ~patterns[k];
+        if (MoveProof().dominatedChord(std::popcount(added), reveals, removed != 0)) continue;
+        moves.push_back(Step(Move::Kind::Chord, cell, added, removed, openBeforeChord));
+    }
 }
 
 template <int Words> void SearchMoves::Generation<Words>::run(Stage stage) {

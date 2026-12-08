@@ -1,6 +1,7 @@
 #pragma once
 
 #include "algo/thrp_engine/bruteforce/strategy.h"
+#include "algo/thrp_engine/strategy/nn/network.h"
 #include "core/datastructure/dynamic_bitset.h"
 #include "game/position.h"
 
@@ -11,12 +12,18 @@ namespace mss {
 // 协调证优、雷图筛选和策略搜索，按配置给出首招与 ThrP 分布。
 struct ThrP {
     struct Config {
-        // 得不到 ThrP 首招时，是否允许从确定安全的招法中选择。
-        enum class Fallback { None = 0, JavaSafeEff = 1 };
+        // 证明与残局搜索未给出首招时使用的中局策略。NN 只用于中级。
+        enum class Fallback { None = 0, JavaSafeEff = 1, NN = 2 };
 
-        unsigned long long maxLayouts; // 进入根筛选的合法摆法数上限，含等号。
+        struct Takeover {
+            int minThrPPercent; // 0 表示保留全部合法摆法。
+            int maxLayouts; // 进入暴力搜索的摆法数上限，含等号。
+            int rootMemoryMiB;
+            int domLimit; // 全部首招共享的首次余击查询上限。
+        };
+        Takeover beginner, cus;
+        thrp::Scoring::Config::Mode scoring;
         bool moveOnlyIfProved; // 证优成功即只返回首招，跳过筛选和评分；证优未成功仍按配置搜索。
-        thrp::Strategy::Config strategy;
         Fallback fallback;
     };
 
@@ -52,7 +59,7 @@ struct ThrP {
             Searched = 2 // 完整搜索判定最优。
         };
         // 返回的首招来自哪个模块，编号用于网页响应。
-        enum class Engine { None = 0, MoveProof = 1, BruteForce = 2, JavaSafeEff = 3 };
+        enum class Engine { None = 0, MoveProof = 1, BruteForce = 2, JavaSafeEff = 3, NN = 4, WeightsUnavailable = 5 };
 
         Completion completion;
         Reason reason;
@@ -60,19 +67,24 @@ struct ThrP {
         long double legal; // 筛选前的合法摆法总数。
         thrp::Strategy::Result strategy; // 持有首招、评估结果和分布；只返回招法时仅填招法。
 
+        vector<thrp::Network::Candidate> networkMoves; // 存活候选，按网络评分降序。唯一存活招免推理。
+
         // 返回当前结果的第一招；没有可用招法时返回空招。
-        thrp::Move move() const { return strategy.move(); }
+        thrp::Move move() const { return networkMoves.size ? networkMoves[0].move : strategy.move(); }
     };
+
+    bool isBeginner(int rows, int cols, int mines) const { return rows == 9 && cols == 9 && mines == 10; }
 
     // 是否能对给定格数执行证优和策略搜索。cells 为盘面格数。
     bool supportsSize(int cells);
 
     // state 须属于 positions 且有解。flags 是实旗，spent 是开局至今已付点击，含插拔旗。
-    // requested 借用至返回，空时全盘选招，非空时只评估指定格号并跳过自动证优和回退。
+    // requested 借用至返回，空时全盘选招，非空时只评估指定格号，跳过自动证优与 JavaSafeEff。
     // 超过 512 格时只计算合法摆法和配置允许的后备招。
     // 同一线程的筛选阶段回调不得开始任何位宽的筛选；搜索阶段回调不得进入同位宽的策略求解。
     Result analyze(Position::State &state, Position::Pool &positions, const DynamicBitset &flags, int spent,
-                   const vector<int> &requested, const Config &config, const std::function<void(const Progress &)> &progress = {});
+                   const vector<int> &requested, const Config &config, const std::function<void(const Progress &)> &progress = {},
+                   const std::function<const thrp::Network::Weights *()> &loadNetwork = {});
 
   private:
     void offerFallback(const thrp::Move &move, Result &result);

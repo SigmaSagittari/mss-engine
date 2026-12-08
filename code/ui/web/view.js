@@ -222,7 +222,7 @@ window.addEventListener("resize", fitThrPLabels);
 
 function renderThrPResult() {
     const result = thrpResult;
-    if (!result || result.engine === ThrPEngine.JavaSafeEff) {
+    if (!result || result.engine === ThrPEngine.JavaSafeEff || result.engine === ThrPEngine.NN) {
         thrpResultPanel.hidden = true;
         return;
     }
@@ -250,7 +250,9 @@ function renderThrPResult() {
     completed.parentElement.hidden = allLayoutsSearched;
     document.getElementById("thrp-unsearched-legend").hidden = allLayoutsSearched;
     const figure = document.getElementById("thrp-distribution");
-    setLocalizedText(figure.querySelector("figcaption"), "thrpDistribution", result.minThrPPercent);
+    setLocalizedText(figure.querySelector("figcaption"), result.minThrPPercent ? "thrpDistribution" : "thrpAllDistribution", result.minThrPPercent);
+    const discardedLabel = result.minThrPPercent ? "thrpDiscarded" : "thrpLost";
+    setLocalizedText(document.querySelector(".thrp-discarded[data-i18n]"), discardedLabel);
     const maxExtra = Math.max(0, ...buckets.map(([, , wins]) => wins.length - 1));
     document.getElementById("thrp-extra-legend").hidden = maxExtra === 0;
     if (buckets.length) {
@@ -294,7 +296,7 @@ function renderThrPResult() {
             stack.className = "thrp-bar-stack";
             const segments = [
                 ...wins.map((count, extra) => [count, extra ? tr("thrpExtraClicks", extra) : tr("thrpFeasible"), clickColors[extra]]),
-                [discarded, tr("thrpDiscarded"), "var(--thrp-discarded-color)"],
+                [discarded, tr(discardedLabel), "var(--thrp-discarded-color)"],
                 [unsearched, tr("thrpUnsearched"), "var(--thrp-unsearched-color)"]
             ];
             const details = [];
@@ -403,7 +405,9 @@ function renderCandidateList() {
     candidateList.hidden = !visibleCandidates.length;
     candidateRows.classList.toggle("winrate", !thrpResult && !safe);
     const selected = selectedCandidate();
-    const incomplete = entry => thrpResult.status === ThrPStatus.QueryLimit && entry.completedLayouts < thrpResult.rootEligible;
+    const network = thrpResult?.engine === ThrPEngine.NN;
+    setLocalizedText(candidateRows.firstElementChild.firstElementChild, network ? "networkScore" : "score");
+    const incomplete = entry => !network && thrpResult.status === ThrPStatus.QueryLimit && entry.completedLayouts < thrpResult.rootEligible;
     thrpOpenMoves.clear();
     for (const entry of allCandidates)
         if (entry.move?.kind === ThrPAction.Open && entry.score !== null && !incomplete(entry)) thrpOpenMoves.set(entry.move.cell, entry);
@@ -416,7 +420,8 @@ function renderCandidateList() {
         const label = candidateMoveLabel(entry, state);
         let score, depth;
         if (entry.move) {
-            score = incomplete(entry) ? tr("thrpMoveIncomplete") : formatWeightedScore(entry.score);
+            if (network) score = entry.score === null ? "—" : numberText(entry.score, { maximumFractionDigits: 4 });
+            else score = incomplete(entry) ? tr("thrpMoveIncomplete") : formatWeightedScore(entry.score);
         } else {
             if (!safe) depth = engine === SearchEngine.Anytime ? tr("moveDepth", entry.depth) : tr(detailLabels[engine][0]);
             score = entry.value === null ? "—" : formatPercent(entry.value);
@@ -523,8 +528,8 @@ function updateCell(button, cell, state) {
         label = tr("cellDescription", label, button.title);
     } else if ((isHidden || value === "S") && thrpOpen) {
         className += " analysis-candidate";
-        text = formatWeightedScore(thrpOpen.score, true);
-        if (thrpOpen.completedLayouts === thrpResult.rootEligible) detail = tr("exact");
+        text = thrpResult.engine === ThrPEngine.NN ? thrpOpen.score.toFixed(1) : formatWeightedScore(thrpOpen.score, true);
+        if (thrpResult.engine !== ThrPEngine.NN && thrpOpen.completedLayouts === thrpResult.rootEligible) detail = tr("exact");
     } else if (isHidden && probabilityDisplay.checked && probabilities?.[cell] !== undefined) {
         className += " probability-cell";
         const probability = probabilities[cell];

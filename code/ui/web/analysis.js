@@ -190,7 +190,8 @@ function clearThrPResult() {
 }
 
 function showThrPProgress(progress) {
-    const key = { [ThrPPhase.Enumeration]: "thrpEnumerating", [ThrPPhase.Filtering]: progress.rootAnalyzed ? "thrpRoot" : "thrpRootNodes", [ThrPPhase.Search]: "thrpSearching" }[progress.phase];
+    const key = { [ThrPPhase.Enumeration]: "thrpEnumerating", [ThrPPhase.Filtering]: !progress.minThrPPercent ? "thrpEnumerating" : progress.rootAnalyzed ? "thrpRoot" : "thrpRootNodes",
+        [ThrPPhase.Search]: progress.minThrPPercent ? "thrpSearching" : "thrpCusSearching" }[progress.phase];
     if (key === undefined) throw new UiError("outdatedWasm");
     setMessage(analysisMessage, key, "", progress);
 }
@@ -208,23 +209,11 @@ async function requestThrPAnalysis(fields, details = false) {
     if (operationBusy || (mode === "play" && (playState.lost || playState.won)))
         return;
     if (!fields) return;
-    const candidateLimitInput = document.getElementById("thrp-candidate-limit");
-    const rootMemoryInput = document.getElementById("thrp-root-memory-limit");
-    const domLimitInput = document.getElementById("thrp-dom-limit");
-    const minThrPInput = document.getElementById("thrp-min-percent");
+    const strategy = thrpStrategy.value;
     const scoreTable = document.getElementById("thrp-score-table").value;
-    const minThrPPercent = minThrPInput.valueAsNumber;
-    if (!Number.isInteger(minThrPPercent) || !minThrPInput.validity.valid) {
-        setMessage(analysisMessage, ApiError.ThrPMinPercent, "error");
-        return;
-    }
-    const candidateLimit = candidateLimitInput.valueAsNumber;
-    const rootMemoryMiB = rootMemoryInput.valueAsNumber;
-    const domLimit = domLimitInput.valueAsNumber;
-    if ([candidateLimitInput, rootMemoryInput, domLimitInput].some(input => !Number.isInteger(input.valueAsNumber) || !input.validity.valid)) {
-        setMessage(analysisMessage, "invalidThrPLimits", "error");
-        return;
-    }
+    const limits = {};
+    for (const input of document.querySelectorAll('#settings-thrp input[type="number"][name]'))
+        limits[input.name] = input.valueAsNumber;
     const controller = new AbortController();
     operationBusy = true;
     search.clear();
@@ -239,20 +228,21 @@ async function requestThrPAnalysis(fields, details = false) {
         await search.stopQueue;
         controller.signal.throwIfAborted();
         const result = await requestApi("/api/analyze-thrp/stream",
-            { ...fields, algo: shapeAlgo.value, candidateLimit, rootMemoryMiB, domLimit, minThrPPercent, scoreTable, stopAfterProof: !details },
+            { ...fields, ...limits, algo: shapeAlgo.value, scoreTable, strategy, stopAfterProof: !details },
             { signal: controller.signal, onProgress: showThrPProgress });
         controller.signal.throwIfAborted();
+        if (strategy !== thrpStrategy.value) return;
         if (!Object.values(ThrPStatus).includes(result.status))
             throw new UiError("outdatedWasm");
         if (!Object.values(ThrPEngine).includes(result.engine))
             throw new UiError("outdatedWasm");
         if (!Array.isArray(result.moves) || (result.move && !Object.values(ThrPAction).includes(result.move.kind)))
             throw new UiError("outdatedWasm");
-        if (result.engine === ThrPEngine.JavaSafeEff) {
+        if (result.engine === ThrPEngine.JavaSafeEff || result.engine === ThrPEngine.NN) {
             clearThrPResult();
             thrpResult = result;
             candidateCount = result.candidateCount;
-            setMessage(analysisMessage, "thrpSafeEff");
+            setMessage(analysisMessage, result.engine === ThrPEngine.NN ? (result.move ? "thrpNN" : "thrpNNNoMove") : (result.move ? "thrpSafeEff" : "thrpJavaNoMove"));
             return;
         }
         if (!fields.candidates && (result.status === ThrPStatus.UnsupportedBoard ||
@@ -272,7 +262,7 @@ async function requestThrPAnalysis(fields, details = false) {
             if (result.reason === ThrPReason.Proved) status = "thrpProvedOptimalAtLimit";
             else status = result.move ? "thrpLimitReached" : "thrpLimitNoMove";
         } else if (!result.move)
-            status = result.wins > 0 ? "thrpBoardComplete" : "thrpNoOpening";
+            status = result.wins > 0 ? "thrpBoardComplete" : result.minThrPPercent ? "thrpNoOpening" : "thrpNoMove";
         else {
             status = { [ThrPReason.Proved]: "thrpProvedOptimal", [ThrPReason.Searched]: "thrpBruteforcedOptimal" }[result.reason];
             if (status === undefined) throw new UiError("outdatedWasm");

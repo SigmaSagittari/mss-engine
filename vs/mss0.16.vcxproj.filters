@@ -31,9 +31,6 @@
     <Filter Include="algo\thrp_engine">
       <UniqueIdentifier>{7E4DD203-FE8A-55C6-8784-2E4B772B023F}</UniqueIdentifier>
     </Filter>
-    <Filter Include="algo\thrp_engine\basic">
-      <UniqueIdentifier>{1DCFF220-A3D9-5AF1-AC9A-F82C75F52FF4}</UniqueIdentifier>
-    </Filter>
     <Filter Include="algo\thrp_engine\bruteforce">
       <UniqueIdentifier>{89A064C6-CE68-51D7-AAD0-771918491325}</UniqueIdentifier>
     </Filter>
@@ -48,6 +45,15 @@
     </Filter>
     <Filter Include="algo\thrp_engine\move_proof">
       <UniqueIdentifier>{97EC9669-CAE3-565C-A435-38AAF7F21793}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="algo\thrp_engine\strategy">
+      <UniqueIdentifier>{EFBA4CF6-A588-5DFE-BE9B-D3DDF0188B37}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="algo\thrp_engine\strategy\java_safeeff">
+      <UniqueIdentifier>{63B42F3A-A477-547E-9786-21480115D4BA}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="algo\thrp_engine\strategy\nn">
+      <UniqueIdentifier>{A846AFF7-9D55-52C4-B093-5BDC09D4A986}</UniqueIdentifier>
     </Filter>
     <Filter Include="algo\winrate_engine">
       <UniqueIdentifier>{CCD93B4D-3F8A-4972-9021-600DE3CC2008}</UniqueIdentifier>
@@ -147,9 +153,6 @@
     <ClCompile Include="..\code\algo\probability_engine\structure\structure.cpp">
       <Filter>algo\probability_engine\structure</Filter>
     </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\basic\java_safeeff.cpp">
-      <Filter>algo\thrp_engine\basic</Filter>
-    </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\board.cpp">
       <Filter>algo\thrp_engine</Filter>
     </ClCompile>
@@ -185,6 +188,15 @@
     </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\move_proof\move_proof.cpp">
       <Filter>algo\thrp_engine\move_proof</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\strategy\java_safeeff\java_safeeff.cpp">
+      <Filter>algo\thrp_engine\strategy\java_safeeff</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\strategy\nn\features.cpp">
+      <Filter>algo\thrp_engine\strategy\nn</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\strategy\nn\network.cpp">
+      <Filter>algo\thrp_engine\strategy\nn</Filter>
     </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\thrp.cpp">
       <Filter>algo\thrp_engine</Filter>
@@ -277,9 +289,6 @@
     <ClInclude Include="..\code\algo\probability_engine\structure\structure.h">
       <Filter>algo\probability_engine\structure</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\basic\java_safeeff.h">
-      <Filter>algo\thrp_engine\basic</Filter>
-    </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\board.h">
       <Filter>algo\thrp_engine</Filter>
     </ClInclude>
@@ -318,6 +327,15 @@
     </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\move_proof\move_proof.h">
       <Filter>algo\thrp_engine\move_proof</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\strategy\java_safeeff\java_safeeff.h">
+      <Filter>algo\thrp_engine\strategy\java_safeeff</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\strategy\nn\features.h">
+      <Filter>algo\thrp_engine\strategy\nn</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\strategy\nn\network.h">
+      <Filter>algo\thrp_engine\strategy\nn</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\thrp.h">
       <Filter>algo\thrp_engine</Filter>
@@ -511,6 +529,9 @@
     <None Include="..\code\tools\NN_trainer\train\distill.py">
       <Filter>tools\NN_trainer\train</Filter>
     </None>
+    <None Include="..\code\tools\NN_trainer\train\export_cpp.py">
+      <Filter>tools\NN_trainer\train</Filter>
+    </None>
     <None Include="..\code\tools\NN_trainer\train\export_onnx.py">
       <Filter>tools\NN_trainer\train</Filter>
     </None>
@@ -551,6 +572,9 @@
       <Filter>ui\web</Filter>
     </None>
     <None Include="..\code\ui\web\state.js">
+      <Filter>ui\web</Filter>
+    </None>
+    <None Include="..\code\ui\web\student_keep80.bin">
       <Filter>ui\web</Filter>
     </None>
     <None Include="..\code\ui\web\style.css">

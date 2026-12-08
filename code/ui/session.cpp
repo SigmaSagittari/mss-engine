@@ -487,6 +487,12 @@ std::string Session::analyze(const std::vector<FormField> &fields) {
     return result.str();
 }
 
+#ifdef __EMSCRIPTEN__
+std::string Session::readNetworkWeights() const {
+    return emscripten::val::global("readNetworkWeights")().as<std::string>();
+}
+#endif
+
 std::string Session::analyzeThrP(const std::string &body, const std::function<void(const std::string &)> &publish) {
     const std::vector<FormField> fields = parseForm(body);
     std::string response;
@@ -512,36 +518,33 @@ std::string Session::analyzeThrP(const std::string &body, const std::function<vo
     const std::string mask = formFieldText(fields, "playerFlags");
     if (mask.size() != cells.size() || mask.find_first_not_of("01") != std::string::npos)
         return error(Error::PlayerFlags);
-    int candidateLimit = 10'000'000;
-    int rootMemoryMiB = 2560;
-    int domLimit = 1'000'000;
-    int minThrPPercent = 200;
-    const std::string candidateLimitText = formFieldText(fields, "candidateLimit");
-    const std::string rootMemoryText = formFieldText(fields, "rootMemoryMiB");
-    const std::string domLimitText = formFieldText(fields, "domLimit");
-    const std::string minThrPText = formFieldText(fields, "minThrPPercent");
-    if ((!candidateLimitText.empty() && !parseInteger(candidateLimitText, candidateLimit)) || candidateLimit < 1)
-        return error(Error::ThrPCandidateLimit);
-    if ((!rootMemoryText.empty() && !parseInteger(rootMemoryText, rootMemoryMiB)) || rootMemoryMiB < 1)
-        return error(Error::ThrPRootMemoryLimit);
-    if ((!domLimitText.empty() && !parseInteger(domLimitText, domLimit)) || domLimit < 1)
-        return error(Error::ThrPDomLimit);
-    if ((!minThrPText.empty() && !parseInteger(minThrPText, minThrPPercent)) || minThrPPercent < 1)
+    using ScoreMode = thrp::Scoring::Config::Mode;
+    ThrP::Config config{.beginner = {200, 10'000'000, 2560, 1'000'000}, .cus = {0, 16, 2560, 1'000'000}, .scoring = ScoreMode::Exponential, .moveOnlyIfProved = formFieldText(fields, "stopAfterProof") == "true",
+        .fallback = ThrP::Config::Fallback::NN};
+    const bool beginner = ThrP().isBeginner(rows, cols, mines);
+    ThrP::Config::Takeover &limits = beginner ? config.beginner : config.cus;
+    auto readLimit = [&](const char *key, int &value, int minimum = 1) {
+        const std::string text = formFieldText(fields, key);
+        return text.empty() || (parseInteger(text, value) && value >= minimum);
+    };
+    if (!readLimit(beginner ? "candidateLimit" : "cusCandidateLimit", limits.maxLayouts)) return error(Error::ThrPCandidateLimit);
+    if (!readLimit(beginner ? "rootMemoryMiB" : "cusRootMemoryMiB", limits.rootMemoryMiB)) return error(Error::ThrPRootMemoryLimit);
+    if (!readLimit(beginner ? "minThrPPercent" : "cusMinThrPPercent", limits.minThrPPercent, beginner ? 1 : 0))
         return error(Error::ThrPMinPercent);
+    // 旧客户端只发送两组共用的 domLimit。
+    const bool hasCusDomLimit = !beginner && !formFieldText(fields, "cusDomLimit").empty();
+    if (!readLimit(hasCusDomLimit ? "cusDomLimit" : "domLimit", limits.domLimit)) return error(Error::ThrPDomLimit);
     for (int cell = 0; cell < rows * cols; ++cell)
         if (mask[cell] == '1' && cells[cell] >= '0' && cells[cell] <= '8')
             return error(Error::ThrPFlagOnOpen);
     std::chrono::steady_clock::time_point nextUpdate = std::chrono::steady_clock::now();
-    const unsigned long long frontierBytes = rootMemoryMiB * 1024ULL * 1024;
-    const bool stopAfterProof = formFieldText(fields, "stopAfterProof") == "true";
     const std::string scoreTable = formFieldText(fields, "scoreTable");
-    using ScoreMode = thrp::Scoring::Config::Mode;
-    ScoreMode scoring = ScoreMode::Exponential;
-    if (scoreTable == "goal-eff") scoring = ScoreMode::GoalEff;
-    else if (scoreTable == "ceff" || (scoreTable.empty() && formFieldText(fields, "useCeff") == "true")) scoring = ScoreMode::Ceff;
+    if (scoreTable == "goal-eff") config.scoring = ScoreMode::GoalEff;
+    else if (scoreTable == "ceff" || (scoreTable.empty() && formFieldText(fields, "useCeff") == "true")) config.scoring = ScoreMode::Ceff;
     else if (!scoreTable.empty() && scoreTable != "exponential") return error(Error::ThrPScoreTable);
-    const ThrP::Config config{(unsigned long long)candidateLimit, stopAfterProof,
-        {{minThrPPercent, frontierBytes}, scoring, (unsigned long long)domLimit}, ThrP::Config::Fallback::JavaSafeEff};
+    const std::string strategyName = formFieldText(fields, "strategy");
+    if (!strategyName.empty() && strategyName != "nn" && strategyName != "java") return error(Error::ThrPStrategy);
+    if (strategyName == "java") config.fallback = ThrP::Config::Fallback::JavaSafeEff;
     const probability::ObservedBoard::Result board = decodeBoardCells(rows, cols, mines, cells);
     Analysis *root = analysis_.get();
     if (!root || !root->matches(board, positionConfig)) {
@@ -557,25 +560,32 @@ std::string Session::analyzeThrP(const std::string &body, const std::function<vo
         if (mask[cell] == '1') playerFlags.set(cell);
     Position::State &state = root->checked.state;
     Position::Pool &positions = root->positions;
-    const ThrP::Result analysis = publish ?
-        ThrP().analyze(state, positions, playerFlags, clicks, candidates, config, [&](const ThrP::Progress &progress) {
-            const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
-            if (now < nextUpdate) return;
-            nextUpdate = now + std::chrono::milliseconds(100);
-            std::ostringstream update;
-            update << "{\"progress\":{\"phase\":" << (int)progress.phase
-                   << ",\"candidateCount\":" << progress.legal << ",\"enumerated\":" << progress.rootAnalyzed
-                   << ",\"rootAnalyzed\":" << progress.rootAnalyzed << ",\"rootEligible\":" << progress.rootEligible
-                   << ",\"rootDomCalls\":" << progress.rootDomCalls << ",\"rootNodes\":" << progress.rootNodes
-                   << ",\"searchDomCalls\":" << progress.searchQueries
-                   << ",\"domLimit\":" << domLimit << ",\"minThrPPercent\":" << minThrPPercent << "}}";
-            publish(update.str());
-        }) :
-        ThrP().analyze(state, positions, playerFlags, clicks, candidates, config);
+    auto progressUpdate = [&](const ThrP::Progress &progress) {
+        const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+        if (now < nextUpdate) return;
+        nextUpdate = now + std::chrono::milliseconds(100);
+        std::ostringstream update;
+        update << "{\"progress\":{\"phase\":" << (int)progress.phase
+               << ",\"candidateCount\":" << progress.legal << ",\"enumerated\":" << progress.rootAnalyzed
+               << ",\"rootAnalyzed\":" << progress.rootAnalyzed << ",\"rootEligible\":" << progress.rootEligible
+               << ",\"rootDomCalls\":" << progress.rootDomCalls << ",\"rootNodes\":" << progress.rootNodes
+               << ",\"searchDomCalls\":" << progress.searchQueries
+               << ",\"domLimit\":" << limits.domLimit << ",\"minThrPPercent\":" << limits.minThrPPercent << "}}";
+        publish(update.str());
+    };
+    const ThrP::Result analysis = ThrP().analyze(state, positions, playerFlags, clicks, candidates, config,
+        publish ? std::function<void(const ThrP::Progress &)>(progressUpdate) : nullptr, [&]() -> const thrp::Network::Weights * {
+            if (!networkWeights_.values.size) {
+                const std::string bytes = readNetworkWeights();
+                if (!thrp::Network().load((const unsigned char *)bytes.data(), bytes.size(), networkWeights_)) return nullptr;
+            }
+            return &networkWeights_;
+        });
+    if (analysis.engine == ThrP::Result::Engine::WeightsUnavailable) return error(Error::NetworkWeights);
     std::ostringstream result;
     result << std::setprecision(18) << "{\"ok\":true,\"status\":" << (int)analysis.completion
            << ",\"reason\":" << (int)analysis.reason << ",\"engine\":" << (int)analysis.engine
-           << ",\"minThrPPercent\":" << minThrPPercent;
+           << ",\"minThrPPercent\":" << limits.minThrPPercent;
     if (analysis.completion == ThrP::Result::Completion::UnsupportedBoard) result << ",\"candidateCount\":" << candidateCountJson(analysis.legal);
     else if (analysis.completion != ThrP::Result::Completion::ProofOnly) result << ",\"candidateCount\":" << analysis.legal;
     const bool scored = analysis.completion == ThrP::Result::Completion::Exact || analysis.completion == ThrP::Result::Completion::QueryLimit;
@@ -629,7 +639,7 @@ std::string Session::analyzeThrP(const std::string &body, const std::function<vo
             result << "]}";
         }
     } writer{result, strategy, rows, cols};
-    if (scored) {
+    if (scored && analysis.engine != ThrP::Result::Engine::NN) {
         const thrp::Strategy::Result::Evaluation noMove{thrp::Move{}};
         const thrp::Strategy::Result::Evaluation &best = strategy.evaluations.size ? strategy.evaluations[0] : noMove;
         result << ",\"rootEligible\":" << strategy.eligible << ",\"wins\":" << best.won
@@ -643,6 +653,19 @@ std::string Session::analyzeThrP(const std::string &body, const std::function<vo
     result << ",\"move\":";
     writer.move(analysis.move());
     result << ",\"moves\":[";
+    if (analysis.engine == ThrP::Result::Engine::NN) {
+        for (int i = 0; i < (int)analysis.networkMoves.size; ++i) {
+            const thrp::Network::Candidate &entry = analysis.networkMoves[i];
+            if (i) result << ',';
+            result << "{\"move\":";
+            writer.move(entry.move);
+            result << ",\"score\":";
+            writer.score(entry.score);
+            result << '}';
+        }
+        result << "]}";
+        return result.str();
+    }
     bool firstMove = true;
     for (int i = 0; i < (int)strategy.evaluations.size; ++i) {
         const thrp::Strategy::Result::Evaluation &entry = strategy.evaluations[i];
