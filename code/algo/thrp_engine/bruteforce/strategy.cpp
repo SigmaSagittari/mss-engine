@@ -91,6 +91,7 @@ template <int Words> struct Strategy::Workspace {
 
         struct Rewards {
             // 危险：solve 只填实际出现的 3BV 行，评分按雷图的 3BV 读取。另为全盘安全格数写入点击上限。
+            bool keepZeroPointWins;
             int offsets[Words * 64 + 1];
             int limits[Words * 64 + 1];
             vector<Score> values;
@@ -528,20 +529,26 @@ struct Strategy::Search {
             if (!anyConflict) conflicts.size = 0;
             findRegions();
         }
-        rewards.limits[safe] = 100 * safe / scoring.minThrPPercent;
+        // 存活路径上每个安全格只揭一次，双击新插的旗都是已证雷，只可能再拔根部带入的旗。
+        const int pathLimit = spent + cells - root.revealed.popcount() + root.flags.popcount();
+        auto clickLimit = [&](int bv) {
+            return scoring.minThrPPercent ? 100 * bv / scoring.minThrPPercent : pathLimit;
+        };
+        rewards.keepZeroPointWins = !scoring.minThrPPercent && scoring.mode == Scoring::Config::Mode::Ceff;
+        rewards.limits[safe] = clickLimit(safe);
         int entries = 0;
         for (int bv = 0; bv <= safe; ++bv) {
             if (!used[bv]) continue;
-            rewards.offsets[bv] = entries;
-            rewards.limits[bv] = 100 * bv / scoring.minThrPPercent;
-            entries += rewards.limits[bv] + 1;
+            rewards.offsets[bv] = entries - spent;
+            rewards.limits[bv] = clickLimit(bv);
+            entries += rewards.limits[bv] - spent + 1;
         }
         rewards.values.resize(entries);
         Scoring scorer;
         for (int bv = 0; bv <= safe; ++bv) {
             if (!used[bv]) continue;
             const int offset = rewards.offsets[bv];
-            for (int t = 0; t <= rewards.limits[bv]; ++t) {
+            for (int t = spent; t <= rewards.limits[bv]; ++t) {
                 const Scoring::Score value = scorer.score(bv, t, geometry.board.rows, geometry.board.cols, geometry.board.mines, scoring);
                 Score &entry = rewards.values[offset + t];
                 if constexpr (!std::is_floating_point_v<Score>) entry = value;
@@ -760,6 +767,7 @@ struct Strategy::Search {
             if (a.goals != b.goals) return a.goals > b.goals;
             return a.points > b.points + 32 * eps * std::max(aw, bw) * std::max(a.points, b.points);
         } else {
+            if (rewards.keepZeroPointWins && !bw && aw && a == b) return true;
             if (a == (long double)aw && b == (long double)bw) return aw > bw;
             return a > b + 32 * eps * std::max(aw, bw) * std::max(a, b);
         }
@@ -894,7 +902,7 @@ struct Strategy::Search {
                         }
                     }
                     const Score upper = score(id, minimum);
-                    if (upper == Score{}) continue;
+                    if (upper == Score{} && !rewards.keepZeroPointWins) continue;
                     candidate.clickLowerBound = minimum;
                     candidates.push_back(branch.possible, candidate);
                     ids.mix(id);
@@ -968,7 +976,7 @@ struct Strategy::Search {
         const Score beforeBranch = branch.upper;
         const Score difference = tightened - score(entry.id, entry.clickLowerBound);
         entry.clickLowerBound = total;
-        action.possibleWins -= tightened == Score{};
+        action.possibleWins -= tightened == Score{} && !rewards.keepZeroPointWins;
         Score change = difference;
         if (conflicts.size && branch.possible.count > 1) {
             branch.upper = compatibleUpper({candidates.data.data + branch.possible.offset, (int)branch.possible.count});
@@ -990,7 +998,7 @@ struct Strategy::Search {
             action.singleEstimate += group.single;
             action.largestBranch = std::max(action.largestBranch, group.upper);
         }
-        if (action.precise()) for (Branch &group : branches.span(action.branches)) {
+        if (action.precise() && !rewards.keepZeroPointWins) for (Branch &group : branches.span(action.branches)) {
             int kept = 0;
             for (Candidate value : candidates.span(group.possible))
                 if (score(value.id, value.clickLowerBound) != Score{}) candidates.data[group.possible.offset + kept++] = value;

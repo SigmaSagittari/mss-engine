@@ -32,7 +32,7 @@ def build(code, output):
     sources = sorted(source for folder in ("algo", "core", "game") for source in (code / folder).rglob("*.cpp"))
     sources += [code / "ui" / f"{name}.cpp" for name in ("session", "ui")]
     subprocess.run(
-        [compiler, "-std=c++20", "-O3", f"-ffile-prefix-map={code}=code", f"-I{code}",
+        [compiler, "-std=c++20", "-O3", "-msimd128", f"-ffile-prefix-map={code}=code", f"-I{code}",
          *map(str, sources), "--bind",
          "-sMODULARIZE=1", "-sEXPORT_NAME=createMssEngine", "-sENVIRONMENT=worker,node", "-sPRINTF_LONG_DOUBLE=1",
          "-sALLOW_MEMORY_GROWTH=1", "-sMAXIMUM_MEMORY=4GB", "-sSTACK_SIZE=4194304", "-o", "mss_engine.js"],

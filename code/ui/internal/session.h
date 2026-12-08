@@ -11,6 +11,7 @@
 #include <thread>
 #endif
 
+#include "algo/thrp_engine/strategy/nn/network.h"
 #include "game/game.h"
 #include "ui/ui.h"
 
@@ -54,8 +55,10 @@ struct Session {
         HttpMethod = 32, // 原生 HTTP 接口收到 POST 以外的请求方法。
         RequestOrigin = 33, // 请求来源与原生服务地址不符，或会话令牌有误。
         ThrPRootMemoryLimit = 35, // 若传入根筛前沿表内存上限（MiB），须为正整数。
-        ThrPMinPercent = 36, // 若传入最低 ThrP 百分比，须为正整数。
-        ThrPScoreTable = 37 // ThrP 评分表选项无效。
+        ThrPMinPercent = 36, // 最低 ThrP 须为整数，初级至少为 1，CUS 至少为 0。
+        ThrPScoreTable = 37, // ThrP 评分表选项无效。
+        NetworkWeights = 38, // 无法读取中局策略权重。
+        ThrPStrategy = 39 // 中局策略选项无效。
     };
 
     Session();
@@ -146,6 +149,8 @@ struct Session {
     // 普通分析由请求串行访问，前端引用最近一次普通分析的 id。
     std::unique_ptr<Analysis> analysis_;
     std::unique_ptr<Analysis> thrpAnalysis_; // ThrP 先算的盘面，随后可由同盘的普通分析接管。
+    thrp::Network::Weights networkWeights_;
+    std::string readNetworkWeights() const;
     int nextAnalysis_;
     bool stopped_;
     std::string token_;

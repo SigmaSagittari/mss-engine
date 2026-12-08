@@ -1,7 +1,7 @@
 #pragma once
 
 #include "policy.h"
-#include "algo/thrp_engine/move.h"
+#include "algo/thrp_engine/strategy/nn/features.h"
 #include "core/datastructure/vector.h"
 
 namespace mss::nn_trainer {
@@ -20,18 +20,7 @@ struct InferReservoir {
             : backend(backend), device(device), batchSize(batchSize), maxPending(maxPending), trtCache(trtCache) {}
     };
 
-    struct Input {
-        struct Features {
-            float scalars[9];
-            unsigned char revealMask; // 位序与招法格的 Board::Neighbors 一致。
-        };
-
-        // 危险：复用时不先清零。提交前须写满 20 个平面及所有有效特征字段。
-        float planes[20][16][16];
-        vector<Features> features; // 与提交的单开和双击候选同序。
-        // 精确的 0/1 存活标记，双网启用 tau 加分时与候选等长同序。单网推理可留空。
-        vector<unsigned char> alive;
-    };
+    using Input = thrp::NetworkFeatures::Input;
 
     // 拥有一个策略的模型及共享推理缓冲。构造时读取策略和配置，之后调用方可释放这两个输入。
     struct Pool {

@@ -12,7 +12,7 @@ namespace mss::thrp {
 // 枚举合法雷图并按最少余击筛出可达到目标 ThrP 的雷图。
 struct LayoutFilter {
     struct Config {
-        int minThrPPercent; // 达标门槛，正整数百分数。
+        int minThrPPercent; // 达标门槛，百分数；为零时保留全部合法摆法。
         unsigned long long jointMemoryBytes; // 联合筛选的内存字节上限；为零时逐盘筛选。
     };
 

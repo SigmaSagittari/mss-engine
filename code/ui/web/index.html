@@ -297,14 +297,33 @@
                             <option value="ceff" data-i18n="thrpScoreCeff"></option>
                             <option value="goal-eff" data-i18n="thrpScoreGoalEff"></option>
                         </select></label>
-                        <label class="settings-row"><span data-i18n="thrpMinPercent"></span><input id="thrp-min-percent" type="number" min="1" max="2147483647" step="1" value="200"></label>
                         <p class="settings-caption" id="thrp-goal-eff-hint" data-i18n="thrpGoalEffTip"></p>
                     </section>
                     <section class="settings-group">
-                        <h3 data-i18n="thrpSearchLimits"></h3>
-                        <label class="settings-row"><span data-i18n="thrpCandidateLimit"></span><input id="thrp-candidate-limit" type="number" min="1" max="2147483647" step="1" value="10000000"></label>
-                        <label class="settings-row"><span data-i18n="thrpRootMemoryLimit"></span><input id="thrp-root-memory-limit" type="number" min="1" max="2147483647" step="1" value="2560"></label>
-                        <label class="settings-row"><span data-i18n="thrpDomLimit"></span><input id="thrp-dom-limit" type="number" min="1" max="2147483647" step="1" value="1000000"></label>
+                        <label class="settings-row"><span data-i18n="thrpStrategy"></span><select id="thrp-strategy" aria-describedby="thrp-nn-hint">
+                            <option value="nn" selected>NN</option>
+                            <option value="java">JavaSafeEff</option>
+                        </select></label>
+                        <p class="settings-caption" id="thrp-nn-hint" data-i18n="thrpNNHint"></p>
+                    </section>
+                    <section class="settings-group">
+                        <h3 data-i18n="thrpBeginnerTakeover"></h3>
+                        <div class="settings-stack">
+                            <label class="settings-row"><span data-i18n="thrpMinPercent"></span><input id="thrp-min-percent" name="minThrPPercent" type="number" min="1" max="2147483647" step="1" value="200"></label>
+                            <label class="settings-row"><span data-i18n="thrpCandidateLimit"></span><input id="thrp-candidate-limit" name="candidateLimit" type="number" min="1" max="2147483647" step="1" value="10000000"></label>
+                            <label class="settings-row"><span data-i18n="thrpRootMemoryLimit"></span><input id="thrp-root-memory-limit" name="rootMemoryMiB" type="number" min="1" max="2147483647" step="1" value="2560"></label>
+                            <label class="settings-row"><span data-i18n="thrpDomLimit"></span><input id="thrp-dom-limit" name="domLimit" type="number" min="1" max="2147483647" step="1" value="1000000"></label>
+                        </div>
+                    </section>
+                    <section class="settings-group">
+                        <h3 data-i18n="thrpCusTakeover"></h3>
+                        <div class="settings-stack">
+                            <label class="settings-row"><span data-i18n="thrpMinPercent"></span><input id="thrp-cus-min-percent" name="cusMinThrPPercent" type="number" min="0" max="2147483647" step="1" value="0"></label>
+                            <label class="settings-row"><span data-i18n="thrpCandidateLimit"></span><input id="thrp-cus-candidate-limit" name="cusCandidateLimit" type="number" min="1" max="2147483647" step="1" value="16"></label>
+                            <label class="settings-row"><span data-i18n="thrpRootMemoryLimit"></span><input id="thrp-cus-root-memory-limit" name="cusRootMemoryMiB" type="number" min="1" max="2147483647" step="1" value="2560"></label>
+                            <label class="settings-row"><span data-i18n="thrpDomLimit"></span><input id="thrp-cus-dom-limit" name="cusDomLimit" type="number" min="1" max="2147483647" step="1" value="1000000"></label>
+                        </div>
+                        <p class="settings-caption" data-i18n="thrpCusRule"></p>
                     </section>
                 </section>
                 <section id="settings-display" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-display">

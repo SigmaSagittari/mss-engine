@@ -91,7 +91,6 @@
     <ClCompile Include="..\code\algo\probability_engine\shape_solver\graph_solver\graph_step.cpp" />
     <ClCompile Include="..\code\algo\probability_engine\shape_solver\shape_solver.cpp" />
     <ClCompile Include="..\code\algo\probability_engine\structure\structure.cpp" />
-    <ClCompile Include="..\code\algo\thrp_engine\basic\java_safeeff.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\board.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\bruteforce\click_plans.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\bruteforce\layout_filter\joint_filter.cpp" />
@@ -104,6 +103,9 @@
     <ClCompile Include="..\code\algo\thrp_engine\move_proof\isolated_island.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\move_proof\local_check.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\move_proof\move_proof.cpp" />
+    <ClCompile Include="..\code\algo\thrp_engine\strategy\java_safeeff\java_safeeff.cpp" />
+    <ClCompile Include="..\code\algo\thrp_engine\strategy\nn\features.cpp" />
+    <ClCompile Include="..\code\algo\thrp_engine\strategy\nn\network.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\thrp.cpp" />
     <ClCompile Include="..\code\algo\winrate_engine\bruteforce\bruteforce.cpp" />
     <ClCompile Include="..\code\algo\winrate_engine\bruteforce\bruteforce_multimask.cpp" />
@@ -137,7 +139,6 @@
     <ClInclude Include="..\code\algo\probability_engine\shape_solver\shape_solver_config.h" />
     <ClInclude Include="..\code\algo\probability_engine\shape_solver\shape_solver_type.h" />
     <ClInclude Include="..\code\algo\probability_engine\structure\structure.h" />
-    <ClInclude Include="..\code\algo\thrp_engine\basic\java_safeeff.h" />
     <ClInclude Include="..\code\algo\thrp_engine\board.h" />
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\click_plans.h" />
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\layout_filter\joint_filter.h" />
@@ -151,6 +152,9 @@
     <ClInclude Include="..\code\algo\thrp_engine\move_proof\isolated_island.h" />
     <ClInclude Include="..\code\algo\thrp_engine\move_proof\local_check.h" />
     <ClInclude Include="..\code\algo\thrp_engine\move_proof\move_proof.h" />
+    <ClInclude Include="..\code\algo\thrp_engine\strategy\java_safeeff\java_safeeff.h" />
+    <ClInclude Include="..\code\algo\thrp_engine\strategy\nn\features.h" />
+    <ClInclude Include="..\code\algo\thrp_engine\strategy\nn\network.h" />
     <ClInclude Include="..\code\algo\thrp_engine\thrp.h" />
     <ClInclude Include="..\code\algo\winrate_engine\bruteforce\bruteforce.h" />
     <ClInclude Include="..\code\algo\winrate_engine\bruteforce\bruteforce_multimask.h" />
@@ -217,6 +221,7 @@
     <None Include="..\code\tools\NN_trainer\README.md" />
     <None Include="..\code\tools\NN_trainer\sampler.cpp" />
     <None Include="..\code\tools\NN_trainer\train\distill.py" />
+    <None Include="..\code\tools\NN_trainer\train\export_cpp.py" />
     <None Include="..\code\tools\NN_trainer\train\export_onnx.py" />
     <None Include="..\code\tools\NN_trainer\train\model.py" />
     <None Include="..\code\tools\NN_trainer\train\read_shards.py" />
@@ -231,6 +236,7 @@
     <None Include="..\code\ui\web\main.js" />
     <None Include="..\code\ui\web\solver_worker.js" />
     <None Include="..\code\ui\web\state.js" />
+    <None Include="..\code\ui\web\student_keep80.bin" />
     <None Include="..\code\ui\web\style.css" />
     <None Include="..\code\ui\web\view.js" />
     <None Include="..\code\ui\web\wasm.js" />

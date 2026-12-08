@@ -149,6 +149,10 @@ std::filesystem::path assetDirectory() {
     return std::filesystem::exists(deployed / L"index.html") ? deployed : directory / L"../../code/ui/web";
 }
 
+std::string Session::readNetworkWeights() const {
+    return readAsset(assetDirectory() / "student_keep80.bin");
+}
+
 HttpServer::HttpServer(Session &session) : session_(session) {}
 
 void HttpServer::run(bool openBrowser) {

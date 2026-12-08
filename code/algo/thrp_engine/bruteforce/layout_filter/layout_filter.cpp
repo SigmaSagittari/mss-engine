@@ -122,7 +122,7 @@ template <int Words>
 void LayoutFilter::Enumeration<Words>::evaluate(const Cells<Words> &mines) {
     ++examined;
     const int bv = threeBV(mines);
-    const int budget = 100 * bv / percent - spent;
+    const int budget = percent ? 100 * bv / percent - spent : 2 * geometry.board.cells;
     if (budget >= 0) {
         const ThrPDom::Result dom = ThrPDom().minimum(geometry.board, mines, boardState, budget);
         result.domCalls += dom.checkedExactly();
@@ -191,13 +191,13 @@ void LayoutFilter::select(const probability::ObservedBoard::Result &board, const
     const int rows = board.cells.rows(), cols = board.cells.cols();
     vector<Layout<Words>> &matches = result.layouts;
     matches.size = result.domCalls = result.nodes = 0;
-    if (spent > 100 * (rows * cols - board.totalMines) / config.minThrPPercent) return;
+    if (config.minThrPPercent && spent > 100 * (rows * cols - board.totalMines) / config.minThrPPercent) return;
 
     const Board::Geometry<Words> geometry(rows, cols, board.totalMines);
     BoardState<Words> boardState{};
     flags.forEachSetBit([&](int cell) { boardState.flags.set(cell); });
     const Constraints<Words> constraints = buildConstraints(geometry, board, basic, boardState.revealed);
-    if (config.jointMemoryBytes) {
+    if (config.minThrPPercent && config.jointMemoryBytes) {
         std::function<void(const unsigned long long &)> notifyNodes;
         if (progress) notifyNodes = [&](const unsigned long long &nodes) { progress({0, 0, 0, nodes}); };
         const JointFilter::Result joint = JointFilter().select(geometry, boardState, spent, constraints, config, matches, notifyNodes);
