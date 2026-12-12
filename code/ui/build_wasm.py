@@ -50,17 +50,21 @@ createMssEngine({ wasmBinary: fs.readFileSync("mss_engine.wasm") }).then((engine
     const session = new engine.Session();
     const html = session.index(fs.readFileSync("index.html", "utf8"));
     session.delete();
-    fs.writeFileSync("index.html", html.replace('<script src="state.js"', '<script src="wasm.js" defer></script>\n    <script src="state.js"'));
+    fs.writeFileSync("index.html", html.replace('<base href="/">', '<base href="./">').replace('<script src="state.js"', '<script src="wasm.js" defer></script>\n    <script src="state.js"'));
 }).catch((error) => { console.error(error); process.exitCode = 1; });
 """],
         cwd=output, check=True, timeout=30,
     )
+    html = (output / "index.html").read_text(encoding="utf-8")
+    for name in ("efficiency", "winrate"):
+        (output / name).mkdir(exist_ok=True)
+        (output / name / "index.html").write_text(html.replace('<base href="./">', '<base href="../">'), encoding="utf-8")
     (output / ".nojekyll").touch()
     print(output)
 
 
 def publish(repository, output, checkout):
-    files = sorted(output.iterdir())
+    files = sorted(file for file in output.rglob("*") if file.is_file())
     local_path = re.compile(rb"(?i)[a-z]:[\\/]+users[\\/]+")
     for file in files:
         if local_path.search(file.read_bytes()):
@@ -74,8 +78,10 @@ def publish(repository, output, checkout):
     if not email.endswith("@users.noreply.github.com"):
         raise SystemExit("gh-pages 最新提交未使用 GitHub noreply 邮箱。")
     for file in files:
-        shutil.copyfile(file, checkout / file.name)
-    git(checkout, "add", "--", *(file.name for file in files))
+        target = checkout / file.relative_to(output)
+        target.parent.mkdir(exist_ok=True, parents=True)
+        shutil.copyfile(file, target)
+    git(checkout, "add", "--", *(str(file.relative_to(output)) for file in files))
     if not git(checkout, "status", "--porcelain"):
         print("网页发布文件相同，gh-pages 已是最新版。")
         return

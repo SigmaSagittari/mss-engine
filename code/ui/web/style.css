@@ -26,7 +26,7 @@ button:not(.cell), select, input:not([type=radio], [type=checkbox]), textarea {
     font-size: 14px;
 }
 button:not(.cell) { cursor: pointer; }
-button:not(.cell):enabled:hover { border-color: #93acd2; background: var(--tint); }
+button:not(.cell, .help-icon):enabled:hover { border-color: #93acd2; background: var(--tint); }
 button:not(.cell):enabled:active { background: #e1eaf7; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button.primary:enabled:hover { background: #3267cc; }
@@ -46,8 +46,10 @@ input { accent-color: var(--accent); }
 }
 .topbar > .actions { margin-inline-start: auto; justify-content: flex-end; }
 .solver-controls { display: flex; }
-#analysis-goal { border-start-end-radius: 0; border-end-end-radius: 0; border-inline-end: 0; }
-#analysis-goal + button { border-start-start-radius: 0; border-end-start-radius: 0; }
+#environment { margin-inline-start: 6px; font-weight: 600; color: #235ba4; background-color: #e19e3d; border-color: #cfdef4; }
+#environment:has(option[value="winrate"]:checked) { color: #176555; background-color: #e6e6e6; border-color: #c3e6db; }
+#environment:disabled { opacity: .7; transition: opacity .1s .16s; }
+#environment option { background-color: #fff; color: var(--ink); }
 .solver-controls :focus-visible { z-index: 1; }
 .brand { display: flex; align-items: baseline; gap: 6px; font-size: 24px; line-height: 1; font-weight: 700; letter-spacing: -.06em; }
 .brand span { color: #748199; font-size: 12px; letter-spacing: 0; font-weight: 500; }
@@ -320,17 +322,10 @@ body.review-drag .review-drop, body.review-drag main .game-area { outline: 2px d
 #review-message:not(:empty) { margin-top: 6px; }
 #board-meta { overflow-wrap: anywhere; }
 
-#review-legend { position: relative; }
 #review-legend > span { white-space: nowrap; }
-#review-legend button {
-    min-height: 0; width: 15px; height: 15px; padding: 0; margin-left: 4px;
-    border: 1px solid currentColor; border-radius: 50%; color: var(--muted);
-    font: 650 11px/13px "Segoe UI", sans-serif; vertical-align: 1px; cursor: help;
-}
-#review-legend button:is(:hover, :focus) { color: var(--accent); background: var(--tint); }
-#review-legend button:is(:hover, :focus)::after {
-    content: attr(aria-label); position: absolute; z-index: 5; bottom: calc(100% + 40px); right: 0;
-    width: max-content; max-width: 100%; padding: 8px 12px; border-radius: 6px; white-space: normal;
-    background: var(--ink); color: white; font: 400 13px/1.5 "Segoe UI", sans-serif;
-    text-align: left; pointer-events: none;
+button.help-icon {
+    display: inline-grid; place-items: center; vertical-align: middle;
+    width: 12px; height: 12px; min-height: 0; padding: 0; margin-inline-start: 4px;
+    border: 1px solid currentColor; border-radius: 50%; color: #9ca3af; background: transparent;
+    font: bold 10px/1 Arial, sans-serif; cursor: help;
 }

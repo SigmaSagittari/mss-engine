@@ -241,20 +241,15 @@ function chord(cell) {
     const around = neighbors(cell, playState);
     const { playerFlags } = playState;
     const flagCount = around.filter((next) => playerFlags.has(next)).length;
-    if (flagCount !== number)
-        return;
-    const targets = around.filter((next) => playState.cells[next] === "?" && !playerFlags.has(next));
-    if (targets.length === 0)
-        return;
+    if (flagCount !== number) return;
+    const targets = around.filter(next => playState.cells[next] === "?" && !playerFlags.has(next));
+    if (!targets.length) return;
     clearThrPResult();
     recordPlayMove(ThrPAction.Chord, cell);
     playState = { ...playState, clicks: playState.clicks + 1 };
     for (const target of targets) {
-        if (playState.cells[target] !== "?" || playerFlags.has(target))
-            continue;
-        revealLocally(target);
-        if (playState.lost || playState.won)
-            break;
+        if (playState.cells[target] === "?" && !playerFlags.has(target)) revealLocally(target);
+        if (playState.lost || playState.won) break;
     }
     finishPlayMove();
 }
@@ -271,17 +266,12 @@ function activatePlayCell(cell) {
 function toggleFlag(cell) {
     clearThrPResult();
     const state = activeState();
-    if (mode === "play")
+    if (mode === "play") {
         state.startedAt ??= performance.now();
-    const { playerFlags } = state;
-    if (mode === "play") recordPlayMove(ThrPAction.Unflag, cell);
-    const wasFlagged = playerFlags.has(cell);
-    if (wasFlagged)
-        playerFlags.delete(cell);
-    else
-        playerFlags.add(cell);
-    if (state.clicks !== null)
-        ++state.clicks;
+        recordPlayMove(ThrPAction.Unflag, cell);
+    }
+    if (!state.playerFlags.delete(cell)) state.playerFlags.add(cell);
+    if (state.clicks !== null) ++state.clicks;
     render();
 }
 
@@ -295,15 +285,7 @@ function startNewGame(rows, cols, mines, seed = null, generated = null) {
 }
 
 function openPlay(initialProbability) {
-    clearThrPResult();
-    boardPresses.clear();
-    if (mode === "reviewer") reviewer.leave();
-    mode = "play";
-    hoveredCell = -1;
-    scheduleProbabilityUpdate();
-    if (initialProbability !== undefined && probabilityPending)
-        probabilities = Array(playState.cells.length).fill(initialProbability);
-    render();
+    openBoard("play", initialProbability);
     if (playState.won || playState.lost) showPlayResult();
     else setMessage(boardMessage, "");
 }

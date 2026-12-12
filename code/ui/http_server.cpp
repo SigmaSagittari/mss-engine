@@ -228,16 +228,21 @@ void HttpServer::run(bool openBrowser) {
             closesocket(client);
             continue;
         }
+        const bool isPage = request.path == "/" || request.path == "/efficiency/" || request.path == "/winrate/";
         if (request.host != host) {
             sendResponse(client, 403, "text/plain; charset=utf-8", "Forbidden");
-        } else if (request.path == "/" || request.path == "/i18n.js" || request.path == "/state.js" || request.path == "/api.js" || request.path == "/game.js" || request.path == "/view.js" || request.path == "/analysis.js" || request.path == "/anytime_search.js" || request.path == "/main.js" || request.path == "/znt.js" || request.path == "/znt_data.js" || request.path == "/style.css") {
+        } else if (isPage || request.path == "/style.css" || request.path == "/i18n.js" || request.path == "/state.js" ||
+                   request.path == "/api.js" || request.path == "/game.js" || request.path == "/view.js" ||
+                   request.path == "/board.js" || request.path == "/candidates.js" || request.path == "/results.js" ||
+                   request.path == "/analysis.js" || request.path == "/anytime_search.js" || request.path == "/znt.js" ||
+                   request.path == "/znt_data.js" || request.path == "/settings.js" || request.path == "/reviewer.js" || request.path == "/main.js") {
             if (request.method != "GET") {
                 sendResponse(client, 405, "text/plain; charset=utf-8", "Method Not Allowed");
             } else {
-                const std::string assetName = request.path == "/" ? "index.html" : request.path.substr(1);
+                const std::string assetName = isPage ? "index.html" : request.path.substr(1);
                 std::string content = readAsset(assets / assetName);
-                if (request.path == "/" && !content.empty()) content = session_.index(content);
-                const std::string contentType = request.path == "/" ? "text/html; charset=utf-8" : request.path == "/style.css" ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8";
+                if (isPage && !content.empty()) content = session_.index(content);
+                const std::string contentType = isPage ? "text/html; charset=utf-8" : request.path == "/style.css" ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8";
                 sendResponse(client, content.empty() ? 404 : 200, contentType, content);
             }
         } else if (request.path.rfind("/api/", 0) == 0) {

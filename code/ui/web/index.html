@@ -5,16 +5,22 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="mss-token" content="__MSS_TOKEN__">
     <title>mss__MSS_VERSION__</title>
+    <base href="/">
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
     <header class="topbar">
-        <div class="brand">mss<span>__MSS_VERSION__</span></div>
+        <div class="brand">mss<span>__MSS_VERSION__</span>
+            <select id="environment" data-i18n-aria-label="analysisGoal">
+                <option value="efficiency" data-i18n="efficiency"></option>
+                <option value="winrate" data-i18n="winrate"></option>
+            </select>
+        </div>
         <fieldset class="mode-tabs">
             <legend class="sr-only" data-i18n="workspace"></legend>
             <input id="play-mode" type="radio" name="workspace" checked><label for="play-mode" data-i18n="play"></label>
             <input id="analysis-mode" type="radio" name="workspace"><label for="analysis-mode" data-i18n="analysis"></label>
-            <input id="review-mode" type="radio" name="workspace"><label for="review-mode" data-i18n="reviewer"></label>
+            <input id="review-mode" type="radio" name="workspace"><label data-efficiency-only for="review-mode" data-i18n="reviewer"></label>
         </fieldset>
         <div class="actions">
             <button id="review-replace" data-i18n="reviewReplace" hidden></button>
@@ -22,10 +28,6 @@
             <input type="file" id="review-file"  hidden>
             <button id="play-until-no-safe" data-i18n="openSafe"></button>
             <div class="solver-controls">
-                <select id="analysis-goal" data-i18n-aria-label="analysisGoal">
-                    <option value="thrp" selected>ThrP</option>
-                    <option value="winrate" data-i18n="winrate"></option>
-                </select>
                 <button id="analysis-button" data-i18n="startAnalysis"></button>
             </div>
             <button id="new-game" class="primary" aria-haspopup="dialog" data-i18n="newGame"></button>
@@ -185,7 +187,7 @@
                     <label><span data-i18n="cols"></span><input id="cols" type="number" min="1" max="100" required value="30"></label>
                     <label><span data-i18n="mines"></span><input id="mines" type="number" min="0" required value="99"></label>
                 </fieldset>
-                <div class="settings-group">
+                <div class="settings-group" data-efficiency-only>
                     <div class="settings-row eff-settings">
                         <label for="eff-znt" data-i18n="minimumZnt"></label>
                         <input id="eff-znt" class="eff-inactive" type="number" min="0" step="any" placeholder="160">
@@ -278,9 +280,9 @@
             <legend class="settings-legend" data-i18n="settingsOptions"></legend>
             <div class="settings-tabs">
                 <input class="settings-category-radio" id="settings-category-winrate" type="radio" name="settings-category" value="winrate" checked>
-                <label class="settings-tab" id="settings-tab-winrate" for="settings-category-winrate" data-i18n="winrateSolver"></label>
+                <label class="settings-tab" id="settings-tab-winrate" for="settings-category-winrate"></label>
                 <input class="settings-category-radio" id="settings-category-thrp" type="radio" name="settings-category" value="thrp">
-                <label class="settings-tab" id="settings-tab-thrp" for="settings-category-thrp" data-i18n="thrpSolver"></label>
+                <label class="settings-tab" data-efficiency-only id="settings-tab-thrp" for="settings-category-thrp" data-i18n="thrpSolver"></label>
                 <input class="settings-category-radio" id="settings-category-display" type="radio" name="settings-category" value="display">
                 <label class="settings-tab" id="settings-tab-display" for="settings-category-display" data-i18n="display"></label>
                 <input class="settings-category-radio" id="settings-category-interaction" type="radio" name="settings-category" value="interaction">
@@ -313,14 +315,11 @@
                     </section>
                     <section class="settings-group">
                         <h3 data-i18n="fiftyFiftyRisk"></h3>
-                        <label class="settings-row"><span data-i18n="templateCount"></span><input id="template-prefix" type="number" min="1" max="__MSS_TEMPLATE_COUNT__" value="__MSS_TEMPLATE_PREFIX__" aria-describedby="template-prefix-hint"></label>
-                        <p class="settings-caption" id="template-prefix-hint" data-i18n="templateTip"></p>
-                        <label class="settings-row"><span data-i18n="riskEventLimit"></span><input id="ltr-event-limit" type="number" min="1" max="2147483647" step="1" value="__MSS_LTR_EVENT_LIMIT__" aria-describedby="ltr-event-limit-hint"></label>
-                        <p class="settings-caption" id="ltr-event-limit-hint" data-i18n="riskEventTip"></p>
+                        <label class="settings-row"><span data-i18n="templatePrefix"></span><input id="template-prefix" type="number" min="1" max="__MSS_TEMPLATE_COUNT__" value="__MSS_TEMPLATE_PREFIX__"></label>
+                        <label class="settings-row"><span data-i18n="riskEventLimit"></span><input id="ltr-event-limit" type="number" min="1" max="2147483647" step="1" value="__MSS_LTR_EVENT_LIMIT__"></label>
                     </section>
                     <section class="settings-group">
-                        <label class="settings-row"><span data-i18n="probabilitySolver"></span><select id="shape-algo" aria-describedby="shape-algo-hint"><option value="auto" selected>auto</option><option value="autoSA">autoSA</option></select></label>
-                        <p class="settings-caption" id="shape-algo-hint" data-i18n="solverOrderTip"></p>
+                        <div class="settings-row"><span><label for="shape-algo" data-i18n="shapeSolver"></label><button type="button" class="help-icon" data-i18n-title="solverOrderTip" data-i18n-aria-label="solverOrderTip">?</button></span><select id="shape-algo"><option value="auto" selected>auto</option><option value="autoSA">autoSA</option></select></div>
                     </section>
                 </section>
                 <section id="settings-thrp" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-thrp">
@@ -401,10 +400,15 @@
     <script src="api.js" defer></script>
     <script src="game.js" defer></script>
     <script src="view.js" defer></script>
+    <script src="results.js" defer></script>
+    <script src="candidates.js" defer></script>
+    <script src="board.js" defer></script>
     <script src="analysis.js" defer></script>
     <script src="anytime_search.js" defer></script>
     <script src="znt_data.js" defer></script>
     <script src="znt.js" defer></script>
+    <script src="settings.js" defer></script>
+    <script src="reviewer.js" defer></script>
     <script src="main.js" defer></script>
 </body>
 </html>

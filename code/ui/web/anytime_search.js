@@ -8,12 +8,11 @@ class AnytimeSearch {
         this.samples = [];
     }
 
-    render() {
-        renderAnalysisButton();
-        const cutoff = performance.now() - 1000;
-        while (this.samples.length > 1 && this.samples[1].time <= cutoff) this.samples.shift();
-        renderAnalysisResult();
-        renderDetail();
+    speed() {
+        const now = performance.now();
+        while (this.samples.length > 1 && this.samples[1].time <= now - 1000) this.samples.shift();
+        const sample = this.samples[0];
+        return (this.result.nodes - sample.count) * 1000 / Math.max(1, now - sample.time);
     }
 
     stop() {
@@ -37,17 +36,12 @@ class AnytimeSearch {
         // 暂停期间重复推送无需刷新。
         if (JSON.stringify(result) === JSON.stringify(this.result)) return;
         this.samples.push({ time: performance.now(), count: result.nodes });
-        const changed = new Set(this.moves.keys());
+        const previous = this.moves;
         this.result = result;
         if (result.candidateCount !== undefined) candidateCount = result.candidateCount;
         this.moves = new Map(result.moves.map((move) => [move.cell, move]));
-        renderCandidateList();
-        for (const cell of this.moves.keys()) changed.add(cell);
-        const state = activeState();
-        for (const cell of changed) updateCell(boardElement.children[cell], cell, state);
         if (result.finished || result.limitReached) this.stop();
-        updateDetailSelection();
-        this.render();
+        showSearchUpdate(previous);
     }
 
     async pause() {
@@ -71,7 +65,7 @@ class AnytimeSearch {
         const controller = new AbortController();
         this.controller = controller;
         render();
-        const timer = setInterval(() => this.render(), 100);
+        const timer = setInterval(renderSearchSpeed, 100);
         controller.signal.addEventListener("abort", () => clearInterval(timer), { once: true });
         this.startRequest = this.stopQueue.then(() => {
             if (this.controller === controller)
@@ -88,7 +82,7 @@ class AnytimeSearch {
             if (this.controller === controller) {
                 this.controller = null;
                 this.startRequest = null;
-                this.render();
+                renderSearchPanel();
             }
         }
     }
@@ -107,15 +101,6 @@ function searchConfig() {
 }
 
 const search = new AnytimeSearch();
-
-function renderAnalysisButton() {
-    const { controller, result } = search;
-    const starting = controller && result?.engine === undefined;
-    const running = controller && !starting && !result.finished && !result.limitReached;
-    analysisButton.disabled = (operationBusy && !thrpController) || starting || (mode === "play" && (playState.lost || playState.won));
-    analysisButton.dataset.i18n = thrpController ? "stopThrP" : running ? result.paused ? "resumeSearch" : "pauseSearch" : "startAnalysis";
-    analysisButton.textContent = tr(analysisButton.dataset.i18n);
-}
 
 async function requestSearch() {
     try {
