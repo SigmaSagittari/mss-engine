@@ -348,7 +348,13 @@ function candidateKey(entry) {
 }
 
 function selectedCandidate() {
-    return (hardCandidateKey && visibleCandidates.find(entry => candidateKey(entry) === hardCandidateKey)) ?? visibleCandidates[0];
+    const picked = hardCandidateKey && visibleCandidates.find(entry => candidateKey(entry) === hardCandidateKey);
+    if (picked) return picked;
+    if (mode !== "reviewer") return visibleCandidates[0];
+    const frame = reviewer.frame;
+    if (!frame.move) return null;
+    const key = candidateKey(frame);
+    return visibleCandidates.find(entry => candidateKey(entry) === key) ?? frame;
 }
 
 function resetCandidateSelection() {
@@ -397,20 +403,25 @@ function renderCandidateList() {
     const engine = search.result?.engine;
     const safe = !thrpResult && engine === SearchEngine.Safe;
     const recommended = search.result?.recommended;
-    allCandidates = thrpResult?.moves ?? [...search.moves.values()].sort((a, b) =>
+    const reviewing = mode === "reviewer";
+    allCandidates = reviewing ? state.moves ?? [] : thrpResult?.moves ?? [...search.moves.values()].sort((a, b) =>
         a.value === b.value ? (b.cell === recommended) - (a.cell === recommended) : (b.value ?? -Infinity) - (a.value ?? -Infinity));
     const matching = candidateFilterCell < 0 ? allCandidates : allCandidates.filter(entry => (entry.move ?? entry).cell === candidateFilterCell);
     if (!matching.length && candidateFilterCell >= 0) clearCandidateFilter();
     visibleCandidates = candidateFilterCell < 0 ? allCandidates : matching;
     candidateList.hidden = !visibleCandidates.length;
-    candidateRows.classList.toggle("winrate", !thrpResult && !safe);
+    candidateRows.classList.toggle("winrate", !reviewing && !thrpResult && !safe);
     const selected = selectedCandidate();
-    const network = thrpResult?.engine === ThrPEngine.NN;
+    const network = reviewing || thrpResult?.engine === ThrPEngine.NN;
     setLocalizedText(candidateRows.firstElementChild.firstElementChild, network ? "networkScore" : "score");
     const incomplete = entry => !network && thrpResult.status === ThrPStatus.QueryLimit && entry.completedLayouts < thrpResult.rootEligible;
     thrpOpenMoves.clear();
     for (const entry of allCandidates)
         if (entry.move?.kind === ThrPAction.Open && entry.score !== null && !incomplete(entry)) thrpOpenMoves.set(entry.move.cell, entry);
+    // 复盘切手时整表一起变化。只在写入前读一次选区，避免逐格读写交替触发布局。
+    const selection = reviewing ? getSelection() : null;
+    const anchor = selection?.anchorNode, focus = selection?.focusNode;
+    const scoreFormat = reviewing ? new Intl.NumberFormat(locale, { maximumFractionDigits: 4 }) : null;
     // 表头占共用网格的第一个子元素，候选行从第二个开始。
     visibleCandidates.forEach((entry, index) => {
         const row = candidateRows.children[index + 1] ?? candidateRows.appendChild(document.createElement("button"));
@@ -420,7 +431,7 @@ function renderCandidateList() {
         const label = candidateMoveLabel(entry, state);
         let score, depth;
         if (entry.move) {
-            if (network) score = entry.score === null ? "—" : numberText(entry.score, { maximumFractionDigits: 4 });
+            if (network) score = entry.score === null ? "—" : scoreFormat ? scoreFormat.format(entry.score) : numberText(entry.score, { maximumFractionDigits: 4 });
             else score = incomplete(entry) ? tr("thrpMoveIncomplete") : formatWeightedScore(entry.score);
         } else {
             if (!safe) depth = engine === SearchEngine.Anytime ? tr("moveDepth", entry.depth) : tr(detailLabels[engine][0]);
@@ -429,7 +440,8 @@ function renderCandidateList() {
         const fields = depth ? [score, label, depth] : [score, label];
         fields.forEach((text, column) => {
             const part = row.children[column] ?? row.appendChild(document.createElement("span"));
-            updateText(part, text);
+            if (!reviewing || part.firstChild === anchor || part.firstChild === focus) updateText(part, text);
+            else if (part.textContent !== text) part.textContent = text;
         });
         while (row.childElementCount > fields.length) row.lastElementChild.remove();
     });
@@ -478,7 +490,8 @@ function updatePressedCells() {
 }
 
 function updateCell(button, cell, state) {
-    const thrpMove = thrpResult ? boardPreview : null;
+    const reviewing = mode === "reviewer";
+    const thrpMove = reviewing || thrpResult ? boardPreview : null;
     const value = state.cells[cell];
     const isHidden = value === "?";
     const searchMove = search.moves.get(cell);
@@ -516,7 +529,7 @@ function updateCell(button, cell, state) {
         text = "⚑";
     } else if (value === "*") {
         className += " mine";
-        if (cell === playState.lostCell)
+        if (cell === state.lostCell)
             className += " hit-mine";
         text = "✹";
     } else if (showSearch) {
@@ -528,8 +541,9 @@ function updateCell(button, cell, state) {
         label = tr("cellDescription", label, button.title);
     } else if ((isHidden || value === "S") && thrpOpen) {
         className += " analysis-candidate";
-        text = thrpResult.engine === ThrPEngine.NN ? thrpOpen.score.toFixed(1) : formatWeightedScore(thrpOpen.score, true);
-        if (thrpResult.engine !== ThrPEngine.NN && thrpOpen.completedLayouts === thrpResult.rootEligible) detail = tr("exact");
+        const network = reviewing || thrpResult.engine === ThrPEngine.NN;
+        text = network ? thrpOpen.score.toFixed(1) : formatWeightedScore(thrpOpen.score, true);
+        if (!network && thrpOpen.completedLayouts === thrpResult.rootEligible) detail = tr("exact");
     } else if (isHidden && probabilityDisplay.checked && probabilities?.[cell] !== undefined) {
         className += " probability-cell";
         const probability = probabilities[cell];
@@ -633,6 +647,8 @@ function render() {
             updateCell(boardElement.children[cell], cell, state);
     const playing = mode === "play";
     const finished = playing && (state.lost || state.won);
+    document.getElementById("review-open").hidden = !finished || !state.reviewSteps?.length;
+    document.getElementById("review-mode").disabled = operationBusy;
     playStats.hidden = !playing || finished;
     if (!playStats.hidden) updateText(playClicks, numberText(state.clicks));
     renderPlayTime();
@@ -640,24 +656,25 @@ function render() {
         boardPresses.clear();
     updatePressedCells();
     document.getElementById("play-mode").checked = playing;
-    document.getElementById("analysis-mode").checked = !playing;
+    document.getElementById("analysis-mode").checked = mode === "analysis";
     for (const id of ["play-mode", "analysis-mode", "open-settings", "new-game", "board-data"])
         document.getElementById(id).disabled = operationBusy;
-    boardElement.inert = operationBusy;
+    const reviewing = mode === "reviewer";
+    boardElement.inert = operationBusy || reviewing;
     document.getElementById("new-game").hidden = !playing;
     const autoPlay = document.getElementById("play-until-no-safe");
     autoPlay.hidden = !playing;
     autoPlay.disabled = operationBusy || finished;
     analysisGoal.disabled = operationBusy || finished;
     thrpDetailsButton.disabled = operationBusy || finished;
-    document.getElementById("board-status").textContent = tr(playing ? state.lost ? "gameOver" : state.won ? "victory" : "playBoard" : "analysisDraft");
+    document.getElementById("board-status").textContent = tr(reviewing ? "reviewer" : playing ? state.lost ? "gameOver" : state.won ? "victory" : "playBoard" : "analysisDraft");
     const boardMeta = document.getElementById("board-meta");
     boardMeta.hidden = playing;
-    if (!playing) boardMeta.textContent = tr("boardDimensions", state.cols, state.rows, state.mines);
+    if (!playing) boardMeta.textContent = reviewing ? reviewer.seed : tr("boardDimensions", state.cols, state.rows, state.mines);
     const remaining = state.mines - state.playerFlags.size;
     document.getElementById("mine-counter").textContent = playing ? tr("boardDimensions", state.cols, state.rows, remaining) : tr("remainingMines", remaining);
-    cellEditor.hidden = playing;
-    if (!playing) {
+    cellEditor.hidden = mode !== "analysis";
+    if (mode === "analysis") {
         cellEditor.disabled = operationBusy;
         for (const key of cellEditor.querySelectorAll("[data-value]"))
             key.setAttribute("aria-pressed", String(key.dataset.value === analysisBrush));

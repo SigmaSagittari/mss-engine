@@ -294,3 +294,43 @@ kbd { font: 11px Consolas, monospace; color: var(--muted); }
     main { grid-template-columns: minmax(0, 1fr); padding: 12px; gap: 12px; }
 }
 .details [hidden] { display: none; }
+
+#review-empty { margin: clamp(24px,6vh,72px) auto; width: min(590px, 94%); text-align: center; padding: clamp(16px,3vw,36px); }
+#review-empty h1 { margin: 0 0 24px; font-size: 23px; }
+.review-drop { border: 1.5px dashed #a8bad5; border-radius: 9px; padding: 30px 12px; display: grid; justify-items: center; gap: 15px; background: #f8faff; margin-bottom: 26px; }
+.review-drop svg, #review-bookmark { color: var(--accent); }
+.review-drop h2 { margin: 0; }
+.review-drop kbd { display: inline-block; background: white; font: 13px monospace; padding: 3px 7px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; }
+#review-bookmark { display: inline-block; font-size: 14px; font-weight: 600; text-decoration: none; padding: 8px 15px; margin: 5px 0; background: var(--accent); color: white; border-radius: 6px; cursor: grab; }
+#review-hint { margin: 8px auto 0; max-width: 420px; line-height: 1.6; }
+#review-error { margin: 12px auto; text-align: center; }
+body.review-drag .review-drop, body.review-drag main .game-area { outline: 2px dashed var(--accent); outline-offset: -4px; }
+.review-controls { grid-column: 1 / -1; width: min(100%, 720px); margin: 12px auto 0; min-width: 0; }
+.review-buttons, #review-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+#review-track { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(5px, 1fr); gap: 3px; padding: 5px; overflow-x: auto; }
+#review-track button { background: var(--grade); border: none; min-height: 20px; padding: 0; border-radius: 3px; }
+#review-track button:hover { filter: brightness(.9); }
+#review-track button[aria-current=true] { outline: 2px solid var(--accent); outline-offset: 2px; }
+#review-legend { font-size: 12px; color: var(--muted); gap: 6px 14px; margin: 6px 0 14px; }
+#review-legend span::before, #review-title::before { content: ""; display: inline-block; width: .8em; height: .8em; border-radius: 3px; margin-right: 5px; background: var(--grade); }
+.review-buttons button:not(.cell) { width: 36px; padding: 0; font-size: 19px; line-height: 1; }
+#review-play:not(.cell) { font-size: 16px; }
+#review-position { margin-left: auto; font-size: 13px; font-variant-numeric: tabular-nums; }
+#review-action { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+#review-message:not(:empty) { margin-top: 6px; }
+#board-meta { overflow-wrap: anywhere; }
+
+#review-legend { position: relative; }
+#review-legend > span { white-space: nowrap; }
+#review-legend button {
+    min-height: 0; width: 15px; height: 15px; padding: 0; margin-left: 4px;
+    border: 1px solid currentColor; border-radius: 50%; color: var(--muted);
+    font: 650 11px/13px "Segoe UI", sans-serif; vertical-align: 1px; cursor: help;
+}
+#review-legend button:is(:hover, :focus) { color: var(--accent); background: var(--tint); }
+#review-legend button:is(:hover, :focus)::after {
+    content: attr(aria-label); position: absolute; z-index: 5; bottom: calc(100% + 40px); right: 0;
+    width: max-content; max-width: 100%; padding: 8px 12px; border-radius: 6px; white-space: normal;
+    background: var(--ink); color: white; font: 400 13px/1.5 "Segoe UI", sans-serif;
+    text-align: left; pointer-events: none;
+}
