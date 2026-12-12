@@ -83,6 +83,7 @@ function countThreeBV(state) {
 
 function createPlayState(rows, cols, mines, generated) {
     const state = { rows, cols, mines, cells: "?".repeat(rows * cols), playerFlags: new Set(), clicks: 0, startedAt: null, firstMove: true, lost: false, won: false, lostCell: -1 };
+    if (playDifficulty === "intermediate") state.reviewSteps = [];
     if (generated) {
         state.seed = generated.seed;
         state.minefield = generated.minefield;
@@ -96,6 +97,47 @@ async function generate(state, first) {
     const { rows, cols, mines } = state;
     const { seed, nextSeed, minefield } = await requestApi("/api/generate-board", { rows, cols, mines, first, seed: formatRngSeed(rng) });
     return { seed, nextSeed: parseRngSeed(nextSeed), minefield, numbers: numberCells(minefield, state) };
+}
+
+function recordPlayMove(kind, cell, state = playState) {
+    if (!state.reviewSteps) return;
+    const { cells, playerFlags, clicks, firstMove } = state;
+    const move = kind ? { kind, cell, addFlags: [], removeFlags: [] } : null;
+    const steps = state.reviewSteps;
+    const grade = !kind ? "reviewUnknown" : kind === ThrPAction.Unflag && !playerFlags.has(cell) ? "Blunder"
+        : firstMove && kind === ThrPAction.Open ? "reviewOpening" : "reviewPending";
+    const step = { cells, playerFlags: new Set(playerFlags), clicks, move, grade };
+    if (kind === ThrPAction.Chord) {
+        let start = steps.length;
+        while (start && steps[start - 1].move?.kind === ThrPAction.Unflag) --start;
+        const changes = steps.splice(start);
+        if (changes.length) {
+            // 只合并相邻格的净变化。重复切换保留最后一次生效的操作，其余仍逐击评价。
+            const before = changes[0].playerFlags;
+            const used = new Set();
+            for (const next of neighbors(cell, state)) {
+                if (before.has(next) === playerFlags.has(next)) continue;
+                used.add(changes.findLast(change => change.move.cell === next));
+            }
+            // 独立操作排在合并招法之前，重建各手开始时的旗帜和累计点击数。
+            const flags = new Set(before);
+            let paid = changes[0].clicks;
+            for (const change of changes) {
+                const target = change.move.cell;
+                if (used.has(change)) {
+                    (playerFlags.has(target) ? move.addFlags : move.removeFlags).push(target);
+                    continue;
+                }
+                change.playerFlags = new Set(flags);
+                change.clicks = paid++;
+                steps.push(change);
+                if (!flags.delete(target)) flags.add(target);
+            }
+            step.playerFlags = flags;
+            step.clicks = paid;
+        }
+    }
+    steps.push(step);
 }
 
 function revealLocally(cell) {
@@ -187,6 +229,7 @@ async function revealCell(cell) {
         operationBusy = false;
     }
     clearThrPResult();
+    recordPlayMove(ThrPAction.Open, cell);
     playState = { ...playState, startedAt, clicks: playState.clicks + 1 };
     playState.playerFlags.delete(cell);
     revealLocally(cell);
@@ -204,6 +247,7 @@ function chord(cell) {
     if (targets.length === 0)
         return;
     clearThrPResult();
+    recordPlayMove(ThrPAction.Chord, cell);
     playState = { ...playState, clicks: playState.clicks + 1 };
     for (const target of targets) {
         if (playState.cells[target] !== "?" || playerFlags.has(target))
@@ -230,6 +274,7 @@ function toggleFlag(cell) {
     if (mode === "play")
         state.startedAt ??= performance.now();
     const { playerFlags } = state;
+    if (mode === "play") recordPlayMove(ThrPAction.Unflag, cell);
     const wasFlagged = playerFlags.has(cell);
     if (wasFlagged)
         playerFlags.delete(cell);
@@ -252,6 +297,7 @@ function startNewGame(rows, cols, mines, seed = null, generated = null) {
 function openPlay(initialProbability) {
     clearThrPResult();
     boardPresses.clear();
+    if (mode === "reviewer") reviewer.leave();
     mode = "play";
     hoveredCell = -1;
     scheduleProbabilityUpdate();
@@ -287,6 +333,7 @@ async function playUntilNoSafe() {
         const opened = [...state.cells].filter((value, cell) => value === "?" && result.cells[cell] !== "?").length;
         clearThrPResult();
         if (needsBoard) rng = nextSeed;
+        if (opened > 0) recordPlayMove(null);
         // Game 批量逐格揭开。被自动清除的玩家旗也各计一次拔旗。
         playState = { ...state, rows: result.rows, cols: result.cols, mines: result.mines, minefield: result.minefield, cells: result.cells, clicks: state.clicks + opened, lost: result.lost, won: result.won, firstMove: state.firstMove && opened === 0 };
         if (opened > 0)

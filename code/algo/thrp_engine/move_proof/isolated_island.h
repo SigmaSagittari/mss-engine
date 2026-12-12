@@ -13,6 +13,25 @@ struct IsolatedIsland {
     Move prove(const Board::Geometry<Words> &geometry, const BoardState<Words> &state,
                const Cells<Words> &mines, const Cells<Words> &safe);
 
+    template <int Words, typename Callback>
+    void forEachClosed(const Board::Geometry<Words> &geometry, Cells<Words> pending,
+                       const Cells<Words> &uncertain, Callback visit) {
+        while (pending.any()) {
+            Cells<Words> island, layer;
+            layer.set(pending.firstSetBit());
+            bool closed = true;
+            do {
+                island |= layer;
+                pending &= ~layer;
+                const Cells<Words> near = geometry.neighborsOf(layer);
+                const Cells<Words> rings = near | geometry.neighborsOf(near);
+                closed &= !(rings & uncertain).any();
+                layer = rings & pending;
+            } while (layer.any());
+            if (closed) visit(island);
+        }
+    }
+
   private:
     template <int Words> struct Workspace;
     template <int Words> Workspace<Words> &getWorkspace();

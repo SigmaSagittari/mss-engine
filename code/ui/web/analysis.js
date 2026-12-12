@@ -84,6 +84,7 @@ function openAnalysis(board, message = "") {
     clearThrPResult();
     boardPresses.clear();
     analysisState = board ?? { ...boardSnapshot(playState), clicks: playState.clicks, playerFlags: new Set(playState.playerFlags), candidates: new Set() };
+    if (mode === "reviewer") reviewer.leave();
     mode = "analysis";
     hoveredCell = -1;
     analysisBrush = null;

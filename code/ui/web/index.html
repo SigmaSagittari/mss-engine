@@ -14,8 +14,12 @@
             <legend class="sr-only" data-i18n="workspace"></legend>
             <input id="play-mode" type="radio" name="workspace" checked><label for="play-mode" data-i18n="play"></label>
             <input id="analysis-mode" type="radio" name="workspace"><label for="analysis-mode" data-i18n="analysis"></label>
+            <input id="review-mode" type="radio" name="workspace"><label for="review-mode" data-i18n="reviewer"></label>
         </fieldset>
         <div class="actions">
+            <button id="review-replace" data-i18n="reviewReplace" hidden></button>
+            <button id="review-share" class="primary" hidden></button>
+            <input type="file" id="review-file"  hidden>
             <button id="play-until-no-safe" data-i18n="openSafe"></button>
             <div class="solver-controls">
                 <select id="analysis-goal" data-i18n-aria-label="analysisGoal">
@@ -34,6 +38,20 @@
             </button>
         </div>
     </header>
+    <section id="review-empty" class="details" hidden>
+        <h1>Game Review</h1>
+        <div class="review-drop">
+            <svg aria-hidden="true" viewBox="0 0 32 32" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21V4m-7 7 7-7 7 7M4 20v5a3 3 0 0 0 3 3h18a3 3 0 0 0 3-3v-5"/></svg>
+            <h2 data-i18n="reviewDrop"></h2>
+            <span class="muted" data-i18n="reviewFormat"></span>
+            <div><kbd>Ctrl</kbd> + <kbd>V</kbd></div>
+            <button id="review-browse" data-i18n="reviewBrowse"></button>
+        </div>
+        <h3 data-i18n="reviewWoM"></h3>
+        <a id="review-bookmark" draggable="true">Review with MSS</a>
+        <p class="muted" id="review-hint"></p>
+    </section>
+    <div id="review-error" class="message error" role="alert" hidden></div>
     <main>
         <section class="game-area">
             <div class="board-title">
@@ -45,6 +63,16 @@
                 <div id="board-row-labels" class="board-coordinates" aria-hidden="true"></div>
                 <div id="board" class="board" role="grid"></div>
                 <div id="board-column-labels" class="board-coordinates" aria-hidden="true"></div>
+            </div>
+            <div class="review-controls" hidden>
+                <div id="review-track"></div>
+                <div id="review-legend"></div>
+                <div class="review-buttons">
+                    <button id="review-play" aria-label="Play">▶</button>
+                    <button id="review-prev" data-i18n-aria-label="reviewPrev" data-i18n-title="reviewPrev">←</button>
+                    <button id="review-next" data-i18n-aria-label="reviewNext" data-i18n-title="reviewNext">→</button>
+                    <span id="review-position"></span>
+                </div>
             </div>
             <fieldset id="cell-editor" hidden>
                 <legend data-i18n="editCell"></legend>
@@ -63,9 +91,15 @@
                     <div class="candidate-row"><span data-i18n="clickCount"></span><strong id="play-clicks"></strong></div>
                 </div>
                 <div id="board-count-row" class="candidate-row" hidden><span data-i18n="layoutCount"></span><strong id="board-count"></strong></div>
+                <div id="review-stats" hidden></div>
+                <button class="primary" id="review-open" data-i18n="reviewOpen" hidden></button>
             </section>
             <section id="analysis-result" class="details">
                 <h2 data-i18n="results"></h2>
+                <div id="review-summary" hidden>
+                    <div class="detail-heading"><strong id="review-title"></strong><span id="review-action"></span></div>
+                    <div class="muted" id="review-message" role="status"></div>
+                </div>
                 <div id="analysis-message" class="message" aria-live="polite" hidden></div>
                 <div id="analysis-summary" class="muted" hidden>
                     <strong id="search-status"></strong>
