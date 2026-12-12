@@ -38,24 +38,11 @@ Move IsolatedIsland::prove(const Board::Geometry<Words> &geometry, const BoardSt
     Cells<Words> pending = hidden & safe;
     Move best;
     int saving = -1; // 尚未选中孤岛，允许首个岛的省击数为零。
-    while (pending.any()) {
-        Cells<Words> island, layer;
-        layer.set(pending.firstSetBit());
-        bool closed = true;
-        do {
-            island |= layer;
-            pending &= ~layer;
-            const Cells<Words> near = geometry.neighborsOf(layer);
-            const Cells<Words> rings = near | geometry.neighborsOf(near);
-            closed &= !(rings & uncertain).any();
-            layer = rings & pending;
-        } while (layer.any());
-
-        // 影响本岛揭格的数字和双击中心只依赖两圈内的雷位。
-        if (!closed || (island & state.flags).any()) continue;
+    forEachClosed(geometry, pending, uncertain, [&](const Cells<Words> &island) {
+        if ((island & state.flags).any()) return;
         const Move move = solveIsland(geometry, state, mines, island, saving);
         if (move.kind != Move::Kind::None) best = move;
-    }
+    });
     return best;
 }
 

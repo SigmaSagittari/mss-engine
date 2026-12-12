@@ -16,6 +16,7 @@
 #endif
 
 #include "algo/thrp_engine/thrp.h"
+#include "algo/thrp_engine/move_proof/isolated_island.h"
 #include "algo/thrp_engine/dom/dom.h"
 #include "algo/thrp_engine/effboard_finder/eff_opening.h"
 #include "algo/winrate_engine/long_term_risk/long_term_risk.h"
@@ -560,6 +561,63 @@ std::string Session::analyzeThrP(const std::string &body, const std::function<vo
         if (mask[cell] == '1') playerFlags.set(cell);
     Position::State &state = root->checked.state;
     Position::Pool &positions = root->positions;
+    // 复盘先按出招前的公开约束识别孤岛。后态仅用于计算实际招法的岛内余击。
+    const std::string after = formFieldText(fields, "reviewAfter");
+    if (!after.empty() && canBrute) {
+        if (after.size() != cells.size() || after.find_first_not_of("012345678?F") != std::string::npos)
+            return error(Error::PlayerFlags);
+        using Bits = thrp::Cells<8>;
+        const thrp::Board::Geometry<8> geometry(rows, cols, mines);
+        const Bits all(rows * cols);
+        Bits known, safe, shown, flags, nextFlags, opened;
+        const Position::ProbabilityResult probability = Position().analyzeProbability(state, positions);
+        probability::Probability solver;
+        for (int i = 0; i < rows * cols; ++i) {
+            if (cells[i] >= '0' && cells[i] <= '8') shown.set(i);
+            else {
+                const long double risk = solver.mineProbability(probability.boxes, positions.probabilities, i, board, state.basic, state.structure);
+                if (risk == 1) known.set(i);
+                if (risk == 0) safe.set(i);
+                if (after[i] >= '0' && after[i] <= '8') opened.set(i);
+            }
+            if (mask[i] == '1') flags.set(i);
+            if (after[i] == 'F') nextFlags.set(i);
+        }
+        const Bits hidden = all & ~(known | shown);
+        const Bits uncertain = hidden & ~safe;
+        Bits islands;
+        thrp::IsolatedIsland().forEachClosed(geometry, safe, uncertain, [&](const Bits &island) {
+            // 岛内双击可能新付的旗若也能服务岛外，就不能单独结算。
+            Bits needed;
+            (geometry.neighborsOf(island) & (shown | island)).forEachSetBit([&](int center) {
+                const Bits &near = geometry.adjacent()[center];
+                if ((near & island).popcount() >= 2) needed |= near & known & ~flags;
+            });
+            if (!(geometry.neighborsOf(needed) & geometry.neighborsOf(hidden & ~island) & ~known).any())
+                islands |= island;
+        });
+        if (islands.any()) {
+            // 岛外视作已揭。岛和相邻双击中心的数字只依赖两圈内已确定的雷。
+            const thrp::Board local(rows, cols, known.popcount());
+            const Bits revealed = all & ~(known | islands);
+            const int before = ThrPDom().minimum(local, known, thrp::BoardState<8>{revealed, flags & (known | islands)});
+            const bool played = (islands & (opened | (flags & ~nextFlags))).any();
+            std::ostringstream result;
+            result << "{\"ok\":true,\"islandBefore\":" << before;
+            if (played) {
+                const Bits cleared = revealed | (islands & opened);
+                const int remaining = ThrPDom().minimum(local, known, thrp::BoardState<8>{cleared, nextFlags & ~cleared});
+                result << ",\"islandAfter\":" << remaining;
+            } else {
+                islands.forEachSetBit([&](int cell) {
+                    cells[cell] = '0' + (geometry.adjacent()[cell] & known).popcount();
+                });
+                result << ",\"clearedCells\":\"" << cells << "\"";
+            }
+            result << '}';
+            return result.str();
+        }
+    }
     auto progressUpdate = [&](const ThrP::Progress &progress) {
         const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
         if (now < nextUpdate) return;

@@ -59,6 +59,7 @@ function makeRandomSeed() {
 }
 
 function activeState() {
+    if (mode === "reviewer") return reviewer.frame;
     return mode === "play" ? playState : analysisState;
 }
 
