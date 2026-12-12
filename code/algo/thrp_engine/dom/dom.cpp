@@ -212,18 +212,35 @@ struct FrontierSolver::Workspace {
             rehash(std::bit_ceil(slots));
         }
 
-        mss::size_t internWord(span<unsigned long long> components) {
-            std::sort(components.begin(), components.end());
-            return intern({components.data, components.size});
+        mss::size_t internWord(Signature components) {
+            if (!components.size) return 0;
+            return intern<true>(components);
         }
 
+        template <bool unordered = false>
         mss::size_t intern(Signature signature) {
             unsigned long long hash = signature.size;
-            for (unsigned long long word : signature) hash = splitmix64(hash ^ word);
+            for (unsigned long long word : signature) {
+                if constexpr (unordered) hash += splitmix64(word);
+                else hash = splitmix64(hash ^ word);
+            }
             mss::size_t slot = index.locate(hash, [&](mss::size_t id) {
                 const Entry &entry = entries[id];
-                return entry.hash == hash && entry.length == signature.size &&
-                    std::equal(signature.begin(), signature.end(), words.data + entry.offset);
+                if (entry.hash != hash || entry.length != signature.size) return false;
+                const unsigned long long *other = words.data + entry.offset;
+                if (std::equal(signature.begin(), signature.end(), other)) return true;
+                if constexpr (!unordered) return false;
+
+                // 单字分量可按生成顺序存储。查重时每个分量只能匹配一次，重复项也计入。
+                if (signature.size > 64) return std::is_permutation(signature.begin(), signature.end(), other);
+                unsigned long long matched = 0;
+                for (unsigned long long word : signature) {
+                    int i = 0;
+                    while (i < signature.size && ((matched & (1ULL << i)) || other[i] != word)) ++i;
+                    if (i == signature.size) return false;
+                    matched |= 1ULL << i;
+                }
+                return true;
             });
             if (index.slots[slot] != FrontierIndex::vacant) return index.slots[slot];
             if (entries.size == index.slots.size / 2) {
@@ -378,13 +395,12 @@ struct FrontierSolver::Workspace {
             }
         };
         struct Bucket {
-            vectorPool<Item>::vector entries;
             mss::size_t first, last, size; // 签名链用编号加一，零表示链尾或空桶。
         };
         struct State {
             mss::size_t bucket, count; // 当前签名的分桶和去重前的状态数。
             mss::size_t next;
-            vectorPool<mss::size_t>::vector survivors;
+            vectorPool<Item>::vector items; // 当前签名的条目段，排序后原地压紧同签名剪枝的存活项。
             mss::size_t populationOffset;
             unsigned long long contactPairs; // 相同分量中的接触位置对，仅作粗细关系的快速排除。
             int components, minQuasi, minCost;
@@ -414,9 +430,7 @@ struct FrontierSolver::Workspace {
         vector<Bucket> buckets;
         vector<State> states;
         vectorPool<Item> cached;
-        vectorPool<mss::size_t> survivors;
         vector<int> populations;
-        vector<mss::size_t> targets;
     } pruning;
 };
 
@@ -564,7 +578,8 @@ struct FrontierSolver::Dominance {
     bool penaltyAtMost(unsigned long long candidate, unsigned long long other, unsigned long long baseMask, int allowance);
     struct TargetBounds { int cost, quasi; };
     bool dominates(const Item &candidate, const Item &target, const vector<FactorTable::Entry> &entries, unsigned long long baseMask, int extraSeeds = 0);
-    TargetBounds filterTargets(vector<mss::size_t> &targets, const vector<Item> &items, const vector<FactorTable::Entry> &entries);
+    TargetBounds targetBounds(const vector<Item> &items, mss::size_t begin, mss::size_t end,
+                              const vector<FactorTable::Entry> &entries);
 };
 
 // 中级空盘抽图原型。两张小表分别跟踪六个原始旗/数字位和两个零区位。
@@ -700,7 +715,7 @@ struct FrontierSolver::Step {
         const span<unsigned long long> data{part.buffer, part.size};
         mss::size_t id;
         if constexpr (fixedWords == 1) {
-            id = next.internWord(data);
+            id = next.internWord({data.data, data.size});
         } else {
             int (&offsets)[Board::maxCells] = signatures.offsets;
             unsigned long long (&ordered)[Schedule::signatureCapacity * Board::maxCells] = signatures.canonical;
@@ -941,18 +956,15 @@ bool FrontierSolver::Dominance::dominates(const Item &candidate, const Item &tar
         baseMask, allowance);
 }
 
-FrontierSolver::Dominance::TargetBounds FrontierSolver::Dominance::filterTargets(vector<mss::size_t> &liveTargets, const vector<Item> &items, const vector<FactorTable::Entry> &entries) {
+FrontierSolver::Dominance::TargetBounds FrontierSolver::Dominance::targetBounds(
+    const vector<Item> &items, mss::size_t begin, mss::size_t end, const vector<FactorTable::Entry> &entries) {
     TargetBounds bounds{std::numeric_limits<int>::min(), std::numeric_limits<int>::min()};
-    mss::size_t kept = 0;
-    for (mss::size_t i = 0; i < (mss::size_t)liveTargets.size; ++i) {
-        const mss::size_t id = liveTargets[i];
-        const Item &target = items[id];
+    for (mss::size_t i = begin; i < end; ++i) {
+        const Item &target = items[i];
         if (target.dominated) continue;
-        liveTargets[kept++] = id;
         bounds.cost = std::max(bounds.cost, entries[target.entry].cost);
         bounds.quasi = std::max(bounds.quasi, target.quasiScore);
     }
-    liveTargets.resize(kept);
     return bounds;
 }
 
@@ -968,18 +980,17 @@ void FrontierSolver::Dominance::prune(FactorTable &table, unsigned long long bas
     vector<State> &states = workspace.pruning.states;
     vector<Bucket> &buckets = workspace.pruning.buckets;
     vectorPool<Item> &cached = workspace.pruning.cached;
-    vectorPool<mss::size_t> &survivors = workspace.pruning.survivors;
     FlatHashTable<Reach, mss::size_t, ReachHash> &lookup = workspace.pruning.bucketByUnion;
     states.resize(count);
     std::fill_n(states.data, count, State{});
     for (mss::size_t i = 0; i < (mss::size_t)table.entries.size; ++i)
         if (table.entries[i].alive) ++states[table.entries[i].connectivityId].count;
 
-    // 按总可达集合分桶，预分配各桶的签名与状态，以及每个签名的存活状态段。
+    // 总可达集合用于跨签名比较。每个精确签名单独分配条目段。
     lookup.clear();
     lookup.reserve(count);
     buckets.size = 0;
-    mss::size_t survivorOffset = 0, populationCount = 0;
+    mss::size_t itemOffset = 0, populationCount = 0;
     for (mss::size_t id = 0; id < count; ++id) {
         State &state = states[id];
         if (!state.count) continue;
@@ -993,8 +1004,8 @@ void FrontierSolver::Dominance::prune(FactorTable &table, unsigned long long bas
             index = buckets.size;
         }
         state.bucket = index - 1;
-        state.survivors.offset = survivorOffset;
-        survivorOffset += state.count;
+        state.items.offset = itemOffset;
+        itemOffset += state.count;
         state.components = signature.size / words;
         state.populationOffset = populationCount;
         populationCount += state.components;
@@ -1003,43 +1014,51 @@ void FrontierSolver::Dominance::prune(FactorTable &table, unsigned long long bas
         else bucket.first = id + 1;
         bucket.last = id + 1;
         ++bucket.size;
-        bucket.entries.count += state.count;
-    }
-    mss::size_t entryOffset = 0;
-    for (mss::size_t b = 0; b < (mss::size_t)buckets.size; ++b) {
-        Bucket &bucket = buckets[b];
-        bucket.entries.offset = entryOffset;
-        entryOffset += bucket.entries.count;
-        bucket.entries.count = 0;
     }
     cached.data.resize(table.live);
-    survivors.data.resize(table.live);
     for (mss::size_t i = 0; i < (mss::size_t)table.entries.size; ++i) {
         FactorTable::Entry &entry = table.entries[i];
         if (!entry.alive) continue;
         const int bases = CountBits()(entry.hits & baseMask), flags = CountBits()(entry.hits) - bases;
-        vectorPool<Item>::vector &part = buckets[states[entry.connectivityId].bucket].entries;
+        vectorPool<Item>::vector &part = states[entry.connectivityId].items;
         cached.data[part.offset + part.count++] = {i, entry.cost + bases, entry.cost + bases - flags,
                                                     (uint8_t)bases, (uint8_t)flags, false};
     }
-    // 先比较同签名状态，存活项保留分桶后的顺序。
-    for (mss::size_t b = 0; b < (mss::size_t)buckets.size; ++b) {
-        const vectorPool<Item>::vector part = buckets[b].entries;
-        std::sort(cached.span(part).begin(), cached.span(part).end(), [](const Item &a, const Item &b) { return a.keyBefore(b); });
-        for (mss::size_t i = part.offset, end = part.offset + part.count; i < end; ++i) {
-            Item &item = cached.data[i];
-            const FactorTable::Entry &entry = table.entries[item.entry];
-            State &state = states[entry.connectivityId];
-            for (mss::size_t prior : survivors.span(state.survivors)) {
-                if (!dominates(cached.data[prior], item, table.entries, baseMask)) continue;
-                item.dominated = true;
+    // 同签名只需各自排序，跨签名比较也只读取各自有序的前缀。
+    for (mss::size_t id = 0; id < count; ++id) {
+        State &state = states[id];
+        vectorPool<Item>::vector &kept = state.items;
+        const mss::size_t offset = kept.offset, size = kept.count;
+        if (!size) continue;
+        Item *const first = cached.data.data + offset;
+        constexpr int insertionLimit = 12;
+        if (size > insertionLimit) std::sort(first, first + size, [](const Item &a, const Item &b) { return a.keyBefore(b); });
+        else {
+            for (int j = 1; j < (int)size; ++j) {
+                const Item value = first[j];
+                int at = j;
+                while (at && value.keyBefore(first[at - 1])) {
+                    first[at] = first[at - 1];
+                    --at;
+                }
+                first[at] = value;
+            }
+        }
+        kept.count = 0;
+        for (mss::size_t i = offset, end = offset + size; i < end; ++i) {
+            const Item item = cached.data[i];
+            FactorTable::Entry &entry = table.entries[item.entry];
+            bool dominated = false;
+            for (const Item &prior : cached.span(kept)) {
+                if (!dominates(prior, item, table.entries, baseMask)) continue;
+                table.erase(entry);
+                dominated = true;
                 break;
             }
-            if (item.dominated) continue;
-            vectorPool<mss::size_t>::vector &kept = state.survivors;
+            if (dominated) continue;
             state.minCost = kept.count ? std::min(state.minCost, entry.cost) : entry.cost;
             state.minQuasi = kept.count ? std::min(state.minQuasi, item.quasiScore) : item.quasiScore;
-            survivors.data[kept.offset + kept.count++] = i;
+            cached.data[kept.offset + kept.count++] = item;
         }
     }
 
@@ -1063,24 +1082,23 @@ void FrontierSolver::Dominance::prune(FactorTable &table, unsigned long long bas
         if (state.components > 1) std::sort(at.begin(), at.end());
     }
 
-    // 同一个总可达集合内，一次判断粗细关系或合并补偿。被支配的条目仍可作为比较依据。
-    vector<mss::size_t> &targets = workspace.pruning.targets;
+    // 同一总可达集合内比较不同签名。跨签名判为支配后，仍保留原条目作为其他比较的依据。
     for (mss::size_t id = 0; id < count; ++id) {
         const State &fine = states[id];
-        if (!fine.survivors.count) continue;
+        if (!fine.items.count) continue;
         const Bucket &bucket = buckets[fine.bucket];
         if (bucket.size < 2) continue;
-        targets.resize(fine.survivors.count);
-        std::copy_n(survivors.data.data + fine.survivors.offset, targets.size, targets.data);
-        TargetBounds maximum = filterTargets(targets, cached.data, table.entries);
+        const mss::size_t begin = fine.items.offset;
+        mss::size_t endTarget = begin + fine.items.count;
+        TargetBounds maximum = targetBounds(cached.data, begin, endTarget, table.entries);
         const Signature signature = pool[id];
         const span<const int> small{populations.data + fine.populationOffset, fine.components};
         for (mss::size_t link = bucket.first; link; link = states[link - 1].next) {
             const mss::size_t priorId = link - 1;
             if (priorId == id) continue;
             const State &prior = states[priorId];
-            const mss::size_t from = prior.survivors.offset, end = from + prior.survivors.count;
-            const Item &lowest = cached.data[survivors.data[from]], &highest = cached.data[targets[targets.size - 1]];
+            const mss::size_t from = prior.items.offset, end = from + prior.items.count;
+            const Item &lowest = cached.data[from], &highest = cached.data[endTarget - 1];
             const int first = lowest.primary, last = highest.primary;
             if (first > last || prior.minCost > maximum.cost || prior.minQuasi > maximum.quasi) continue;
             const Signature other = pool[priorId];
@@ -1106,27 +1124,28 @@ void FrontierSolver::Dominance::prune(FactorTable &table, unsigned long long bas
             }
             mss::size_t eligible = from;
             bool removed = false;
-            for (mss::size_t i = 0; i < (mss::size_t)targets.size; ++i) {
-                Item &target = cached.data[targets[i]];
+            for (mss::size_t i = begin; i < endTarget; ++i) {
+                Item &target = cached.data[i];
+                if (target.dominated) continue;
                 // 按目标主键顺序推进前缀。补偿为零时保留原有的同价先后。
                 while (eligible != end) {
-                    const Item &item = cached.data[survivors.data[eligible]];
+                    const Item &item = cached.data[eligible];
                     if (extra ? item.primary + extra > target.primary : target.keyBefore(item)) break;
                     ++eligible;
                 }
                 for (mss::size_t p = from; p != eligible; ++p) {
-                    if (!dominates(cached.data[survivors.data[p]], target, table.entries, baseMask, extra)) continue;
+                    if (!dominates(cached.data[p], target, table.entries, baseMask, extra)) continue;
+                    table.erase(table.entries[target.entry]);
                     target.dominated = removed = true;
                     break;
                 }
             }
             if (!removed) continue;
-            maximum = filterTargets(targets, cached.data, table.entries);
-            if (!targets.size) break;
+            while (endTarget > begin && cached.data[endTarget - 1].dominated) --endTarget;
+            if (endTarget == begin) break;
+            maximum = targetBounds(cached.data, begin, endTarget, table.entries);
         }
     }
-    for (mss::size_t i = 0; i < (mss::size_t)cached.data.size; ++i)
-        if (cached.data[i].dominated) table.erase(table.entries[cached.data[i].entry]);
 }
 
 ThrPDom::Result FrontierSolver::minimum(const ClickGraph &model, int budget, const int *singleCells) {
@@ -1564,65 +1583,93 @@ template <int Words> struct ThrPDom::Reduction {
     }
 };
 
-// Research prototype for the unopened 16 x 16, 40-mine sampling gate.
-// Each candidate belongs to at most 8 flag groups, 9 single groups, 8 opening
-// groups and 9 candidate neighborhoods. Total groups <= 40 + 216 + 216.
+// 为 16×16、40 雷的空盘选择双击扫描顺序。每个中心至多关联 8 组旗、9 组数字、
+// 8 个零区和 9 个候选邻域，总组数不超过 40 + 216 + 216。
 struct GreedyChordOrder {
     static constexpr int cells = 256, maxMembers = 34;
     int members[cells * maxMembers], incident[cells][maxMembers], degree[cells];
     int offset[2 * cells + 1], remaining[2 * cells], groups;
 
-    void prepare(const thrp::dom::ClickGraph &graph, const thrp::Cells<4> &keep) {
+    struct GroupEnds { int factors, openings; };
+
+    GroupEnds prepare(const thrp::dom::ClickGraph &graph, const thrp::Cells<4> &keep) {
         groups = 0;
         offset[0] = 0;
         std::fill_n(degree, graph.candidates.size, 0);
         auto group = [&](span<const int> scope, int owner) {
             int used = offset[groups];
-            auto append = [&](int id) {
+            if (owner >= 0) members[used++] = owner;
+            for (int id : scope) if (keep.test(id)) members[used++] = id;
+            if (used - offset[groups] < 2) return;
+            for (int i = offset[groups]; i < used; ++i) {
+                const int id = members[i];
                 incident[id][degree[id]++] = groups;
-                members[used++] = id;
-            };
-            if (owner >= 0) append(owner);
-            for (int id : scope) if (keep.test(id)) append(id);
+            }
             offset[++groups] = used;
         };
-        for (auto scopes : {&graph.mineScopes, &graph.singleScopes, &graph.zeroScopes})
+        for (const thrp::dom::ClickGraph::Scopes *scopes : {&graph.mineScopes, &graph.singleScopes})
             for (int i = 0; i < scopes->size(); ++i) group((*scopes)[i], -1);
+        const int factors = groups;
+        for (int i = 0; i < graph.zeroScopes.size(); ++i) group(graph.zeroScopes[i], -1);
+        const int openings = groups;
         keep.forEachSetBit([&](int id) { group(graph.neighbors[id], id); });
+        return {factors, openings};
     }
 
-    void choose(int count, const int *incumbent, bool reverse, int *order) {
-        int rank[cells], delta[cells], available[cells];
-        for (int i = 0; i < count; ++i) {
-            const int id = incumbent[i];
-            rank[id] = reverse ? count - 1 - i : i;
-            available[i] = id;
-            delta[id] = 0;
+    void intervals(const GroupEnds &ends, const int *ranks, int *contacts, int *factors) const {
+        for (int i = 0; i < ends.openings; ++i) {
+            int first = ranks[members[offset[i]]], last = first;
+            for (int j = offset[i] + 1; j < offset[i + 1]; ++j) {
+                const int rank = ranks[members[j]];
+                first = std::min(first, rank);
+                last = std::max(last, rank);
+            }
+            int *delta = i < ends.factors ? factors : contacts;
+            ++delta[first];
+            --delta[last];
         }
-        auto change = [&](int group) {
-            const int size = offset[group + 1] - offset[group];
-            if (size <= 1) return 0;
-            return remaining[group] == size ? 1 : remaining[group] == 1 ? -1 : 0;
-        };
+        // 连续双击的邻域从中心处理后才开始活跃。
+        for (int i = ends.openings; i < groups; ++i) {
+            const int first = ranks[members[offset[i]]];
+            int last = first;
+            for (int j = offset[i] + 1; j < offset[i + 1]; ++j) last = std::max(last, ranks[members[j]]);
+            ++contacts[first];
+            --contacts[last];
+        }
+    }
+
+    void choose(int count, const int *incumbent, bool reverse, int window, int *order) {
+        int score[cells], available[cells];
+        for (int i = 0; i < count; ++i) {
+            const int id = incumbent[reverse ? count - 1 - i : i];
+            available[i] = id;
+            // 高位比较活跃组数的变化，低位按原顺序打破平手。
+            score[id] = i;
+        }
         for (int e = 0; e < groups; ++e) {
             remaining[e] = offset[e + 1] - offset[e];
             if (remaining[e] > 1)
-                for (int k = offset[e]; k < offset[e + 1]; ++k) ++delta[members[k]];
+                for (int k = offset[e]; k < offset[e + 1]; ++k) score[members[k]] += cells;
         }
         for (int i = 0; i < count; ++i) {
-            int pick = i;
-            for (int j = i + 1; j < count; ++j) {
-                const int a = available[j], b = available[pick];
-                if (delta[a] < delta[b] || (delta[a] == delta[b] && rank[a] < rank[b])) pick = j;
+            int pick = i, minimum = score[available[i]];
+            for (int j = i + 1, end = std::min(i + window, count); j < end; ++j) {
+                const int candidateScore = score[available[j]];
+                if (candidateScore >= minimum) continue;
+                minimum = candidateScore;
+                pick = j;
             }
-            std::swap(available[i], available[pick]);
-            const int id = order[i] = available[i];
+            const int id = order[i] = available[pick];
+            if (window == count) available[pick] = available[i];
+            else std::copy_backward(available + i, available + pick, available + pick + 1);
             for (int k = 0; k < degree[id]; ++k) {
-                const int e = incident[id][k], old = change(e);
-                --remaining[e];
-                const int diff = change(e) - old;
-                if (diff)
-                    for (int j = offset[e]; j < offset[e + 1]; ++j) delta[members[j]] += diff;
+                const int e = incident[id][k], before = remaining[e]--;
+                if (before <= 1) continue;
+                const int size = offset[e + 1] - offset[e];
+                // 组已引入或只剩一员时，下一次选中该组成员的代价各减一。
+                const int drop = (before == size) + (before == 2);
+                if (drop)
+                    for (int j = offset[e]; j < offset[e + 1]; ++j) score[members[j]] -= drop * cells;
             }
         }
     }
@@ -1661,12 +1708,17 @@ void ThrPDom::Reduction<Words>::order(const thrp::Board &board, const ClickGraph
     const int first = board.rows <= width ? 0 : 2, end = board.cols <= width ? 4 : 2;
     Width minimum{};
     static thread_local GreedyChordOrder greedy;
+    GreedyChordOrder::GroupEnds groups{};
     if constexpr (Words == 4) {
-        if (tryGreedy) greedy.prepare(graph, keep);
+        if (tryGreedy) groups = greedy.prepare(graph, keep);
     }
-    for (int direction = first; direction < end + (tryGreedy ? 2 : 0); ++direction) {
+    constexpr int windows[] = {5, 12, 16, 24};
+    for (int direction = first; direction < end + (tryGreedy ? 6 : 0); ++direction) {
         if (direction >= end) {
-            greedy.choose(centers, best, direction > end, order);
+            // 全局贪心后，在当前最优顺序上按多个窗口尝试局部调整。
+            const int pass = direction - end;
+            const int window = pass < 2 ? centers : std::min(centers, windows[pass - 2]);
+            greedy.choose(centers, best, pass % 2 != 0, window, order);
             for (int i = 0; i < centers; ++i) positions[order[i]] = i;
         } else {
             std::fill_n(byRank, board.cells, -1);
@@ -1685,16 +1737,19 @@ void ThrPDom::Reduction<Words>::order(const thrp::Board &board, const ClickGraph
 
         std::fill_n(contactDelta.data, centers, 0);
         std::fill_n(factorDelta.data, centers, 0);
-        for (int first = 0; first < centers; ++first) {
-            const int id = order[first];
-            int last = first;
-            for (int next : graph.neighbors[id]) last = std::max(last, positions[next]);
-            ++contactDelta[first];
-            --contactDelta[last];
+        if (tryGreedy) greedy.intervals(groups, positions.data, contactDelta.data, factorDelta.data);
+        else {
+            for (int first = 0; first < centers; ++first) {
+                const int id = order[first];
+                int last = first;
+                for (int next : graph.neighbors[id]) last = std::max(last, positions[next]);
+                ++contactDelta[first];
+                --contactDelta[last];
+            }
+            graph.zeroScopes.intervals(positions, contactDelta);
+            graph.mineScopes.intervals(positions, factorDelta);
+            graph.singleScopes.intervals(positions, factorDelta);
         }
-        graph.zeroScopes.intervals(positions, contactDelta);
-        graph.mineScopes.intervals(positions, factorDelta);
-        graph.singleScopes.intervals(positions, factorDelta);
 
         int contacts = 0, factors = 0, peakContacts = 0, peak = 0;
         unsigned long long work = 0;
@@ -1704,10 +1759,13 @@ void ThrPDom::Reduction<Words>::order(const thrp::Board &board, const ClickGraph
             const int active = contacts + factors;
             peakContacts = std::max(peakContacts, contacts);
             peak = std::max(peak, active);
+            // 两项峰值只增不减。已经落后时，后面的区间无法让这一顺序胜出。
+            if ((direction != first && peak + peakContacts > minimum.peakWithContacts) ||
+                (direction >= end && peak > 40)) break;
             const unsigned long long cost = 1ULL << std::min(active, 60);
             work = std::min(work, std::numeric_limits<unsigned long long>::max() - cost) + cost;
         }
-        // New groups opened by one center include at most eight flags and nine singles.
+        // 每个中心最多引入 8 面旗和 9 个数字因子。
         if (direction >= end && peak > 40) continue;
         const Width score{peak + peakContacts, peak, work};
         if (direction == first || score < minimum) {
