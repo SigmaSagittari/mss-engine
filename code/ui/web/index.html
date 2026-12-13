@@ -210,38 +210,26 @@
         </form>
     </dialog>
     <dialog id="znt-dialog" aria-labelledby="znt-title">
-        <div class="settings-title"><h2 id="znt-title" data-i18n="zntDistribution"></h2>
+        <div class="settings-title"><h2 id="znt-title" data-i18n="zntDistribution"></h2><button type="button" data-close data-i18n="close"></button></div>
+        <div class="dialog-body znt-body">
             <select id="znt-difficulty" data-i18n-aria-label="difficulty">
                 <option value="beginner" data-i18n="beginner"></option>
                 <option value="intermediate" data-i18n="intermediate"></option>
                 <option value="advanced" data-i18n="advanced"></option>
             </select>
-            <button type="button" data-close data-i18n="close"></button>
-        </div>
-        <div class="dialog-body znt-body">
             <div class="znt-tabs" role="group" data-i18n-aria-label="zntDistribution">
                 <button id="znt-show-average" type="button" aria-controls="znt-average" aria-pressed="true" data-i18n="zntAverage"></button>
                 <button id="znt-show-heatmap" type="button" aria-controls="znt-heatmap" aria-pressed="false" data-i18n="zntHeatmap"></button>
             </div>
             <section id="znt-average">
-                <div class="znt-note">
-                    <span id="znt-sample-size"></span>
-                    <span id="znt-estimate-note" data-i18n="zntEstimateNote" hidden></span>
-                </div>
+                <p id="znt-sample-size" class="znt-note"></p>
                 <div class="znt-table-scroll" tabindex="0" data-i18n-aria-label="zntAverage">
-                    <table class="znt-table" id="split-table" hidden>
-                        <thead><tr><th scope="col">ZNT (%)</th>
-                            <th scope="col" data-i18n="zntOddsInterval"></th>
-                            <th scope="col" data-i18n="zntBand"></th>
-                            <th scope="col" data-i18n="zntBothHits"></th></tr></thead>
-                        <tbody></tbody>
-                    </table>
                     <table class="znt-table">
                         <thead><tr>
                             <th scope="col">ZNT (%)</th>
                             <th scope="col" data-i18n="zntOneIn"></th>
-                            <th scope="col" id="znt-frequency-heading"></th>
-                            <th scope="col" id="znt-count-heading"></th>
+                            <th scope="col" data-i18n="zntFrequency"></th>
+                            <th scope="col" data-i18n="zntBoardCount"></th>
                         </tr></thead>
                         <tbody id="znt-frequency"></tbody>
                     </table>
@@ -250,7 +238,7 @@
             <section id="znt-heatmap" hidden>
                 <canvas id="znt-chart" role="img" data-i18n-aria-label="zntHeatmapLabel"></canvas>
                 <div class="znt-legend">
-                    <span id="znt-count-scale"></span><span id="znt-min-count"></span><span class="znt-gradient" aria-hidden="true"></span><span id="znt-max-count"></span>
+                    <span data-i18n="zntLogCount"></span><span>1</span><span class="znt-gradient" aria-hidden="true"></span><span id="znt-max-count"></span>
                     <label><span data-i18n="zntXAxis"></span><select id="znt-x-axis">
                         <option value="znt">ZNT</option>
                         <option value="cls">CLS</option>
@@ -259,7 +247,6 @@
                         <button id="znt-zoom-out" type="button" data-i18n-aria-label="zntZoomOut" data-i18n-title="zntZoomOut">−</button>
                         <button id="znt-zoom-in" type="button" data-i18n-aria-label="zntZoomIn" data-i18n-title="zntZoomIn">+</button>
                     </div>
-                    <label hidden><input id="znt-split" type="checkbox"><span data-i18n="zntIncludeSplit"></span></label>
                 </div>
                 <p id="znt-cell-details" role="status"></p>
             </section>

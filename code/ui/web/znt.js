@@ -6,14 +6,13 @@ const zntHeatmap = document.getElementById("znt-heatmap");
 const zntShowAverage = document.getElementById("znt-show-average");
 const zntShowHeatmap = document.getElementById("znt-show-heatmap");
 const zntChart = document.getElementById("znt-chart");
-const zntSplit = document.getElementById("znt-split");
 const zntXAxis = document.getElementById("znt-x-axis");
 const zntZoomOut = document.getElementById("znt-zoom-out");
 const zntZoomIn = document.getElementById("znt-zoom-in");
 const zntCellDetails = document.getElementById("znt-cell-details");
 const zntColors = [
     [68, 1, 84], [71, 44, 122], [59, 82, 139], [44, 113, 142], [33, 145, 140],
-    [40, 174, 128], [94, 201, 98], [173, 220, 48], [253, 231, 37], [253, 145, 32], [226, 42, 32],
+    [40, 174, 128], [94, 201, 98], [173, 220, 48], [253, 231, 37],
 ];
 
 const zntTableData = {};
@@ -28,7 +27,7 @@ let zntGameThreshold;
 let zntTableNeedsRender;
 const zntCompactNumberOptions = { notation: "compact", maximumSignificantDigits: 4 };
 
-function buildZntTableData(samples, intermediate) {
+function buildZntTableData(samples) {
     const frequencies = new Map();
     for (const [clicks, bv, count] of samples) {
         // 三档盘面的点击数最多为 381。不同 ZNT 的间距至少为 100 / 381² 个百分点，足以用 Number 区分。
@@ -38,47 +37,26 @@ function buildZntTableData(samples, intermediate) {
 
     const sorted = [...frequencies].sort(([a], [b]) => b - a);
     let atOrAbove = 0;
-    let rows = sorted.map(([percent, count]) => {
+    const rows = sorted.map(([percent, count]) => {
         atOrAbove += count;
         return { percent, count, atOrAbove };
     });
-    if (intermediate) {
-        // 自然命中和分裂命中使用相同的分档边界，270% 起合并为尾档。
-        const observed = new Map();
-        for (const { percent, count } of rows) {
-            if (percent < 210) break;
-            const key = percent < 215 ? Math.round(percent * 10000) / 10000 : Math.min(270, Math.floor(percent));
-            observed.set(key, (observed.get(key) ?? 0) + count);
-        }
-        const estimates = zntIntermediate.map(([percent, tail, tailRse, bin, binRse, hits]) =>
-            ({ percent, tail, tailRse, bin, binRse, hits, count: observed.get(percent) ?? 0 }));
-        rows = estimates.concat(rows.filter(row => row.percent < 210));
-    }
     return { rows, total: atOrAbove };
 }
 
 function fillZntTable() {
     const level = zntDifficulty.value;
     const threshold = zntGameThreshold?.level === level ? zntGameThreshold.value : undefined;
-    const intermediate = level === "intermediate";
-    const distribution = zntTableData[level] ??= buildZntTableData(zntCounts[level], intermediate);
-    document.getElementById("znt-estimate-note").hidden = !intermediate;
-
-    setLocalizedText(document.getElementById("znt-frequency-heading"), intermediate ? "zntBand" : "zntFrequency");
-    setLocalizedText(document.getElementById("znt-count-heading"), intermediate ? "zntBothHits" : "zntBoardCount");
+    const distribution = zntTableData[level] ??= buildZntTableData(zntCounts[level]);
     const { total } = distribution;
     let rows = distribution.rows;
     let thresholdIndex = -1;
-    if (intermediate && threshold >= 210) {
-        const key = threshold >= 215 ? Math.min(270, Math.floor(threshold)) : Math.round(threshold * 10000) / 10000;
-        thresholdIndex = rows.findLastIndex(row => row.percent >= key);
-    } else if (threshold !== undefined) {
+    if (threshold !== undefined) {
         const index = rows.findIndex(({ percent }) => percent <= threshold);
         thresholdIndex = index === -1 ? rows.length : index;
         if (rows[thresholdIndex]?.percent !== threshold) {
             // 插入的门槛行沿用上一行的累计达标数。位于表顶时达标数为 0。
-            const atOrAbove = distribution.rows[thresholdIndex - 1]?.atOrAbove ??
-                (intermediate ? zntCounts[level].reduce((n, [d, b, c]) => n + (100 * b >= threshold * d ? c : 0), 0) : 0);
+            const atOrAbove = rows[thresholdIndex - 1]?.atOrAbove ?? 0;
             rows = rows.slice();
             rows.splice(thresholdIndex, 0, { percent: threshold, count: 0, atOrAbove });
         }
@@ -89,61 +67,27 @@ function fillZntTable() {
     const compactOdds = new Intl.NumberFormat(locale, zntCompactNumberOptions);
     const percentages = new Intl.NumberFormat(locale, { style: "percent", maximumSignificantDigits: 4 });
     const counts = new Intl.NumberFormat(locale);
-    const error = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 });
-    function showError(cell, value) {
-        if (value === undefined) return;
-        cell.dataset.error = tr("zntError") + " " + error.format(value);
-        cell.tabIndex = 0;
-        cell.setAttribute("aria-label", cell.textContent + " · " + cell.dataset.error);
-    }
-    const splitTable = document.getElementById("split-table");
-    splitTable.hidden = !intermediate;
-    const splitBody = document.createDocumentFragment();
     const body = document.createDocumentFragment();
-    for (const [index, { percent, count, hits, atOrAbove, tail, tailRse, bin, binRse }] of rows.entries()) {
+    for (const [index, { percent, count, atOrAbove }] of rows.entries()) {
         const isThreshold = index === thresholdIndex;
         const row = document.createElement("tr");
-        let label = ratios.format(percent);
-        if (intermediate && percent >= 215) label = percent === 270 ? "≥ 270" : percent + "–" + (percent + 1);
-        else if (isThreshold && tail === undefined) label = numberText(percent, { maximumFractionDigits: 20 });
-        row.insertCell().textContent = label;
-        const oneIn = tail ? 1 / tail : total / atOrAbove;
-        const grouped = intermediate && percent >= 215;
-        const oddsCell = row.insertCell();
-        oddsCell.textContent = intermediate && oneIn >= 1000 && Number.isFinite(oneIn)
-            ? formatCount(oneIn, true) : (oneIn >= 1000 ? compactOdds : odds).format(oneIn);
-        // 先估算累计概率的 95% 区间，再反转两端得到筛选张数。概率下界为零时没有有限上界。
-        if (grouped && tailRse >= .05) {
-            const margin = 1.96 * tailRse;
-            const low = formatCount(oneIn / (1 + margin), true);
-            const high = margin < 1 ? formatCount(oneIn / (1 - margin), true) : "∞";
-            oddsCell.textContent = low + " – " + high;
-        }
-        showError(oddsCell, tailRse);
-        const frequency = row.insertCell();
-        if (bin < 1e-6) {
-            const [mantissa, exponent] = (bin * 100).toExponential(3).split("e");
-            frequency.textContent = Number(mantissa) + " × 10";
-            const power = document.createElement("sup");
-            power.textContent = exponent.replace("-", "−");
-            frequency.append(power, "%");
-        } else frequency.textContent = percentages.format(bin ?? count / total);
-        showError(row.lastChild, binRse);
-        const observed = counts.format(count);
-        row.insertCell().textContent = intermediate
-            ? observed + " / " + (hits === undefined ? "—" : counts.format(hits))
-            : observed;
+        row.insertCell().textContent = isThreshold
+            ? numberText(percent, { maximumFractionDigits: 20 })
+            : ratios.format(percent);
+        const oneIn = atOrAbove ? total / atOrAbove : Infinity;
+        row.insertCell().textContent = (oneIn >= 1000 ? compactOdds : odds).format(oneIn);
+        row.insertCell().textContent = percentages.format(count / total);
+        row.insertCell().textContent = counts.format(count);
         if (isThreshold) row.setAttribute("aria-current", "true");
-        (grouped ? splitBody : body).append(row);
+        body.append(row);
     }
-    splitTable.tBodies[0].replaceChildren(splitBody);
     zntFrequency.replaceChildren(body);
     setLocalizedText(document.getElementById("znt-sample-size"), "zntSampleSize", total);
 
     const scroll = zntFrequency.closest(".znt-table-scroll");
     scroll.scrollTop = 0;
     if (thresholdIndex >= 0) {
-        const row = scroll.querySelector("tr[aria-current]").getBoundingClientRect();
+        const row = zntFrequency.rows[thresholdIndex].getBoundingClientRect();
         scroll.scrollTop = row.top - scroll.getBoundingClientRect().top - (scroll.clientHeight - row.height) / 2;
     }
 }
@@ -152,16 +96,7 @@ function zntBin(clicks, bv, useZnt) {
     return useZnt ? Math.floor(100 * bv / clicks) : clicks;
 }
 
-function buildZntHeatmapData(samples, useZnt, split) {
-    if (split) {
-        // 高分段以分裂估计替换自然样本，原始命中数只在查看详情时使用。
-        const natural = new Map();
-        for (const [clicks, bv, count] of samples)
-            if (100 * bv >= 210 * clicks) natural.set(clicks + ":" + bv, count);
-        samples = samples.filter(([clicks, bv]) => 100 * bv < 210 * clicks);
-        for (const [clicks, bv, count, hits] of zntSplitSamples)
-            samples.push([clicks, bv, count, hits, natural.get(clicks + ":" + bv) ?? 0]);
-    }
+function buildZntHeatmapData(samples, useZnt) {
     let minX = Infinity, maxX = 0, minBv = Infinity, maxBv = 0, maxCount = 0;
     const cells = new Map();
     for (const [clicks, bv, count] of samples) {
@@ -180,29 +115,26 @@ function buildZntHeatmapData(samples, useZnt, split) {
         maxCount = Math.max(maxCount, cell.count);
     }
 
-
+    const logMax = Math.log(maxCount);
     const orderedCells = Array.from(cells.values()).sort((a, b) => a.bv - b.bv || a.bin - b.bin);
-    const minCount = orderedCells.reduce((min, cell) => Math.min(min, cell.count), 1);
-    const logMin = Math.log(minCount), logSpan = Math.log(maxCount) - logMin;
     const rectangles = orderedCells.map(({ bin, bv, count }, i) => {
         const previous = orderedCells[i - 1], next = orderedCells[i + 1];
         // 同一行的相邻色块延伸到档位中心的中点，首尾保留原来的外边界。
         const startX = previous?.bv === bv ? (previous.bin + bin + 1) / 2 : bin;
         const endX = next?.bv === bv ? (bin + next.bin + 1) / 2 : bin + 1;
-        const position = (Math.log(count) - logMin) / logSpan * (zntColors.length - 1);
+        const position = (zntColors.length - 1) * Math.log(count) / logMax;
         const lower = Math.min(zntColors.length - 2, Math.floor(position));
         const weight = position - lower;
         const channels = zntColors[lower].map((value, i) => Math.round(value + weight * (zntColors[lower + 1][i] - value)));
         return { bin, bv, startX, endX, color: "rgb(" + channels.join(",") + ")" };
     });
-    return { minX, maxX, minBv, maxBv, minCount, maxCount, rectangles, samples, split };
+    return { minX, maxX, minBv, maxBv, maxCount, rectangles };
 }
 
 function getZntHeatmapData() {
     const level = zntDifficulty.value, axis = zntXAxis.value;
-    const split = level === "intermediate" && zntSplit.checked;
-    const key = level + ":" + axis + ":" + split;
-    return zntHeatmapData[key] ??= buildZntHeatmapData(zntCounts[level], axis === "znt", split);
+    const key = level + ":" + axis;
+    return zntHeatmapData[key] ??= buildZntHeatmapData(zntCounts[level], axis === "znt");
 }
 
 function zntPlotBounds() {
@@ -290,9 +222,6 @@ function drawZntHeatmap() {
     ctx.rotate(-Math.PI / 2);
     ctx.textAlign = "center";
     ctx.fillText("3BV", 0, 0);
-    zntSplit.parentElement.hidden = zntDifficulty.value !== "intermediate";
-    setLocalizedText(document.getElementById("znt-count-scale"), data.split ? "zntWeightedScale" : "zntLogCount");
-    document.getElementById("znt-min-count").textContent = data.minCount < 1 ? data.minCount.toExponential(2) : "1";
     document.getElementById("znt-max-count").textContent = numberText(maxCount);
     zntZoomOut.disabled = zntView.zoom === 1;
     zntZoomIn.disabled = zntView.zoom === zntMaxZoom;
@@ -346,15 +275,9 @@ function showZntCell(event) {
     if (zntSelectedCell) {
         const { bin, bv } = zntSelectedCell;
         const useZnt = zntXAxis.value === "znt";
-        zntCellDetails.textContent = data.samples
+        zntCellDetails.textContent = zntCounts[zntDifficulty.value]
             .filter(([clicks, rowBv]) => rowBv === bv && zntBin(clicks, rowBv, useZnt) === bin)
-            .map(([clicks, , count, hits, observed]) => {
-                const label = "BV " + numberText(bv) + " · DOM " + numberText(clicks);
-                if (hits === undefined) return label + " · COUNT " + numberText(count);
-                const equivalent = count < 0.001 ? count.toExponential(3) : numberText(count, { maximumSignificantDigits: 4 });
-                return label + " · " + tr("zntBothHits") + " " + numberText(observed) + " / " + numberText(hits)
-                    + " · " + tr("zntEquivalent") + " " + equivalent;
-            })
+            .map(([clicks, , count]) => "BV " + numberText(bv) + " · DOM " + numberText(clicks) + " · COUNT " + numberText(count))
             .join("\n");
     } else {
         zntCellDetails.textContent = "";
@@ -388,13 +311,10 @@ function showZntDistribution(level, threshold) {
     showZntPage(false);
 }
 
-function refreshZntHeatmap() {
+zntXAxis.addEventListener("change", () => {
     resetZntView();
     drawZntHeatmap();
-}
-
-zntXAxis.addEventListener("change", refreshZntHeatmap);
-zntSplit.addEventListener("change", refreshZntHeatmap);
+});
 zntDifficulty.addEventListener("change", () => {
     zntTableNeedsRender = true;
     resetZntView();
