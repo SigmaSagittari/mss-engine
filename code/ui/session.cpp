@@ -1,6 +1,7 @@
 #include "ui/internal/session.h"
 
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -15,6 +16,7 @@
 #include <emscripten/bind.h>
 #endif
 
+#include "algo/thrp_engine/effboard_finder/splitting/reservoir.h"
 #include "algo/thrp_engine/thrp.h"
 #include "algo/thrp_engine/move_proof/isolated_island.h"
 #include "algo/thrp_engine/dom/dom.h"
@@ -90,6 +92,73 @@ struct Session::SearchTask {
     }
 
     void clear() { pool.clear(analysis->positions); }
+};
+
+struct Session::SplitJob {
+    using Core = Splitting<16>;
+    using Count = Core::Count;
+    U128 id;
+    double target, limit;
+    Core core;
+    Core::Tree tree;
+    Reservoir pool;
+    Count ordinal, replay;
+    std::atomic<Count> calls, roots;
+    bool waiting, failed, paused;
+#ifndef __EMSCRIPTEN__
+    std::mutex mutex;
+    std::condition_variable_any wake;
+    std::jthread worker;
+#endif
+
+    SplitJob(U128 seed, double target, int capacity, Count replay)
+        : id(seed), target(target), limit(0), tree(seed.lo), pool(seed.hi, capacity), ordinal(0), replay(replay),
+          calls(0), roots(0), waiting(false), failed(false), paused(false) {}
+
+    template <typename Stop> void generate(Stop stop) {
+        bool pause = false;
+        do {
+            if (core.finished()) {
+                tree = Core::Tree(id.lo + roots++);
+                ordinal = 0;
+            }
+            core.run(tree, 1000, target, calls, [&] { return pause || stop(); }, [&](const Core::Leaf &leaf) {
+                if (replay && ordinal + 1 != replay) {
+                    ++ordinal;
+                    return;
+                }
+#ifndef __EMSCRIPTEN__
+                std::lock_guard<std::mutex> guard(mutex);
+#endif
+                pool.add(leaf, tree.seed, ++ordinal);
+                pause = paused || (waiting && pool.ready(limit));
+            });
+            if (replay && core.finished() && ordinal < replay) {
+#ifndef __EMSCRIPTEN__
+                std::lock_guard<std::mutex> guard(mutex);
+#endif
+                failed = true;
+                return;
+            }
+        } while (!pause && !stop());
+    }
+
+#ifndef __EMSCRIPTEN__
+    void start() {
+        if (!worker.joinable()) worker = std::jthread([this](std::stop_token stop) {
+            FloatingPoint().initializeThread();
+            while (!stop.stop_requested()) {
+                std::unique_lock<std::mutex> guard(mutex);
+                wake.wait(guard, stop, [&] { return !paused && !failed && (!waiting || !pool.ready(limit)); });
+                if (stop.stop_requested()) break;
+                guard.unlock();
+                generate([&] { return stop.stop_requested(); });
+                wake.notify_all();
+            }
+        });
+        wake.notify_all();
+    }
+#endif
 };
 
 Session::Session()
@@ -792,6 +861,74 @@ std::string Session::generateBoard(const std::vector<FormField> &fields) {
     return result.str();
 }
 
+std::string Session::splitBoard(const std::vector<FormField> &fields, U128 seed, double threshold) {
+    const bool manual = formFieldText(fields, "manual") == "true";
+    const bool replaySeed = manual && (seed.hi >> 40) == 0xeff002;
+    if (manual && !replaySeed) seed.lo ^= seed.hi;
+    std::unique_ptr<SplitJob> &slot = manual ? replayJob_ : splitJob_;
+    const std::string action = formFieldText(fields, "action");
+    if (action == "stop") {
+        if (slot && slot->id == seed) {
+#ifndef __EMSCRIPTEN__
+            slot->worker = std::jthread();
+#endif
+            if (manual) slot.reset();
+        }
+        return "{\"ok\":true}";
+    }
+    int capacity;
+    const std::string text = formFieldText(fields, "limit");
+    char *end;
+    const double limit = std::strtod(text.c_str(), &end);
+    if (!parseInteger(formFieldText(fields, "capacity"), capacity) || capacity < 1 ||
+        end == text.c_str() || *end || !std::isfinite(limit) || limit < 0 || limit > 100 ||
+        threshold > 800 || (action != "take" && action != "fill")) return error(Error::EffThreshold);
+    if (manual) capacity = 1;
+    if (!slot || !(slot->id == seed) || slot->target != threshold) {
+        const unsigned long long replay = replaySeed ? seed.hi & 0xffffffffffULL : 0;
+        slot.reset(new SplitJob(seed, threshold, capacity, replay));
+    }
+    SplitJob &job = *slot;
+#ifndef __EMSCRIPTEN__
+    std::unique_lock<std::mutex> guard(job.mutex);
+#endif
+    job.limit = limit;
+    job.pool.resize(capacity);
+    job.waiting = action == "take";
+    if (job.failed) return error(Error::Seed);
+    const bool take = job.waiting && job.pool.ready(limit);
+    job.paused = take;
+#ifndef __EMSCRIPTEN__
+    if (!take) job.start();
+#endif
+    std::ostringstream out;
+    out << "{\"ok\":true";
+    if (take) {
+        const Reservoir::Entry entry = job.pool.take();
+        out << ",\"seed\":";
+        writeSeedJson(out, {entry.root, 0xeff0020000000000ULL | entry.ordinal});
+        out << ",\"minefield\":\"";
+        for (int i = 0; i < 256; ++i) out << entry.mines.test(i);
+        out << "\",\"opening\":[";
+        const thrp::Board::Geometry<4> geometry(16, 16, 40);
+        thrp::Cells<4> zeros = ~(entry.mines | geometry.neighborsOf(entry.mines)), largest;
+        while (zeros.any()) {
+            const thrp::Cells<4> region = geometry.takeComponent(zeros).cells;
+            if (region.popcount() > largest.popcount()) largest = region;
+        }
+        bool first = true;
+        largest.forEachSetBit([&](int i) {
+            if (!first) out << ',';
+            out << i;
+            first = false;
+        });
+        out << ']';
+    }
+    out << ",\"stock\":" << job.pool.size() << ",\"rate\":" << std::setprecision(15) << job.pool.rate()
+        << ",\"roots\":" << job.roots.load() << ",\"domCalls\":" << job.calls.load() << '}';
+    return out.str();
+}
+
 std::string Session::generateEffBoard(const std::vector<FormField> &fields) {
     int rows, cols, mines;
     if (parseBoardParameters(fields, rows, cols, mines) != Error::None)
@@ -818,6 +955,10 @@ std::string Session::generateEffBoard(const std::vector<FormField> &fields) {
     U128 seed;
     if (!parseSeed(formFieldText(fields, "seed"), seed)) return error(Error::Seed);
 
+    if (formFieldText(fields, "split") == "true") {
+        if (rows != 16 || cols != 16 || mines != 40) return error(Error::BoardParameters);
+        return splitBoard(fields, seed, threshold);
+    }
     EffOpening::Result &search = getWorkspace().effBoard;
     EffOpening().find(rows, cols, mines, seed, {threshold, domExtraClicks}, search,
         [](int, std::chrono::steady_clock::duration elapsed) { return elapsed >= std::chrono::milliseconds(60); });
@@ -1052,6 +1193,15 @@ std::string Session::searchUpdate() const {
 #endif
 
 std::string Session::handle(const std::string &path, const std::string &body) {
+#ifdef __EMSCRIPTEN__
+    if (path == "/api/eff-tick") {
+        SplitJob *job = body == "manual" ? replayJob_.get() : splitJob_.get();
+        if (!job || job->failed || job->paused || (job->waiting && job->pool.ready(job->limit))) return "0";
+        const std::chrono::steady_clock::time_point end = std::chrono::steady_clock::now() + std::chrono::milliseconds(24);
+        job->generate([&] { return std::chrono::steady_clock::now() >= end; });
+        return "1";
+    }
+#endif
     if (path == "/api/analyze-thrp")
         return analyzeThrP(body);
 #ifdef __EMSCRIPTEN__

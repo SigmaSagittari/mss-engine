@@ -180,6 +180,12 @@
     <ClCompile Include="..\code\algo\thrp_engine\effboard_finder\eff_opening.cpp">
       <Filter>algo\thrp_engine\effboard_finder</Filter>
     </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\effboard_finder\splitting\splitting.cpp">
+      <Filter>algo\thrp_engine\effboard_finder</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\effboard_finder\splitting\reservoir.cpp">
+      <Filter>algo\thrp_engine\effboard_finder</Filter>
+    </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\move_proof\isolated_island.cpp">
       <Filter>algo\thrp_engine\move_proof</Filter>
     </ClCompile>
@@ -314,6 +320,12 @@
       <Filter>algo\thrp_engine\dom</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\effboard_finder\eff_opening.h">
+      <Filter>algo\thrp_engine\effboard_finder</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\effboard_finder\splitting\splitting.h">
+      <Filter>algo\thrp_engine\effboard_finder</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\effboard_finder\splitting\reservoir.h">
       <Filter>algo\thrp_engine\effboard_finder</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\move.h">

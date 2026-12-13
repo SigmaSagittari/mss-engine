@@ -116,7 +116,7 @@ ParallelGameRunner::Event ParallelGameRunner::next(Run &run) {
         if (opening) {
             const FreshGames *fresh = std::get_if<FreshGames>(&group.games);
             const GamePlay::Opening start = fresh
-                ? play.open(slot.match, GamePlay::OpeningMode::Match)
+                ? play.open(slot.match, fresh->endgame ? GamePlay::OpeningMode::Sample : GamePlay::OpeningMode::Match)
                 : play.open(slot.match, std::get<Replay>(group.games).gameSeeds[slot.index]);
             slot.seed = start.gameSeed;
             slot.bv = start.bv;
@@ -124,7 +124,7 @@ ParallelGameRunner::Event ParallelGameRunner::next(Run &run) {
             const int chosen = play.play(slot.match, slot.turn);
             if (slot.observed) {
                 run.continued = id;
-                return Decision{slot.index, slot.turn.candidates, *slot.observed, slot.turn.logits, chosen};
+                return Decision{slot.index, slot.seed, slot.turn.candidates, *slot.observed, slot.turn.logits, chosen};
             }
         }
         InferReservoir::Input &input = slot.observed ? *slot.observed : scratch;

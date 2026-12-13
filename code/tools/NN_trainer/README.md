@@ -35,19 +35,21 @@ code/tools/NN_trainer/
 ├── infer_reservoir.{h,cpp}       # 共享底座：GPU 批推理储藏室（CUDA / TensorRT 双缓冲、单网与合成/D4 推理）
 ├── game_play.{h,cpp}             # 共享底座：高潜开局、对局推进、MoveProof/MicroThrP、候选与 9 维特征提取
 ├── parallel_game_runner.{h,cpp}  # 共享底座：多线程并行对局调度（编译期模板回调）
+├── compatible_layouts.h          # 枚举与当前盘面相容的雷图
 ├── sampler.{h,cpp}               # 算子 1：每步 10% 抽样 + 相容雷图池 + 40,000 次 Adaptive CRN + 乱序落盘
-├── evaluator.{h,cpp}             # 算子 2：单策略/双策略同盘配对闭环评分与报告回放
+├── evaluator.{h,cpp}             # 算子 4：单策略/双策略同盘配对闭环评分与报告回放
 ├── composer.{h,cpp}              # 算子 3：合成策略构造、校验与 JSON 读写
-├── distiller.{h,cpp}             # 算子 4 前半段：教师自对弈写无压缩紧凑临时样本
+├── distiller.{h,cpp}             # 算子 5 前半段：教师自对弈写无压缩紧凑临时样本
 ├── main.cpp                      # 统一原生命令行入口（sample / evaluate / compose / distill-collect）
 ├── build.sh                      # 唯一 C++ 构建脚本（Windows -march=x86-64，Linux -march=native）
 ├── distill.sh                    # 一键蒸馏脚本（串联 distill-collect 与 train/distill.py，自动清理临时样本）
 └── train/                        # 极薄 Python 纯训练层（不含任何闭环推理）
     ├── model.py                  # SingleNet 网络结构、D4 变换表、Exp / Ceff 标签计算
     ├── read_shards.py            # THRPNN1 分片读取与校验（目录/单文件通吃，兼容历史 24 平面/14 标量块）
+    ├── export_cpp.py             # 从 W64-B2 检查点导出桌面与 Wasm 共用的 FP16 权重
     ├── export_onnx.py            # 自动导出 FP16 分头 ONNX、图与数值校验、时间戳双文件发布
     ├── train.py                  # 算子 2：离线训练 Exp / Ceff 单网
-    └── distill.py                # 算子 4 后半段：读紧凑样本在 GPU 还原平面与 D4，蒸馏出单网
+    └── distill.py                # 算子 5 后半段：读紧凑样本在 GPU 还原平面与 D4，蒸馏出单网
 ```
 
 ## 环境与构建

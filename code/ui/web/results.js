@@ -13,15 +13,15 @@ function renderSearchPanel() {
     renderDetail();
 }
 
-function formatCount(value) {
+function formatCount(value, compact = false) {
     const scientific = typeof value === "string" && value.includes("e") ? value : Number(value).toExponential(6);
     const [mantissa, exponentText] = scientific.split("e");
     const exponent = Number(exponentText);
-    if (exponent >= 15)
+    if (exponent >= (compact ? 21 : 15))
         return scientific;
     const unit = Math.max(0, Math.floor(exponent / 3));
-    const digits = (Number(mantissa) * 10 ** (exponent - unit * 3)).toPrecision(7);
-    return (unit <= 1 ? Number(digits).toString() : digits) + ["", "K", "M", "B", "T"][unit];
+    const digits = (Number(mantissa) * 10 ** (exponent - unit * 3)).toPrecision(compact ? 4 : 7);
+    return (compact || unit <= 1 ? Number(digits).toString() : digits) + ["", "K", "M", "B", "T", "Qa", "Qi"][unit];
 }
 
 function formatPercent(value) {
@@ -127,7 +127,7 @@ function renderDetail() {
     }
     const engine = search.result?.engine;
     parts["score-row"].hidden = !move;
-    updateText(parts.engine, move ? tr(detailLabels[engine][0]) : "");
+    updateText(parts.engine, move ? tr(engine === SearchEngine.BruteForce ? "endgameBruteforce" : detailLabels[engine][0]) : "");
     if (move) {
         updateText(parts["score-label"], tr(detailLabels[engine][1]));
         const score = move.value;

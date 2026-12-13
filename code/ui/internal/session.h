@@ -77,6 +77,9 @@ struct Session {
   private:
     enum class SearchAction { Pause = 1, Resume = 2 };
     struct FormField;
+    struct SplitJob;
+    std::unique_ptr<SplitJob> splitJob_, replayJob_;
+    std::string splitBoard(const std::vector<FormField> &fields, U128 seed, double threshold);
     struct Analysis;
     struct SearchTask;
     struct Workspace;

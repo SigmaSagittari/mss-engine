@@ -82,6 +82,7 @@ function selectEnvironment(name) {
     const efficiency = isEfficiency();
     document.title = efficiency ? "MSS · Efficiency" : "MSS · Winrate";
     for (const element of document.querySelectorAll("[data-efficiency-only]")) element.hidden = !efficiency;
+    byId("settings-category-eff").disabled = !efficiency;
     byId("settings-category-thrp").disabled = !efficiency;
     byId("settings-category-" + (efficiency ? "thrp" : "winrate")).checked = true;
     setLocalizedText(byId("settings-tab-winrate"), efficiency ? "fallbackSolver" : "winrateSolver");
