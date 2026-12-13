@@ -1,5 +1,6 @@
 #include "sampler.h"
 
+#include "compatible_layouts.h"
 #include "game_play.h"
 #include "algo/thrp_engine/dom/dom.h"
 #include "algo/thrp_engine/effboard_finder/eff_opening.h"
@@ -73,8 +74,12 @@ struct Sampler::Run {
             assert_(ways > 0, "采样根不存在相容雷图");
             if (ways >= 8192) return;
             Workspace &workspace = Sampler().getWorkspace();
-            enumerate(analysis->position, analysis->positions, analysis->assignments, workspace.layout, workspace.solutions,
-                      workspace.freeCells, workspace.suffixMin, workspace.suffixMax);
+            CompatibleLayouts().enumerate(analysis->position, analysis->positions, analysis->assignments, workspace.layout, workspace.solutions,
+                                          workspace.freeCells, workspace.suffixMin, workspace.suffixMax, [&](const Grid<char> &layout) {
+                Bits mines;
+                for (int cell = 0; cell < 256; ++cell) if (layout[0][cell]) mines.set(cell);
+                pending.push_back(mines);
+            });
             analysis.reset();
             assert_(pending.size > 0 && pending.size < 8192, "相容雷图枚举数量无效");
             std::sort(pending.data, pending.data + pending.size, [](const Bits &a, const Bits &b) {
@@ -132,82 +137,6 @@ struct Sampler::Run {
             const EffOpening::Estimate estimate = EffOpening().estimate(layout, 160);
             const int budget = (100 * estimate.threeBV - 1) / 160;
             return estimate.clicks <= budget || ThrPDom().minimum(layout, budget).found() ? estimate.threeBV : 0;
-        }
-
-        void enumerate(const Position::State &position, const Position::Pool &positions, probability::ShapeSolver::AssignmentPool &assignments,
-                       Grid<char> &layout, vector<probability::ShapeSolver::Assignments> &solutions,
-                       vector<int> &freeCells, vector<int> &suffixMin, vector<int> &suffixMax) {
-            using ShapeSolver = probability::ShapeSolver;
-            using Structure = probability::Structure;
-            const Structure::Pool::Instances &instances = positions.structure.instances;
-            const int count = position.structure.instanceIds.size;
-            solutions.resize(count);
-            freeCells.resize(0);
-            suffixMin.resize(count + 1);
-            suffixMax.resize(count + 1);
-            position.basic.tCells([&](int cell) { freeCells.push_back(cell); });
-            for (int i = 0; i < 256; ++i) layout[0][i] = position.basic.marks[0][i] == probability::Basic::Mark::F;
-            suffixMin[count] = 0;
-            suffixMax[count] = freeCells.size;
-            for (int i = count - 1; i >= 0; --i) {
-                const Structure::Instance &instance = instances.list[position.structure.instanceIds[i]];
-                solutions[i] = ShapeSolver().assignments(instance, assignments);
-                int least = 256, most = 0;
-                for (const ShapeSolver::Assignment &entry : assignments.storage.entries.span(solutions[i].entries)) {
-                    least = std::min(least, entry.mineCount);
-                    most = std::max(most, entry.mineCount);
-                }
-                suffixMin[i] = suffixMin[i + 1] + least;
-                suffixMax[i] = suffixMax[i + 1] + most;
-            }
-            const auto free = [&]<typename Self>(const Self &self, int first, int remaining) -> void {
-                if (!remaining) {
-                    Bits mines;
-                    for (int cell = 0; cell < 256; ++cell) if (layout[0][cell]) mines.set(cell);
-                    pending.push_back(mines);
-                    return;
-                }
-                for (int i = first; i <= (int)freeCells.size - remaining; ++i) {
-                    layout[0][freeCells[i]] = 1;
-                    self(self, i + 1, remaining - 1);
-                    layout[0][freeCells[i]] = 0;
-                }
-            };
-            const auto blocks = [&]<typename Self>(const Self &self, int index, int remaining) -> void {
-                if (index == count) {
-                    free(free, 0, remaining);
-                    return;
-                }
-                const Structure::Instance &instance = instances.list[position.structure.instanceIds[index]];
-                const ShapeSolver::Assignments &solution = solutions[index];
-                for (const ShapeSolver::Assignment &entry : assignments.storage.entries.span(solution.entries)) {
-                    const int left = remaining - entry.mineCount;
-                    if (left < suffixMin[index + 1] || left > suffixMax[index + 1]) continue;
-                    const auto boxes = [&]<typename BoxSelf>(const BoxSelf &recur, int box) -> void {
-                        if (box == solution.boxCount) {
-                            self(self, index + 1, left);
-                            return;
-                        }
-                        const vectorPool<int>::vector cells = instances.boxes.span(instance.boxes)[box];
-                        const int mines = assignments.storage.boxMines.data[solution.boxMines.offset + entry.boxMinesOffset + box];
-                        const auto choices = [&]<typename CellSelf>(const CellSelf &select, int first, int needed) -> void {
-                            if (!needed) {
-                                recur(recur, box + 1);
-                                return;
-                            }
-                            for (int i = first; i <= (int)cells.count - needed; ++i) {
-                                const int cell = instances.cells.data[cells.offset + i];
-                                layout[0][cell] = 1;
-                                select(select, i + 1, needed - 1);
-                                layout[0][cell] = 0;
-                            }
-                        };
-                        choices(choices, 0, mines);
-                    };
-                    boxes(boxes, 0);
-                }
-            };
-            blocks(blocks, 0, position.board.totalMines - position.basic.mineSum);
         }
     };
 

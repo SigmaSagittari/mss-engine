@@ -26,6 +26,9 @@ jobs="${JOBS:-$(nproc)}"
 [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || { echo 'JOBS 须为正整数' >&2; exit 2; }
 if ((jobs > 8)); then jobs=8; fi
 flags=(-std=gnu++20 -O3 "-march=$arch" -fomit-frame-pointer -Wall -Wextra -pedantic -Werror -pthread)
+if "$cxx" -Werror -Wmaybe-uninitialized -x c++ -fsyntax-only /dev/null >/dev/null 2>&1; then
+    flags+=(-Wno-maybe-uninitialized)
+fi
 mapfile -d '' sources < <(find "$code/core" "$code/game" "$code/algo" -name '*.cpp' -print0 | sort -z)
 sources+=("$here"/*.cpp)
 

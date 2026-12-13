@@ -197,6 +197,11 @@
                         <span id="eff-znt-warning" data-i18n="effZntWarning" hidden></span>
                         <button id="open-znt" type="button" aria-haspopup="dialog" data-i18n="zntDistribution"></button>
                     </p>
+                    <div id="eff-inventory" hidden>
+                        <div><strong id="eff-stock"></strong><span id="eff-related"></span></div>
+                        <progress id="eff-fill" value="0" max="10000" aria-labelledby="eff-stock"></progress>
+                        <div class="settings-caption"><span id="eff-method"></span><span id="eff-roots"></span></div>
+                    </div>
                 </div>
                 <label class="settings-group" for="rng-seed"><span data-i18n="seedLabel"></span>
                     <input id="rng-seed" type="text" maxlength="32" pattern="[0-9a-fA-F]{32}" data-i18n-title="seedTip" spellcheck="false" data-i18n-placeholder="seedPlaceholder">
@@ -210,26 +215,38 @@
         </form>
     </dialog>
     <dialog id="znt-dialog" aria-labelledby="znt-title">
-        <div class="settings-title"><h2 id="znt-title" data-i18n="zntDistribution"></h2><button type="button" data-close data-i18n="close"></button></div>
-        <div class="dialog-body znt-body">
+        <div class="settings-title"><h2 id="znt-title" data-i18n="zntDistribution"></h2>
             <select id="znt-difficulty" data-i18n-aria-label="difficulty">
                 <option value="beginner" data-i18n="beginner"></option>
                 <option value="intermediate" data-i18n="intermediate"></option>
                 <option value="advanced" data-i18n="advanced"></option>
             </select>
+            <button type="button" data-close data-i18n="close"></button>
+        </div>
+        <div class="dialog-body znt-body">
             <div class="znt-tabs" role="group" data-i18n-aria-label="zntDistribution">
                 <button id="znt-show-average" type="button" aria-controls="znt-average" aria-pressed="true" data-i18n="zntAverage"></button>
                 <button id="znt-show-heatmap" type="button" aria-controls="znt-heatmap" aria-pressed="false" data-i18n="zntHeatmap"></button>
             </div>
             <section id="znt-average">
-                <p id="znt-sample-size" class="znt-note"></p>
+                <div class="znt-note">
+                    <span id="znt-sample-size"></span>
+                    <span data-i18n="zntEstimateNote"></span>
+                </div>
                 <div class="znt-table-scroll" tabindex="0" data-i18n-aria-label="zntAverage">
+                    <table class="znt-table" id="znt-bands" hidden>
+                        <thead><tr><th scope="col">ZNT (%)</th>
+                            <th scope="col" data-i18n="zntOddsInterval"></th>
+                            <th scope="col" data-i18n="zntBand"></th>
+                            <th scope="col" data-i18n="zntBothHits"></th></tr></thead>
+                        <tbody></tbody>
+                    </table>
                     <table class="znt-table">
                         <thead><tr>
                             <th scope="col">ZNT (%)</th>
                             <th scope="col" data-i18n="zntOneIn"></th>
-                            <th scope="col" data-i18n="zntFrequency"></th>
-                            <th scope="col" data-i18n="zntBoardCount"></th>
+                            <th scope="col" data-i18n="zntBand"></th>
+                            <th scope="col" data-i18n="zntBothHits"></th>
                         </tr></thead>
                         <tbody id="znt-frequency"></tbody>
                     </table>
@@ -238,7 +255,7 @@
             <section id="znt-heatmap" hidden>
                 <canvas id="znt-chart" role="img" data-i18n-aria-label="zntHeatmapLabel"></canvas>
                 <div class="znt-legend">
-                    <span data-i18n="zntLogCount"></span><span>1</span><span class="znt-gradient" aria-hidden="true"></span><span id="znt-max-count"></span>
+                    <span id="znt-count-scale"></span><span id="znt-min-count"></span><span class="znt-gradient" aria-hidden="true"></span><span id="znt-max-count"></span>
                     <label><span data-i18n="zntXAxis"></span><select id="znt-x-axis">
                         <option value="znt">ZNT</option>
                         <option value="cls">CLS</option>
@@ -247,6 +264,7 @@
                         <button id="znt-zoom-out" type="button" data-i18n-aria-label="zntZoomOut" data-i18n-title="zntZoomOut">−</button>
                         <button id="znt-zoom-in" type="button" data-i18n-aria-label="zntZoomIn" data-i18n-title="zntZoomIn">+</button>
                     </div>
+                    <label><input id="znt-split" type="checkbox"><span data-i18n="zntIncludeSplit"></span></label>
                 </div>
                 <p id="znt-cell-details" role="status"></p>
             </section>
@@ -283,6 +301,8 @@
                 <label class="settings-tab" id="settings-tab-winrate" for="settings-category-winrate"></label>
                 <input class="settings-category-radio" id="settings-category-thrp" type="radio" name="settings-category" value="thrp">
                 <label class="settings-tab" data-efficiency-only id="settings-tab-thrp" for="settings-category-thrp" data-i18n="thrpSolver"></label>
+                <input class="settings-category-radio" id="settings-category-eff" type="radio" name="settings-category" value="eff">
+                <label class="settings-tab" data-efficiency-only for="settings-category-eff" id="settings-tab-eff">Eff Board</label>
                 <input class="settings-category-radio" id="settings-category-display" type="radio" name="settings-category" value="display">
                 <label class="settings-tab" id="settings-tab-display" for="settings-category-display" data-i18n="display"></label>
                 <input class="settings-category-radio" id="settings-category-interaction" type="radio" name="settings-category" value="interaction">
@@ -358,6 +378,13 @@
                         </div>
                         <p class="settings-caption" data-i18n="thrpCusRule"></p>
                     </section>
+                </section>
+                <section id="settings-eff" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-eff">
+                    <label class="settings-row"><span data-i18n="poolBackground"></span><input id="eff-background" type="checkbox"></label>
+                    <label class="settings-row"><span data-i18n="poolSplit"></span><input id="eff-split" type="checkbox"></label>
+                    <label class="settings-row"><span data-i18n="poolCapacity"></span><input id="eff-capacity" type="number" required min="1" step="1" value="10000"></label>
+                    <label class="settings-row"><span data-i18n="poolLimit"></span><input id="eff-limit" type="number" required min="0" max="100" step="any" value="5"></label>
+                    <p class="settings-caption" data-i18n="poolHint"></p>
                 </section>
                 <section id="settings-display" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-display">
                     <label class="settings-row"><span data-i18n="showProbability"></span><input id="probability-display" type="checkbox" checked></label>

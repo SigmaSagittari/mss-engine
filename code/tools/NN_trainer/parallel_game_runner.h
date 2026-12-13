@@ -19,14 +19,16 @@ struct ParallelGameRunner {
 
     struct FreshGames {
         int count;
+        bool endgame; // 启用采样主盘的残局锁招。
 
-        FreshGames(int count) : count(count) {}
+        FreshGames(int count, bool endgame = false) : count(count), endgame(endgame) {}
     };
 
     struct Decision {
         int gameIndex;
+        U128 gameSeed;
         const vector<thrp::Move> &candidates;
-        const InferReservoir::Input &input;
+        const InferReservoir::Input &input; // 本次模型决策前的盘面。
         const vector<float> &logits;
         int chosen; // candidates 的零基下标。
     };

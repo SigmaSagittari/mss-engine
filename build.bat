@@ -23,7 +23,7 @@ exit /b 1
 # POWERSHELL BUILD
 $ErrorActionPreference = 'Stop'
 $compiler = 'D:/codeenvset/mingw64/bin/g++.exe'
-$flags = '-std=gnu++20 -O3 -march=x86-64 -fomit-frame-pointer -Wall -Wextra -pedantic -Icode'
+$flags = '-std=gnu++20 -O3 -march=x86-64 -fomit-frame-pointer -Wall -Wextra -pedantic -Wno-maybe-uninitialized -Icode'
 $root = (Get-Location).Path
 $sources = @(Get-ChildItem -LiteralPath 'code' -Recurse -Filter '*.cpp' | Sort-Object FullName | ForEach-Object { $_.FullName.Substring($root.Length + 1).Replace('\', '/') } | Where-Object { -not $_.StartsWith('code/tools/') })
 foreach ($source in $sources) { [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName("build-mingw/obj/$source.o")) }
