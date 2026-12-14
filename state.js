@@ -1,39 +1,33 @@
-const boardElement = document.getElementById("board");
-const cellEditor = document.getElementById("cell-editor");
-const boardMessage = document.getElementById("board-message");
-const analysisMessage = document.getElementById("analysis-message");
-const analysisGoal = document.getElementById("analysis-goal");
-const cellDetailPanel = document.getElementById("cell-detail");
+const byId = document.getElementById.bind(document);
+const boardElement = byId("board");
+const cellEditor = byId("cell-editor");
+const boardMessage = byId("board-message");
+const analysisMessage = byId("analysis-message");
+const environment = byId("environment");
+const cellDetailPanel = byId("cell-detail");
 const cellDetail = { panel: cellDetailPanel,
     parts: Object.fromEntries(Array.from(cellDetailPanel.querySelectorAll("[data-detail]"), element => [element.dataset.detail, element])),
     cell: -1, revision: 0, data: null };
-const difficulty = document.getElementById("difficulty");
-const customSettings = document.getElementById("custom-settings");
-const settingsDialog = document.getElementById("settings-dialog");
-const templatePrefix = document.getElementById("template-prefix");
-const ltrEventLimit = document.getElementById("ltr-event-limit");
-const policyNodeBudget = document.getElementById("policy-node-budget");
-const shapeAlgo = document.getElementById("shape-algo");
-const probabilityDisplay = document.getElementById("probability-display");
-const coordinateDisplay = document.getElementById("coordinate-display");
-const cellSizeSetting = document.getElementById("cell-size");
-const rngSeedInput = document.getElementById("rng-seed");
-const boardStringInput = document.getElementById("board-string");
-const boardExportStatus = document.getElementById("board-export-status");
-const importBoardStringButton = document.getElementById("import-board-string");
-const bruteEnabled = document.getElementById("endgame-enabled");
-const endgameCandidateLimit = document.getElementById("endgame-candidate-limit");
-const endgameCheckAllMoves = document.getElementById("endgame-check-all-moves");
-const endgameMultithread = document.getElementById("endgame-multithread");
-const endgameMaxThreads = document.getElementById("endgame-max-threads");
-const analysisSummary = document.getElementById("analysis-summary");
-const searchStatus = document.getElementById("search-status");
-const searchCount = document.getElementById("search-count");
-const searchSpeed = document.getElementById("search-speed");
-const searchDepth = document.getElementById("search-depth");
-const boardCountRow = document.getElementById("board-count-row");
-const boardCount = document.getElementById("board-count");
-const thrpResultPanel = document.getElementById("thrp-result");
+const difficulty = byId("difficulty");
+const customSettings = byId("custom-settings");
+const settingsDialog = byId("settings-dialog");
+const templatePrefix = byId("template-prefix");
+const ltrEventLimit = byId("ltr-event-limit");
+const policyNodeBudget = byId("policy-node-budget");
+const shapeAlgo = byId("shape-algo");
+const probabilityDisplay = byId("probability-display");
+const coordinateDisplay = byId("coordinate-display");
+const cellSizeSetting = byId("cell-size");
+const rngSeedInput = byId("rng-seed");
+const boardStringInput = byId("board-string");
+const boardExportStatus = byId("board-export-status");
+const importBoardStringButton = byId("import-board-string");
+const bruteEnabled = byId("endgame-enabled");
+const endgameCandidateLimit = byId("endgame-candidate-limit");
+const endgameCheckAllMoves = byId("endgame-check-all-moves");
+const endgameMultithread = byId("endgame-multithread");
+const endgameMaxThreads = byId("endgame-max-threads");
+const thrpResultPanel = byId("thrp-result");
 let mode = "play";
 let playState = null;
 let analysisState = null;
@@ -50,12 +44,24 @@ let probabilityRevision = 0;
 let probabilityPending = false;
 let operationBusy = false;
 let thrpController = null;
-const analysisButton = document.getElementById("analysis-button");
-const searchWidths = ["search-root-width", "search-middle-width", "search-deep-width"].map((id) => document.getElementById(id));
+const analysisButton = byId("analysis-button");
+const searchWidths = ["search-root-width", "search-middle-width", "search-deep-width"].map((id) => byId(id));
 function makeRandomSeed() {
     const words = new Uint32Array(4);
     crypto.getRandomValues(words);
     return { lo: (BigInt(words[0]) << 32n) | BigInt(words[1]), hi: (BigInt(words[2]) << 32n) | BigInt(words[3]) };
+}
+
+function openBoard(nextMode, initialProbability) {
+    clearThrPResult();
+    boardPresses.clear();
+    if (mode === "reviewer") reviewer.leave();
+    mode = nextMode;
+    hoveredCell = -1;
+    scheduleProbabilityUpdate();
+    if (initialProbability !== undefined && probabilityPending)
+        probabilities = Array(playState.cells.length).fill(initialProbability);
+    render();
 }
 
 function activeState() {

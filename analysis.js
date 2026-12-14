@@ -1,11 +1,12 @@
 // 普通分析串行引用同一个计算 ID；候选标记 G 不改变观测约束。
-function calculate(state, options = {}) {
+function calculate(state, options, isCurrent) {
     const config = { algo: shapeAlgo.value };
     if (options.risk) Object.assign(config, templateRiskSettings());
     const snapshot = { ...boardSnapshot(state), algo: config.algo };
     const key = JSON.stringify(snapshot);
     const includeProbabilities = options.includeProbabilities ?? true;
     const task = async () => {
+        if (!isCurrent()) return;
         const cached = cachedAnalysis && cachedAnalysis.key === key ? cachedAnalysis : null;
         if (cached && options.cell === undefined && (!includeProbabilities || cached.data.probabilities))
             return cached.data;
@@ -39,12 +40,8 @@ function resetCellDetail() {
     setLocalizedText(cellDetail.parts.status);
 }
 
-function clearBoardSelection() {
-    selectedCell = -1;
-}
-
 function updateDetailSelection() {
-    const candidate = !thrpResult && search.result ? selectedCandidate() : null;
+    const candidate = !thrpResult && search.result ? candidateView.selected : null;
     const cell = mode === "analysis" && selectedCell >= 0 ? selectedCell : candidate?.cell ?? -1;
     if (cell === cellDetail.cell) return;
     if (cell >= 0) requestDetail(cell);
@@ -57,6 +54,7 @@ function updateDetailSelection() {
 async function requestDetail(cell) {
     const request = ++cellDetail.revision;
     const state = activeState();
+    const isCurrent = () => request === cellDetail.revision && activeState() === state;
     const changed = cellDetail.cell !== cell;
     cellDetail.cell = cell;
     const revealed = state.cells[cell] >= "0" && state.cells[cell] <= "8";
@@ -66,14 +64,14 @@ async function requestDetail(cell) {
     }
     if (changed || !cellDetail.data) setDetail(null, "reading");
     try {
-        const data = await calculate(state, { cell, includeProbabilities: false, risk: true });
-        if (request === cellDetail.revision && activeState() === state) {
+        const data = await calculate(state, { cell, includeProbabilities: false, risk: true }, isCurrent);
+        if (isCurrent()) {
             candidateCount = data.candidateCount;
             setDetail(data);
-            renderAnalysisResult();
+            renderLayoutCount();
         }
     } catch (error) {
-        if (request === cellDetail.revision && activeState() === state) {
+        if (isCurrent()) {
             const message = localizedError(error);
             setDetail(null, message.key, ...message.args);
         }
@@ -81,21 +79,20 @@ async function requestDetail(cell) {
 }
 
 function openAnalysis(board, message = "") {
-    clearThrPResult();
-    boardPresses.clear();
-    analysisState = board ?? { ...boardSnapshot(playState), clicks: playState.clicks, playerFlags: new Set(playState.playerFlags), candidates: new Set() };
-    if (mode === "reviewer") reviewer.leave();
-    mode = "analysis";
-    hoveredCell = -1;
+    const source = activeState() ?? playState;
+    analysisState = board ?? { ...boardSnapshot(source), clicks: source.clicks, playerFlags: new Set(source.playerFlags), candidates: new Set() };
     analysisBrush = null;
-    scheduleProbabilityUpdate();
-    render();
+    openBoard("analysis");
     setMessage(boardMessage, message, message ? "success" : "");
 }
 
 function scheduleProbabilityUpdate(keepPrevious = false) {
-    if (!keepPrevious) clearBoardSelection();
+    if (!keepPrevious) selectedCell = -1;
     search.clear();
+    updateProbabilities(keepPrevious);
+}
+
+function updateProbabilities(keepPrevious = false) {
     const revision = ++probabilityRevision;
     const state = activeState();
     const finished = mode === "play" && (state.lost || state.won);
@@ -105,62 +102,54 @@ function scheduleProbabilityUpdate(keepPrevious = false) {
         candidateCount = "";
         return;
     }
+    const isCurrent = () => revision === probabilityRevision;
     probabilityUpdateQueue = probabilityUpdateQueue.then(async () => {
-        if (revision !== probabilityRevision)
+        if (!isCurrent())
             return;
         try {
-            const result = await calculate(state);
-            if (revision !== probabilityRevision)
+            const result = await calculate(state, {}, isCurrent);
+            if (!isCurrent())
                 return;
             // 编辑器可以清除个别格的显示值，计算缓存仍保留完整结果。
             probabilities = result.probabilities.slice();
             candidateCount = result.candidateCount;
             probabilityPending = false;
-            render();
+            renderProbabilities();
         } catch (error) {
-            if (revision !== probabilityRevision)
+            if (!isCurrent())
                 return;
             probabilities = null;
             probabilityPending = false;
             candidateCount = "";
-            render();
+            renderProbabilities();
             setErrorMessage(boardMessage, error);
         }
     });
 }
 
 function editAnalysisCells(targets, value, firstStrokeEdit = false) {
-    if (value === "G") {
-        const changed = [...targets];
-        for (const cell of changed)
-            if (!analysisState.candidates.delete(cell)) analysisState.candidates.add(cell);
-        if (firstStrokeEdit && changed.length) {
-            clearThrPResult();
-            search.clear();
-        }
-        return changed;
-    }
-    const previous = analysisState.cells;
-    const changed = [...targets].filter(cell => previous[cell] !== value);
+    const { cells, candidates, playerFlags } = analysisState;
+    const marking = value === "G";
+    const changed = marking ? [...targets] : [...targets].filter(cell => cells[cell] !== value);
     if (!changed.length) return changed;
-    const cells = previous.split("");
-    const revealed = /[0-8]/.test(value);
-    const hidden = value === "?";
-    let observationChanged = !hidden;
-    let clicks = analysisState.clicks;
-    for (const cell of changed) {
-        const wasHidden = previous[cell] === "?";
-        observationChanged ||= !wasHidden;
-        if (revealed || /[0-8]/.test(previous[cell])) clicks = null;
-        if (revealed) analysisState.playerFlags.delete(cell);
-        if (hidden && probabilities && !wasHidden)
-            probabilities[cell] = undefined;
-        cells[cell] = value;
+    if (marking) {
+        for (const cell of changed)
+            if (!candidates.delete(cell)) candidates.add(cell);
+    } else {
+        const next = cells.split("");
+        const revealed = /[0-8]/.test(value);
+        let clicks = analysisState.clicks;
+        for (const cell of changed) {
+            if (revealed || /[0-8]/.test(cells[cell])) clicks = null;
+            if (revealed) playerFlags.delete(cell);
+            if (value === "?" && probabilities) probabilities[cell] = undefined;
+            next[cell] = value;
+        }
+        analysisState = { ...analysisState, cells: next.join(""), clicks };
+        ++probabilityRevision;
+        if (firstStrokeEdit) ++cellDetail.revision;
     }
-    analysisState = { ...analysisState, cells: cells.join(""), clicks };
-    if (observationChanged) ++probabilityRevision;
     if (firstStrokeEdit) {
-        ++cellDetail.revision;
         clearThrPResult();
         search.clear();
     }
@@ -168,13 +157,13 @@ function editAnalysisCells(targets, value, firstStrokeEdit = false) {
 }
 
 function finishAnalysisEdit(previous, candidatesChanged = false) {
-    if (previous === analysisState.cells && !candidatesChanged) return;
+    const boardChanged = previous !== analysisState.cells;
+    if (!boardChanged && !candidatesChanged) return;
     clearThrPResult();
-    if (previous === analysisState.cells)
-        search.clear();
-    else
+    if (boardChanged) {
         scheduleProbabilityUpdate(true);
-    if (selectedCell >= 0 && previous !== analysisState.cells) requestDetail(selectedCell);
+        if (selectedCell >= 0) requestDetail(selectedCell);
+    } else search.clear();
     render();
     setMessage(boardMessage, "editedBoard", "success");
 }
@@ -197,24 +186,23 @@ function showThrPProgress(progress) {
     setMessage(analysisMessage, key, "", progress);
 }
 
-function thrpSnapshot(clicks) {
-    const state = activeState();
-    const { playerFlags } = state;
-    const mask = Array.from(state.cells, (_, cell) => playerFlags.has(cell) ? "1" : "0").join("");
-    const snapshot = { ...analysisSnapshot(state), playerFlags: mask };
+function thrpSnapshot(state, clicks = state.clicks) {
+    const playerFlags = Array.from(state.cells, (_, cell) => state.playerFlags.has(cell) ? "1" : "0").join("");
+    const snapshot = { ...analysisSnapshot(state), playerFlags };
     if (clicks !== null) snapshot.clicks = clicks;
     return snapshot;
 }
 
-async function requestThrPAnalysis(fields, details = false) {
-    if (operationBusy || (mode === "play" && (playState.lost || playState.won)))
-        return;
-    if (!fields) return;
-    const strategy = thrpStrategy.value;
-    const scoreTable = document.getElementById("thrp-score-table").value;
-    const limits = {};
+function thrpSettings(strategy, stopAfterProof, valueProperty) {
+    const settings = { strategy, stopAfterProof, scoreTable: byId("thrp-score-table").value };
     for (const input of document.querySelectorAll('#settings-thrp input[type="number"][name]'))
-        limits[input.name] = input.valueAsNumber;
+        settings[input.name] = input[valueProperty];
+    return settings;
+}
+
+async function requestThrPAnalysis(fields, details = false) {
+    if (!fields || operationBusy || (mode === "play" && (playState.lost || playState.won))) return;
+    const settings = thrpSettings(thrpStrategy.value, !details, "valueAsNumber");
     const controller = new AbortController();
     operationBusy = true;
     search.clear();
@@ -229,16 +217,17 @@ async function requestThrPAnalysis(fields, details = false) {
         await search.stopQueue;
         controller.signal.throwIfAborted();
         const result = await requestApi("/api/analyze-thrp/stream",
-            { ...fields, ...limits, algo: shapeAlgo.value, scoreTable, strategy, stopAfterProof: !details },
+            { ...fields, ...settings, algo: shapeAlgo.value },
             { signal: controller.signal, onProgress: showThrPProgress });
         controller.signal.throwIfAborted();
-        if (strategy !== thrpStrategy.value) return;
-        if (!Object.values(ThrPStatus).includes(result.status))
+        if (settings.strategy !== thrpStrategy.value) return;
+        if (!Object.values(ThrPStatus).includes(result.status) || !Object.values(ThrPEngine).includes(result.engine) ||
+            !Array.isArray(result.moves) || (result.move && !Object.values(ThrPAction).includes(result.move.kind)))
             throw new UiError("outdatedWasm");
-        if (!Object.values(ThrPEngine).includes(result.engine))
-            throw new UiError("outdatedWasm");
-        if (!Array.isArray(result.moves) || (result.move && !Object.values(ThrPAction).includes(result.move.kind)))
-            throw new UiError("outdatedWasm");
+        if (!fields.candidates && result.engine === ThrPEngine.JavaSafeEff && !result.move) {
+            useWinrate = true;
+            return;
+        }
         if (result.engine === ThrPEngine.JavaSafeEff || result.engine === ThrPEngine.NN) {
             clearThrPResult();
             thrpResult = result;
@@ -280,7 +269,7 @@ async function requestThrPAnalysis(fields, details = false) {
         if (controller.signal.aborted) setMessage(analysisMessage, "thrpStopped");
         else if (fields.clicks === undefined && error.key === ApiError.ThrPClicks) {
             setMessage(analysisMessage, "");
-            const input = document.getElementById("thrp-clicks");
+            const input = byId("thrp-clicks");
             input.value = "";
             thrpDialog.showModal();
             input.focus();
