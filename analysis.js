@@ -1,285 +1,212 @@
-// 普通分析串行引用同一个计算 ID；候选标记 G 不改变观测约束。
-function calculate(state, options, isCurrent) {
-    const config = { algo: shapeAlgo.value };
-    if (options.risk) Object.assign(config, templateRiskSettings());
-    const snapshot = { ...boardSnapshot(state), algo: config.algo };
-    const key = JSON.stringify(snapshot);
-    const includeProbabilities = options.includeProbabilities ?? true;
-    const task = async () => {
-        if (!isCurrent()) return;
-        const cached = cachedAnalysis && cachedAnalysis.key === key ? cachedAnalysis : null;
-        if (cached && options.cell === undefined && (!includeProbabilities || cached.data.probabilities))
-            return cached.data;
-        const input = cached ? { analysisId: cached.data.analysisId } : snapshot;
-        const result = await requestApi("/api/analyze", { ...input, ...config, ...options, includeProbabilities });
-        cachedAnalysis = { key, data: { ...cached?.data, ...result } };
-        return options.cell === undefined ? cachedAnalysis.data : result;
-    };
-    analysisRequestQueue = analysisRequestQueue.then(task, task);
-    return analysisRequestQueue;
-}
+import {byId, updateText} from "./view.js";
+import {tr, formatCount} from "./i18n.js";
+import {request} from "./api.js";
+import {riskSettings, winConfig, thrConfig} from "./config.js";
+import {isEfficiency} from "./settings.js";
+import {cellButton, hoveredCell, drawViewport} from "./board.js";
+import {candidates, filterAt, resetSelection} from "./candidates.js";
+import {renderDetail} from "./results.js";
 
-function templateRiskSettings() {
-    const prefix = Number(templatePrefix.value);
-    const eventLimit = Number(ltrEventLimit.value);
-    if (!Number.isInteger(prefix) || prefix < 1 || prefix > Number(templatePrefix.max)) throw new UiError(ApiError.TemplatePrefix);
-    if (!Number.isInteger(eventLimit) || eventLimit < 1 || eventLimit > 2147483647) throw new UiError(ApiError.LtrEventLimit);
-    return { templatePrefix: prefix, ltrEventLimit: eventLimit };
-}
+const button = byId("analysis-button");
+const opens = byId("opens");
+const keys = document.querySelectorAll(".edit-keys button");
+const conflicts = {BasicConflict:"conflictBasic",MineCountConflict:"conflictMine",ComponentConflict:"conflictComponent"};
 
-function setDetail(data, message = "", ...args) {
-    cellDetail.data = data;
-    setLocalizedText(cellDetail.parts.status, message, ...args);
-    renderDetail();
-}
-
-function resetCellDetail() {
-    ++cellDetail.revision;
-    cellDetail.cell = -1;
-    cellDetail.data = null;
-    setLocalizedText(cellDetail.parts.status);
-}
-
-function updateDetailSelection() {
-    const candidate = !thrpResult && search.result ? candidateView.selected : null;
-    const cell = mode === "analysis" && selectedCell >= 0 ? selectedCell : candidate?.cell ?? -1;
-    if (cell === cellDetail.cell) return;
-    if (cell >= 0) requestDetail(cell);
-    else {
-        resetCellDetail();
-        renderDetail();
+export function initAnalysis(host) {
+    let state, brush, detail, job, revision = 0;
+    const tasks = {};
+    const type = () => isEfficiency() ? "thrp" : "winrate";
+    function cancel(all = true) {
+        if (all || job?.path === "thrp") job = null;
+        delete tasks.thrp;
+        if (all) delete tasks.winrate;
+        resetSelection();
     }
-}
-
-async function requestDetail(cell) {
-    const request = ++cellDetail.revision;
-    const state = activeState();
-    const isCurrent = () => request === cellDetail.revision && activeState() === state;
-    const changed = cellDetail.cell !== cell;
-    cellDetail.cell = cell;
-    const revealed = state.cells[cell] >= "0" && state.cells[cell] <= "8";
-    if (revealed) {
-        setDetail({ probability: 0, observe: null });
-        return;
+    function leave() {
+        ++revision;
+        cancel();
+        detail = brush = null;
+        for (const key of keys) key.setAttribute("aria-pressed","false");
+        renderDetail(null,null);
     }
-    if (changed || !cellDetail.data) setDetail(null, "reading");
-    try {
-        const data = await calculate(state, { cell, includeProbabilities: false, risk: true }, isCurrent);
-        if (isCurrent()) {
-            candidateCount = data.candidateCount;
-            setDetail(data);
-            renderLayoutCount();
+    function draw(board) {
+        const current = tasks[type()];
+        const result = current?.result;
+        const check = state?.probability?.checkError;
+        const editing = host.mode === "analysis";
+        const active = editing || host.mode === "play" && !board?.finished;
+        button.disabled = !active || !!(editing && check);
+        button.textContent = tr(job ? "pauseSearch" : current?.more ? "resumeSearch" : "startAnalysis");
+        byId("analysis-summary").hidden = !result;
+        byId("thrp-result").hidden = !result || result.win;
+        byId("thrp-calculate-details").hidden = result?.engine !== "MoveProof";
+        const message = byId("analysis-message");
+        message.textContent = editing && check ? tr(conflicts[check]) : result?.eligibleLayouts != null && !Number(result.eligibleLayouts) ?
+            tr("unreachable") : result?.engine === "None" ? tr("thrpNoMove") : job && !result ? tr("startingSearch") : "";
+        message.hidden = !message.textContent;
+        if (result) {
+            const {engine,kind,nodes,queries,completedDepth,totalLayouts,eligibleLayouts} = result;
+            const status = job ? "searching" : current.more ? "searchPaused" : null;
+            updateText(byId("search-status"),[engine,kind,result.source,status && tr(status)].filter(Boolean).join(" · "));
+            const count = nodes ?? queries;
+            updateText(byId("search-count"),nodes != null ? tr("nodeCount",formatCount(nodes)) :
+                queries != null ? "Q "+formatCount(queries) : "");
+            updateText(byId("search-speed"), job && count && current.ms ? formatCount(Math.round(count*1000/current.ms))+"/s" : "");
+            updateText(byId("search-depth"),completedDepth != null ? tr("completedDepth",completedDepth) :
+                totalLayouts != null ? eligibleLayouts+" / "+totalLayouts : "");
         }
-    } catch (error) {
-        if (isCurrent()) {
-            const message = localizedError(error);
-            setDetail(null, message.key, ...message.args);
-        }
+        candidates(board,result);
+        renderDetail(board,editing ? detail : null,tasks.winrate?.result);
     }
-}
 
-function openAnalysis(board, message = "") {
-    const source = activeState() ?? playState;
-    analysisState = board ?? { ...boardSnapshot(source), clicks: source.clicks, playerFlags: new Set(source.playerFlags), candidates: new Set() };
-    analysisBrush = null;
-    openBoard("analysis");
-    setMessage(boardMessage, message, message ? "success" : "");
-}
-
-function scheduleProbabilityUpdate(keepPrevious = false) {
-    if (!keepPrevious) selectedCell = -1;
-    search.clear();
-    updateProbabilities(keepPrevious);
-}
-
-function updateProbabilities(keepPrevious = false) {
-    const revision = ++probabilityRevision;
-    const state = activeState();
-    const finished = mode === "play" && (state.lost || state.won);
-    probabilityPending = probabilityDisplay.checked && !finished;
-    if (!keepPrevious || !probabilityPending) probabilities = null;
-    if (!probabilityPending) {
-        candidateCount = "";
-        return;
-    }
-    const isCurrent = () => revision === probabilityRevision;
-    probabilityUpdateQueue = probabilityUpdateQueue.then(async () => {
-        if (!isCurrent())
-            return;
+    async function advance(task) {
+        if (task.running) return;
+        task.running = true;
         try {
-            const result = await calculate(state, {}, isCurrent);
-            if (!isCurrent())
-                return;
-            // 编辑器可以清除个别格的显示值，计算缓存仍保留完整结果。
-            probabilities = result.probabilities.slice();
-            candidateCount = result.candidateCount;
-            probabilityPending = false;
-            renderProbabilities();
-        } catch (error) {
-            if (!isCurrent())
-                return;
-            probabilities = null;
-            probabilityPending = false;
-            candidateCount = "";
-            renderProbabilities();
-            setErrorMessage(boardMessage, error);
+            await run(task);
+        } finally {
+            task.running = false;
+        }
+    }
+    async function run(task) {
+        const win = task.path === "winrate";
+        while (job === task) {
+            const start = performance.now();
+            const amount = Math.min(win ? 500 : 256,task.left);
+            const next = task.result ? await request("analysis/"+task.path+"/advance",
+                win ? {nodeBudget:amount} : {queryBudget:amount}) :
+                await request("analysis/"+task.path+"/start",task.input);
+            if (tasks[task.path] !== task) return;
+            task.ms += performance.now()-start;
+            if (task.result) {
+                const counter = win ? "nodes" : "queries";
+                task.left -= Number(next[counter]) - Number(task.result[counter]);
+            }
+            task.result = {...next,win,minimum:task.input.config.exact?.minThrP?.numerator};
+            task.more = next.searching && task.left > 0;
+            if (!task.more && job === task) job = null;
+            draw(host.current());
+            if (!task.more || job !== task) return;
+            await new Promise(resolve => setTimeout(resolve, 0));
+        }
+    }
+    async function search(proof) {
+        const path = type();
+        if (job) {
+            job = null;
+            draw(host.current());
+            return;
+        }
+        if (!proof && tasks[path]?.more) {
+            job = tasks[path];
+            draw(host.current());
+            return advance(job);
+        }
+        const board = host.current();
+        const win = path === "winrate";
+        const config = win ? winConfig() : thrConfig(board,host.info);
+        const limit = win ? byId("policy-node-budget").valueAsNumber : config.exact.queryLimit || Infinity;
+        const task = {path,input:{config},left:limit < 0 ? Infinity : limit,ms:0};
+        if (proof) task.input.requested = [proof.cell];
+        tasks[path] = job = task;
+        resetSelection();
+        draw(board);
+        if (host.mode === "play") await request("play/analysis");
+        if (job === task) await advance(task);
+    }
+    function failed(error) {
+        job = null;
+        draw(host.current());
+        host.fail(error);
+    }
+    button.onclick = () => search().catch(failed);
+    byId("thrp-calculate-details").onclick = () => search(tasks.thrp.result.moves[0].move).catch(failed);
+
+    async function select(cell) {
+        state.selected = cell;
+        detail = null;
+        drawViewport(true);
+        renderDetail(state,null);
+        if (cell < 0 || /[0-8]/.test(state.cells[cell]) || state.probability?.checkError) return;
+        const id = revision;
+        const response = await request("analysis/cell",{cell,risk:riskSettings()});
+        if (revision !== id || state.selected !== cell) return;
+        detail = response;
+        renderDetail(state,detail,tasks.winrate?.result);
+    }
+    async function load(board, keep = false, selected = -1) {
+        const id = ++revision;
+        cancel(!keep);
+        detail = null;
+        const probability = keep ? state.probability : await request("analysis/probability");
+        if (id !== revision) return;
+        state = {...board,board,probability,selected,playerFlags:new Set(board.flags),used:new Set(board.usedFlags),
+            candidates:new Set(Array.from(board.cells, (v,i)=>v==="G"?i:-1).filter(i=>i>=0))};
+        if (!keep || document.activeElement !== opens) opens.value = board.opens;
+        host.render();
+        if (selected >= 0) await select(selected);
+    }
+    function edit(cell, value) {
+        host.sequence(async () => {
+            if (host.mode !== "analysis") return;
+            const patch = {};
+            if (value === "opens") patch.opens = cell;
+            else if (value === "flag" || value === "used") {
+                if (/[0-8]/.test(state.cells[cell])) return;
+                const key = value === "flag" ? "flags" : "usedFlags";
+                const list = state[key];
+                patch[key] = list.includes(cell) ? list.filter(id=>id!==cell) : [...list,cell];
+            } else patch.changes = [{cell,value:value==="G" && state.cells[cell]==="G" ? "?" : value}];
+            cancel(!!patch.changes);
+            const next = await request("analysis/edit",patch);
+            await load(next,!patch.changes,value==="opens" ? state.selected : cell);
+        });
+    }
+    function activate(cell,right) {
+        if (right) return isEfficiency() && edit(cell,"flag");
+        if (brush) return edit(cell,brush);
+        filterAt(cell);
+        select(state.selected === cell ? -1 : cell).catch(host.fail);
+    }
+    for (const key of keys) key.onclick = () => {
+        brush = brush === key.dataset.value ? null : key.dataset.value;
+        for (const item of keys) item.setAttribute("aria-pressed",String(item.dataset.value===brush));
+    };
+    opens.onchange = () => {
+        if (opens.value && opens.checkValidity()) edit(opens.valueAsNumber,"opens");
+        else opens.value = state.opens;
+    };
+    document.addEventListener("keydown",event=>{
+        if (host.mode !== "analysis" || !state || event.ctrlKey || event.altKey || event.metaKey ||
+            document.querySelector("dialog[open]") || event.target.matches("input:not([type=radio]),select,textarea")) return;
+        const key = event.key.toUpperCase();
+        if (/^[0-8H?SMG]$/.test(key)) {
+            const cell = event.target.matches(".cell") ? state.selected : hoveredCell >= 0 ? hoveredCell : state.selected;
+            if (cell >= 0) edit(cell,key==="H"?"?":key);
+        } else if (event.key.startsWith("Arrow")) {
+            event.preventDefault();
+            const cell = state.selected >= 0 ? state.selected : Math.max(0,hoveredCell);
+            const x = cell % state.cols;
+            const next = cell + ({ArrowUp:-state.cols,ArrowDown:state.cols,ArrowLeft:x ? -1 : 0,ArrowRight:x+1<state.cols?1:0})[event.key];
+            if (next>=0 && next<state.cells.length) {
+                resetSelection();
+                draw(state);
+                select(next).catch(host.fail);
+                cellButton(next).focus();
+            }
         }
     });
-}
-
-function editAnalysisCells(targets, value, firstStrokeEdit = false) {
-    const { cells, candidates, playerFlags } = analysisState;
-    const marking = value === "G";
-    const changed = marking ? [...targets] : [...targets].filter(cell => cells[cell] !== value);
-    if (!changed.length) return changed;
-    if (marking) {
-        for (const cell of changed)
-            if (!candidates.delete(cell)) candidates.add(cell);
-    } else {
-        const next = cells.split("");
-        const revealed = /[0-8]/.test(value);
-        let clicks = analysisState.clicks;
-        for (const cell of changed) {
-            if (revealed || /[0-8]/.test(cells[cell])) clicks = null;
-            if (revealed) playerFlags.delete(cell);
-            if (value === "?" && probabilities) probabilities[cell] = undefined;
-            next[cell] = value;
-        }
-        analysisState = { ...analysisState, cells: next.join(""), clicks };
-        ++probabilityRevision;
-        if (firstStrokeEdit) ++cellDetail.revision;
-    }
-    if (firstStrokeEdit) {
-        clearThrPResult();
-        search.clear();
-    }
-    return changed;
-}
-
-function finishAnalysisEdit(previous, candidatesChanged = false) {
-    const boardChanged = previous !== analysisState.cells;
-    if (!boardChanged && !candidatesChanged) return;
-    clearThrPResult();
-    if (boardChanged) {
-        scheduleProbabilityUpdate(true);
-        if (selectedCell >= 0) requestDetail(selectedCell);
-    } else search.clear();
-    render();
-    setMessage(boardMessage, "editedBoard", "success");
-}
-
-let thrpResult = null;
-let thrpDetailsRequest = null;
-
-function clearThrPResult() {
-    thrpResult = null;
-    thrpDetailsRequest = null;
-    thrpResultPanel.hidden = true;
-    resetCandidateSelection();
-    setMessage(analysisMessage, "");
-}
-
-function showThrPProgress(progress) {
-    const key = { [ThrPPhase.Enumeration]: "thrpEnumerating", [ThrPPhase.Filtering]: !progress.minThrPPercent ? "thrpEnumerating" : progress.rootAnalyzed ? "thrpRoot" : "thrpRootNodes",
-        [ThrPPhase.Search]: progress.minThrPPercent ? "thrpSearching" : "thrpCusSearching" }[progress.phase];
-    if (key === undefined) throw new UiError("outdatedWasm");
-    setMessage(analysisMessage, key, "", progress);
-}
-
-function thrpSnapshot(state, clicks = state.clicks) {
-    const playerFlags = Array.from(state.cells, (_, cell) => state.playerFlags.has(cell) ? "1" : "0").join("");
-    const snapshot = { ...analysisSnapshot(state), playerFlags };
-    if (clicks !== null) snapshot.clicks = clicks;
-    return snapshot;
-}
-
-function thrpSettings(strategy, stopAfterProof, valueProperty) {
-    const settings = { strategy, stopAfterProof, scoreTable: byId("thrp-score-table").value };
-    for (const input of document.querySelectorAll('#settings-thrp input[type="number"][name]'))
-        settings[input.name] = input[valueProperty];
-    return settings;
-}
-
-async function requestThrPAnalysis(fields, details = false) {
-    if (!fields || operationBusy || (mode === "play" && (playState.lost || playState.won))) return;
-    const settings = thrpSettings(thrpStrategy.value, !details, "valueAsNumber");
-    const controller = new AbortController();
-    operationBusy = true;
-    search.clear();
-    setMessage(analysisMessage, "countingLayouts");
-    render();
-    const stopButtonTimer = setTimeout(() => {
-        thrpController = controller;
-        render();
-    }, 160);
-    let useWinrate = false;
-    try {
-        await search.stopQueue;
-        controller.signal.throwIfAborted();
-        const result = await requestApi("/api/analyze-thrp/stream",
-            { ...fields, ...settings, algo: shapeAlgo.value },
-            { signal: controller.signal, onProgress: showThrPProgress });
-        controller.signal.throwIfAborted();
-        if (settings.strategy !== thrpStrategy.value) return;
-        if (!Object.values(ThrPStatus).includes(result.status) || !Object.values(ThrPEngine).includes(result.engine) ||
-            !Array.isArray(result.moves) || (result.move && !Object.values(ThrPAction).includes(result.move.kind)))
-            throw new UiError("outdatedWasm");
-        if (!fields.candidates && result.engine === ThrPEngine.JavaSafeEff && !result.move) {
-            useWinrate = true;
-            return;
-        }
-        if (result.engine === ThrPEngine.JavaSafeEff || result.engine === ThrPEngine.NN) {
-            clearThrPResult();
-            thrpResult = result;
-            candidateCount = result.candidateCount;
-            setMessage(analysisMessage, result.engine === ThrPEngine.NN ? (result.move ? "thrpNN" : "thrpNNNoMove") : (result.move ? "thrpSafeEff" : "thrpJavaNoMove"));
-            return;
-        }
-        if (!fields.candidates && (result.status === ThrPStatus.UnsupportedBoard ||
-            (!details && !result.move && (result.status === ThrPStatus.TooManyLayouts || result.status === ThrPStatus.QueryLimit)))) {
-            useWinrate = true;
-            return;
-        }
-        const deferred = result.status === ThrPStatus.ProofOnly || result.status === ThrPStatus.TooManyLayouts;
-        let status;
-        if (result.status === ThrPStatus.ProofOnly)
-            status = "thrpProvedOptimal";
-        else if (result.status === ThrPStatus.UnsupportedBoard)
-            status = "thrpUnsupportedCandidates";
-        else if (result.status === ThrPStatus.TooManyLayouts)
-            status = result.move ? "thrpProvedTooManyLayouts" : "tooManyLayouts";
-        else if (result.status === ThrPStatus.QueryLimit) {
-            if (result.reason === ThrPReason.Proved) status = "thrpProvedOptimalAtLimit";
-            else status = result.move ? "thrpLimitReached" : "thrpLimitNoMove";
-        } else if (!result.move)
-            status = result.wins > 0 ? "thrpBoardComplete" : result.minThrPPercent ? "thrpNoOpening" : "thrpNoMove";
-        else {
-            status = { [ThrPReason.Proved]: "thrpProvedOptimal", [ThrPReason.Searched]: "thrpBruteforcedOptimal" }[result.reason];
-            if (status === undefined) throw new UiError("outdatedWasm");
-        }
-        if ((deferred && !result.move) || result.status === ThrPStatus.UnsupportedBoard) clearThrPResult();
-        else {
-            thrpResult = result;
-            thrpDetailsRequest = deferred ? fields : null;
-        }
-        if (deferred) setMessage(analysisMessage, status, "", result.candidateCount);
-        else if (result.status === ThrPStatus.UnsupportedBoard) setMessage(analysisMessage, status);
-        else setMessage(analysisMessage, "thrpWork", "", status, result.rootNodes, result.rootDomCalls, result.searchDomCalls, result.minThrPPercent);
-    } catch (error) {
-        if (controller.signal.aborted) setMessage(analysisMessage, "thrpStopped");
-        else if (fields.clicks === undefined && error.key === ApiError.ThrPClicks) {
-            setMessage(analysisMessage, "");
-            const input = byId("thrp-clicks");
-            input.value = "";
-            thrpDialog.showModal();
-            input.focus();
-        }
-        else setErrorMessage(analysisMessage, error);
-    } finally {
-        clearTimeout(stopButtonTimer);
-        thrpController = null;
-        operationBusy = false;
-        if (useWinrate) await requestSearch();
-        else render();
-    }
+    return {load,draw,leave,activate,get state(){return state;},settings(changed){
+        if (changed === "environment" || changed === "shape") {
+            job = null;
+            resetSelection();
+            if (!isEfficiency() && ["flag","used"].includes(brush)) {
+                brush = null;
+                for (const key of keys) key.setAttribute("aria-pressed","false");
+            }
+        } else if (changed === "solver") cancel();
+        if (host.mode === "analysis" && changed === "shape") return load(state.board,false,state.selected);
+        if (changed === "shape") cancel();
+        host.render();
+    }};
 }

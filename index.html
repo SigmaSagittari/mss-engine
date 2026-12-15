@@ -1,16 +1,16 @@
 <!doctype html>
 <html lang="en">
 <head>
+    <link rel="icon" href="data:,">
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="mss-token" content="">
-    <title>mss0.17</title>
-    <base href="./">
+    <meta name="mss-token" content="__MSS_TOKEN__">
+    <title>mss 0.18</title>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
     <header class="topbar">
-        <div class="brand">mss<span>0.17</span>
+        <div class="brand">mss<span> 0.18</span>
             <select id="environment" data-i18n-aria-label="analysisGoal">
                 <option value="efficiency" data-i18n="efficiency"></option>
                 <option value="winrate" data-i18n="winrate"></option>
@@ -20,15 +20,15 @@
             <legend class="sr-only" data-i18n="workspace"></legend>
             <input id="play-mode" type="radio" name="workspace" checked><label for="play-mode" data-i18n="play"></label>
             <input id="analysis-mode" type="radio" name="workspace"><label for="analysis-mode" data-i18n="analysis"></label>
-            <input id="review-mode" type="radio" name="workspace"><label data-efficiency-only for="review-mode" data-i18n="reviewer"></label>
+            <input id="editor-mode" type="radio" name="workspace"><label for="editor-mode" data-i18n="editor"></label>
+            <input id="review-mode" type="radio" name="workspace"><label for="review-mode" data-i18n="reviewer"></label>
         </fieldset>
         <div class="actions">
             <button id="review-replace" data-i18n="reviewReplace" hidden></button>
-            <button id="review-share" class="primary" hidden></button>
             <input type="file" id="review-file"  hidden>
             <button id="play-until-no-safe" data-i18n="openSafe"></button>
             <div class="solver-controls">
-                <button id="analysis-button" data-i18n="startAnalysis"></button>
+                <button id="analysis-button" disabled data-i18n="startAnalysis"></button>
             </div>
             <button id="new-game" class="primary" aria-haspopup="dialog" data-i18n="newGame"></button>
             <button id="board-data" aria-haspopup="dialog" data-i18n="boardData"></button>
@@ -61,10 +61,24 @@
                 <span id="mine-counter"></span>
                 <div id="board-meta" class="muted"></div>
             </div>
+            <div id="editor-controls" hidden>
+                <label><span data-i18n="rows"></span> <input id="editor-rows" type="number" min="1" max="100"></label>
+                <label><span data-i18n="cols"></span> <input id="editor-cols" type="number" min="1" max="100"></label>
+                <button id="clear-board" data-i18n="clearBoard"></button>
+                <label data-efficiency-only><input id="show-dom" type="checkbox"> <span data-i18n="showDom"></span></label>
+            </div>
             <div class="board-scroll">
                 <div id="board-row-labels" class="board-coordinates" aria-hidden="true"></div>
                 <div id="board" class="board" role="grid"></div>
                 <div id="board-column-labels" class="board-coordinates" aria-hidden="true"></div>
+            </div>
+            <div id="history" hidden>
+                <div id="play-track" aria-label="Play"></div>
+                <div class="review-buttons">
+                    <button id="play-prev" data-i18n-title="reviewPrev">←</button>
+                    <button id="play-next" data-i18n-title="reviewNext">→</button>
+                    <div id="play-legend"></div><output id="steps"></output>
+                </div>
             </div>
             <div class="review-controls" hidden>
                 <div id="review-track"></div>
@@ -81,6 +95,9 @@
                 <div class="edit-keys" data-i18n-aria-label="cellContents">
                     <button data-value="0">0</button><button data-value="1">1</button><button data-value="2">2</button><button data-value="3">3</button><button data-value="4">4</button><button data-value="5">5</button><button data-value="6">6</button><button data-value="7">7</button><button data-value="8">8</button>
                     <button data-value="?"><span data-i18n="unknown"></span> <kbd>H</kbd></button><button data-value="S"><span data-i18n="safe"></span> <kbd>S</kbd></button><button data-value="M"><span data-i18n="mine"></span> <kbd>M</kbd></button><button data-value="G"><span data-i18n="candidate"></span> <kbd>G</kbd></button>
+                    <button data-value="flag" data-efficiency-only>⚑</button>
+                    <button data-value="used" data-efficiency-only data-i18n="usedFlag"></button>
+                    <label data-efficiency-only>Opens <input type="number" min="0" id="opens"></label>
                 </div>
             </fieldset>
         </section>
@@ -93,8 +110,9 @@
                     <div class="candidate-row"><span data-i18n="clickCount"></span><strong id="play-clicks"></strong></div>
                 </div>
                 <div id="board-count-row" class="candidate-row" hidden><span data-i18n="layoutCount"></span><strong id="board-count"></strong></div>
-                <div id="review-stats" hidden></div>
+                <div id="metrics"></div>
                 <button class="primary" id="review-open" data-i18n="reviewOpen" hidden></button>
+                <button id="to-editor" data-i18n="toEditor" hidden></button>
             </section>
             <section id="analysis-result" class="details">
                 <h2 data-i18n="results"></h2>
@@ -171,6 +189,29 @@
             </section>
         </aside>
     </main>
+    <dialog id="data-dialog" aria-labelledby="data-title">
+        <div class="settings-title"><h2 id="data-title" data-i18n="boardData"></h2><button data-close data-i18n="close"></button></div>
+        <div class="dialog-body board-export">
+            <section id="share-section">
+                <label for="share-url" data-i18n="shareLink"></label>
+                <div class="share-row"><input id="share-url" readonly><button id="copy-link" class="primary" data-i18n="copyLink"></button></div>
+                <div class="actions" id="text-exports">
+                    <button id="export-davidnhill" data-i18n="exportDavid"></button>
+                    <button id="export-json" data-i18n="exportJson"></button>
+                </div>
+                <textarea id="manual-copy" rows="2" readonly hidden></textarea>
+            </section>
+            <section>
+                <label for="import-input" data-i18n="importData"></label>
+                <textarea id="import-input" rows="4" spellcheck="false" data-i18n-placeholder="importHint"></textarea>
+                <div class="actions">
+                    <button id="import-board-string" class="primary" data-i18n="importData"></button>
+                    <button id="import-review" hidden data-i18n="reviewOpen"></button>
+                </div>
+            </section>
+            <div id="board-export-status" class="muted" aria-live="polite"></div>
+        </div>
+    </dialog>
     <dialog id="new-dialog" aria-labelledby="new-title">
         <form id="new-form">
             <div class="settings-title"><h2 id="new-title" data-i18n="newGame"></h2><button type="button" data-close data-i18n="cancel"></button></div>
@@ -190,18 +231,13 @@
                 <div class="settings-group" data-efficiency-only>
                     <div class="settings-row eff-settings">
                         <label for="eff-znt" data-i18n="minimumZnt"></label>
-                        <input id="eff-znt" class="eff-inactive" type="number" min="0" step="any" placeholder="160">
+                        <input id="eff-znt" class="eff-inactive" type="text" placeholder="160">
                         <label class="settings-check"><input id="eff-dom" type="checkbox"><span data-i18n="effDom"></span></label>
                     </div>
                     <p id="eff-znt-info">
                         <span id="eff-znt-warning" data-i18n="effZntWarning" hidden></span>
                         <button id="open-znt" type="button" aria-haspopup="dialog" data-i18n="zntDistribution"></button>
                     </p>
-                    <div id="eff-inventory" hidden>
-                        <div><strong id="eff-stock"></strong><span id="eff-related"></span></div>
-                        <progress id="eff-fill" value="0" max="10000" aria-labelledby="eff-stock"></progress>
-                        <div class="settings-caption"><span id="eff-method"></span><span id="eff-roots"></span></div>
-                    </div>
                 </div>
                 <label class="settings-group" for="rng-seed"><span data-i18n="seedLabel"></span>
                     <input id="rng-seed" type="text" maxlength="32" pattern="[0-9a-fA-F]{32}" data-i18n-title="seedTip" spellcheck="false" data-i18n-placeholder="seedPlaceholder">
@@ -270,30 +306,8 @@
             </section>
         </div>
     </dialog>
-    <dialog id="data-dialog" aria-labelledby="data-title">
-        <div class="settings-title"><h2 id="data-title" data-i18n="boardData"></h2><button data-close data-i18n="close"></button></div>
-        <div class="dialog-body board-export">
-            <label for="board-string" id="data-label" data-i18n="visibleBoard"></label>
-            <textarea id="board-string" rows="6" spellcheck="false"></textarea>
-            <div class="actions">
-                <button id="export-json" data-i18n="exportJson"></button>
-                <button id="export-davidnhill" data-i18n="exportDavid"></button>
-                <button id="import-board-string" class="primary" hidden data-i18n="importDraft"></button>
-            </div>
-            <div id="board-export-status" class="muted" aria-live="polite"></div>
-        </div>
-    </dialog>
-    <dialog id="thrp-dialog" aria-labelledby="thrp-title">
-        <form id="thrp-form">
-            <div class="settings-title"><h2 id="thrp-title" data-i18n="analyzeThrP"></h2><button type="button" data-close data-i18n="cancel"></button></div>
-            <div class="dialog-body"><label class="settings-group"><span data-i18n="totalClicks"></span>
-                <input id="thrp-clicks" type="number" min="0" max="2147483647" required>
-            </label></div>
-            <div class="dialog-footer"><button class="primary" type="submit" data-i18n="startAnalysis"></button></div>
-        </form>
-    </dialog>
     <dialog id="settings-dialog" aria-labelledby="settings-title">
-        <div class="settings-title"><h2 id="settings-title" data-i18n="settings"></h2></div>
+        <div class="settings-title"><h2 id="settings-title" data-i18n="settings"></h2><button data-close data-i18n="close"></button></div>
         <fieldset class="settings-body">
             <legend class="settings-legend" data-i18n="settingsOptions"></legend>
             <div class="settings-tabs">
@@ -301,8 +315,6 @@
                 <label class="settings-tab" id="settings-tab-winrate" for="settings-category-winrate"></label>
                 <input class="settings-category-radio" id="settings-category-thrp" type="radio" name="settings-category" value="thrp">
                 <label class="settings-tab" data-efficiency-only id="settings-tab-thrp" for="settings-category-thrp" data-i18n="thrpSolver"></label>
-                <input class="settings-category-radio" id="settings-category-eff" type="radio" name="settings-category" value="eff">
-                <label class="settings-tab" data-efficiency-only for="settings-category-eff" id="settings-tab-eff">Eff Board</label>
                 <input class="settings-category-radio" id="settings-category-display" type="radio" name="settings-category" value="display">
                 <label class="settings-tab" id="settings-tab-display" for="settings-category-display" data-i18n="display"></label>
                 <input class="settings-category-radio" id="settings-category-interaction" type="radio" name="settings-category" value="interaction">
@@ -322,7 +334,7 @@
                         <div class="settings-row"><h3 data-i18n="bruteForce"></h3><label class="settings-check"><input id="endgame-enabled" type="checkbox"><span data-i18n="enable"></span></label></div>
                         <div id="brute-settings" class="settings-stack">
                             <label class="settings-row"><span data-i18n="belowLayouts"></span><input id="endgame-candidate-limit" type="number" min="1" step="1" value="1000"></label>
-                            <label class="settings-row"><span data-i18n="scoringScope"></span><select id="endgame-check-all-moves" data-all=""><option value="best" data-i18n="bestOnly"></option><option value="all" data-i18n="allCandidates"></option></select></label>
+                            <label class="settings-row"><span data-i18n="scoringScope"></span><select id="endgame-check-all-moves"><option value="best" data-i18n="bestOnly"></option><option value="all" data-i18n="allCandidates"></option></select></label>
                             <label class="settings-row"><span data-i18n="multithreading"></span><input id="endgame-multithread" type="checkbox" ></label>
                             <label class="settings-row" id="endgame-max-threads-row"><span data-i18n="threadLimit"></span><input id="endgame-max-threads" type="number" min="1" max="2147483647" step="1" value="1"></label>
                         </div>
@@ -335,7 +347,7 @@
                     </section>
                     <section class="settings-group">
                         <h3 data-i18n="fiftyFiftyRisk"></h3>
-                        <label class="settings-row"><span data-i18n="templatePrefix"></span><input id="template-prefix" type="number" min="1" max="533" value="100"></label>
+                        <label class="settings-row"><span data-i18n="templatePrefix"></span><input id="template-prefix" type="number" min="1" max="1" value="100"></label>
                         <label class="settings-row"><span data-i18n="riskEventLimit"></span><input id="ltr-event-limit" type="number" min="1" max="2147483647" step="1" value="15"></label>
                     </section>
                     <section class="settings-group">
@@ -346,15 +358,16 @@
                     <section class="settings-group">
                         <h3 data-i18n="thrpScoring"></h3>
                         <label class="settings-row"><span data-i18n="thrpScoreTable"></span><select id="thrp-score-table">
-                            <option value="exponential" data-i18n="thrpScoreExponential" selected></option>
-                            <option value="ceff" data-i18n="thrpScoreCeff"></option>
-                            <option value="goal-eff" data-i18n="thrpScoreGoalEff"></option>
+                            <option value="Eff" selected>Eff</option>
+                            <option value="Ceff" data-i18n="thrpScoreCeff"></option>
+                            <option value="ThrP">ThrP</option>
                         </select></label>
                         <p class="settings-caption" id="thrp-goal-eff-hint" data-i18n="thrpGoalEffTip"></p>
                     </section>
+                    <label class="settings-row"><span data-i18n="queriesLimit"></span><input id="thrp-query-limit" type="number" min="0" value="0"></label>
                     <section class="settings-group">
                         <label class="settings-row"><span data-i18n="thrpStrategy"></span><select id="thrp-strategy" aria-describedby="thrp-nn-hint">
-                            <option value="nn" selected>NN</option>
+                            <option value="nn" selected>Network</option>
                             <option value="java">JavaSafeEff</option>
                         </select></label>
                         <p class="settings-caption" id="thrp-nn-hint" data-i18n="thrpNNHint"></p>
@@ -379,13 +392,6 @@
                         <p class="settings-caption" data-i18n="thrpCusRule"></p>
                     </section>
                 </section>
-                <section id="settings-eff" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-eff">
-                    <label class="settings-row"><span data-i18n="poolBackground"></span><input id="eff-background" type="checkbox"></label>
-                    <label class="settings-row"><span data-i18n="poolSplit"></span><input id="eff-split" type="checkbox"></label>
-                    <label class="settings-row"><span data-i18n="poolCapacity"></span><input id="eff-capacity" type="number" required min="1" step="1" value="10000"></label>
-                    <label class="settings-row"><span data-i18n="poolLimit"></span><input id="eff-limit" type="number" required min="0" max="100" step="any" value="5"></label>
-                    <p class="settings-caption" data-i18n="poolHint"></p>
-                </section>
                 <section id="settings-display" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-display">
                     <label class="settings-row"><span data-i18n="showProbability"></span><input id="probability-display" type="checkbox" checked></label>
                     <label class="settings-row"><span data-i18n="showCoordinates"></span><input id="coordinate-display" type="checkbox" checked></label>
@@ -408,7 +414,7 @@
                     </label>
                 </section>
                 <section id="settings-information" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-information">
-                    <div class="settings-row"><span data-i18n="buildTime"></span><span id="build-time">Dec 14 2026 18:24:34</span></div>
+                    <div class="settings-row"><span data-i18n="buildTime"></span><span id="build-time"></span></div>
                     <section class="settings-group">
                         <h3 data-i18n="acknowledgements"></h3>
                         <ul class="settings-acknowledgements">
@@ -422,21 +428,6 @@
             </div>
         </fieldset>
     </dialog>
-    <script src="i18n.js" defer></script>
-    <script src="wasm.js" defer></script>
-    <script src="state.js" defer></script>
-    <script src="api.js" defer></script>
-    <script src="game.js" defer></script>
-    <script src="view.js" defer></script>
-    <script src="results.js" defer></script>
-    <script src="candidates.js" defer></script>
-    <script src="board.js" defer></script>
-    <script src="analysis.js" defer></script>
-    <script src="anytime_search.js" defer></script>
-    <script src="znt_data.js" defer></script>
-    <script src="znt.js" defer></script>
-    <script src="settings.js" defer></script>
-    <script src="reviewer.js" defer></script>
-    <script src="main.js" defer></script>
+    <script type="module" src="./main.js"></script>
 </body>
 </html>

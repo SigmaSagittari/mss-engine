@@ -1,28 +1,6 @@
-function renderAnalysisButton() {
-    const { controller, result } = search;
-    const starting = controller && result?.engine === undefined;
-    const running = controller && !starting && !result.finished && !result.limitReached;
-    analysisButton.disabled = (operationBusy && !thrpController) || starting || (mode === "play" && (playState.lost || playState.won));
-    analysisButton.dataset.i18n = thrpController ? "stopThrP" : running ? result.paused ? "resumeSearch" : "pauseSearch" : "startAnalysis";
-    analysisButton.textContent = tr(analysisButton.dataset.i18n);
-}
-
-function renderSearchPanel() {
-    renderAnalysisButton();
-    renderAnalysisResult();
-    renderDetail();
-}
-
-function formatCount(value, compact = false) {
-    const scientific = typeof value === "string" && value.includes("e") ? value : Number(value).toExponential(6);
-    const [mantissa, exponentText] = scientific.split("e");
-    const exponent = Number(exponentText);
-    if (exponent >= (compact ? 21 : 15))
-        return scientific;
-    const unit = Math.max(0, Math.floor(exponent / 3));
-    const digits = (Number(mantissa) * 10 ** (exponent - unit * 3)).toPrecision(compact ? 4 : 7);
-    return (compact || unit <= 1 ? Number(digits).toString() : digits) + ["", "K", "M", "B", "T", "Qa", "Qi"][unit];
-}
+import {byId, textElement, updateText, setLocalizedText} from "./view.js";
+import {tr, locale, numberText} from "./i18n.js";
+import {cellCoordinate} from "./board.js";
 
 function formatPercent(value) {
     const percent = Number(value) * 100;
@@ -33,34 +11,6 @@ function formatWeightedScore(score, compact = false) {
     if (!Number.isFinite(score) || score <= 0) return "—";
     const value = Math.log2(score);
     return compact ? value.toFixed(1) : numberText(value, { maximumSignificantDigits: 8, signDisplay: "exceptZero" });
-}
-
-function renderAnalysisResult() {
-    const result = search.result;
-    let status = "";
-    if (result?.finished) status = result.engine === SearchEngine.BruteForce ? "exactComplete" : "searchComplete";
-    else if (result?.limitReached) status = "nodeLimitReached";
-    else if (result?.paused) status = "searchPaused";
-    else if (search.controller) status = result ? "searching" : "startingSearch";
-    byId("analysis-summary").hidden = !status;
-    updateText(byId("search-status"), status ? tr(status) : "");
-    updateText(byId("search-count"), result?.nodes > 0 ? tr("nodeCount", formatCount(result.nodes)) : "");
-    renderSearchSpeed();
-    updateText(byId("search-depth"), result?.completedDepth > 0 ? tr("completedDepth", result.completedDepth) : "");
-    renderLayoutCount();
-}
-
-function renderSearchSpeed() {
-    const { result, controller } = search;
-    const speed = controller && result && !result.paused && !result.finished && !result.limitReached ? search.speed() : 0;
-    updateText(byId("search-speed"), speed > 0 ? tr("nodeSpeed", formatCount(Math.round(speed))) : "");
-}
-
-function renderLayoutCount() {
-    const hasThrPDetails = thrpResult && hasDistribution(thrpResult);
-    const count = hasThrPDetails ? thrpResult.candidateCount : candidateCount;
-    byId("board-count-row").hidden = !count && !probabilityPending;
-    updateText(byId("board-count"), count ? (hasThrPDetails ? Number(count).toLocaleString(locale) : formatCount(count)) : "");
 }
 
 function renderTableRows(table, rows, columns, renderRow) {
@@ -90,65 +40,6 @@ function renderObserve(observeResult, heading, observation, branches) {
     });
 }
 
-const detailLabels = {
-    [SearchEngine.Safe]: ["guaranteedSafe", "safeChance"],
-    [SearchEngine.Anytime]: ["anytime", "currentScore"],
-    [SearchEngine.BruteForce]: ["exactEnumeration", "exactWinRate"]
-};
-
-function renderDetail() {
-    const cell = cellDetail.cell;
-    cellDetail.panel.hidden = cell < 0;
-    if (cellDetail.panel.hidden) return;
-    const state = activeState();
-    const candidate = !thrpResult && search.result ? candidateView.selected : null;
-    const move = candidate?.cell === cell ? candidate : null;
-    const { data: detailData, parts } = cellDetail;
-    updateText(parts.position, cellPosition(cell, state));
-    parts.status.hidden = !parts.status.textContent;
-    parts.content.hidden = !detailData;
-    if (detailData) updateText(parts.risk, formatPercent(detailData.probability));
-    const risk = detailData?.longTermRisk;
-    parts["long-term-risk"].hidden = !risk;
-    if (risk) {
-        const bodyProbability = parts["risk-body-union"];
-        updateText(bodyProbability, formatPercent(risk.bodyUnion));
-        bodyProbability.parentElement.hidden = Number(risk.bodyUnion) === 0;
-        const distribution = parts["risk-restriction-distribution"];
-        const counts = risk.restrictionCounts;
-        let index = 0;
-        for (let k = 0; k < counts.length; ++k) {
-            if (Number(counts[k]) === 0) continue;
-            const row = distribution.children[index++] ?? distribution.appendChild(document.createElement("div"));
-            updateText(row, tr("restrictionsHit", k, formatPercent(counts[k])));
-        }
-        while (distribution.childElementCount > index) distribution.lastElementChild.remove();
-        distribution.previousElementSibling.hidden = distribution.childElementCount === 0;
-    }
-    const engine = search.result?.engine;
-    parts["score-row"].hidden = !move;
-    updateText(parts.engine, move ? tr(engine === SearchEngine.BruteForce ? "endgameBruteforce" : detailLabels[engine][0]) : "");
-    if (move) {
-        updateText(parts["score-label"], tr(detailLabels[engine][1]));
-        const score = move.value;
-        updateText(parts.score, score === null ? "—" : formatPercent(score));
-    }
-    const anytimeMove = engine === SearchEngine.Anytime ? move : undefined;
-    renderObserve(parts["observe-result"], parts["observe-score-heading"], detailData?.observe, anytimeMove?.branches ?? []);
-    const history = anytimeMove?.history ?? [];
-    const searchHistory = parts["anytime-search-history"];
-    searchHistory.hidden = parts.side.hidden = history.length === 0;
-    parts.columns.classList.toggle("split", !parts.side.hidden);
-    renderTableRows(searchHistory, history, 2, (row, { depth, value }, index) => {
-        updateText(row.cells[0], String(depth));
-        updateText(row.cells[1], formatPercent(value));
-        row.classList.toggle("latest", index === history.length - 1);
-    });
-}
-
-const thrpDetailsButton = byId("thrp-calculate-details");
-const thrpResultDetails = byId("thrp-result-details");
-
 const thrpBars = document.querySelector("#thrp-distribution ul");
 
 function fitThrPLabels() {
@@ -174,52 +65,21 @@ function fitThrPLabels() {
 
 window.addEventListener("resize", fitThrPLabels);
 
-function hasDistribution(result) {
-    return result.engine !== ThrPEngine.JavaSafeEff && result.engine !== ThrPEngine.NN &&
-        result.status !== ThrPStatus.ProofOnly && result.status !== ThrPStatus.TooManyLayouts;
-}
-
-// 一个求解结果中的各候选分布固定。重复刷新时保留柱状图及其文本选区。
-let chartSource;
-function renderThrPResult() {
-    const result = thrpResult;
-    const visible = result && result.engine !== ThrPEngine.JavaSafeEff && result.engine !== ThrPEngine.NN;
-    thrpResultPanel.hidden = !visible;
-    if (!visible) {
-        chartSource = null;
-        return;
-    }
-    const detailed = hasDistribution(result);
-    thrpResultDetails.hidden = !detailed;
-    thrpDetailsButton.hidden = detailed;
-    if (!detailed) {
-        chartSource = null;
-        return;
-    }
-    const entry = candidateView.selected;
-    if (chartSource?.result === result && chartSource.entry === entry && chartSource.locale === locale) return;
-    drawDistribution(result, entry);
-    chartSource = { result, entry, locale };
-}
-
-function drawDistribution(result, entry) {
-    const { completedLayouts, wins } = entry ?? result;
-    const buckets = (entry?.distribution ?? result.winningThrP).slice();
-    if (!Number.isInteger(completedLayouts) || buckets.some(bucket => bucket.length !== 5 || !Array.isArray(bucket[2]))) {
-        clearThrPResult();
-        throw new UiError("outdatedWasm");
-    }
+export function distribution(result, entry, minimum) {
+    const buckets = entry.distribution.map(({ratio,won,discarded,unsearched}) =>
+        [ratio.numerator,ratio.denominator,won,discarded,unsearched]);
+    const {completed:completedLayouts, won:wins} = entry;
     const percent = value => numberText(value, { style: "percent", maximumFractionDigits: 2 });
-    const formatRate = count => `${numberText(count)}(${percent(count / result.candidateCount)})`;
-    updateText(byId("thrp-wins"), `${formatRate(wins)}\u00a0/\u00a0${formatRate(result.rootEligible)}`);
+    const formatRate = count => `${numberText(count)}(${percent(count / result.totalLayouts)})`;
+    updateText(byId("thrp-wins"), `${formatRate(wins)}\u00a0/\u00a0${formatRate(Number(result.eligibleLayouts))}`);
     const completed = byId("thrp-completed-layouts");
-    const allLayoutsSearched = completedLayouts === result.rootEligible;
-    updateText(completed, `${numberText(completedLayouts)}\u00a0/\u00a0${numberText(result.rootEligible)}`);
+    const allLayoutsSearched = completedLayouts === Number(result.eligibleLayouts);
+    updateText(completed, `${numberText(completedLayouts)}\u00a0/\u00a0${numberText(Number(result.eligibleLayouts))}`);
     completed.parentElement.hidden = allLayoutsSearched;
     byId("thrp-unsearched-legend").hidden = allLayoutsSearched;
     const figure = byId("thrp-distribution");
-    setLocalizedText(figure.querySelector("figcaption"), result.minThrPPercent ? "thrpDistribution" : "thrpAllDistribution", result.minThrPPercent);
-    const discardedLabel = result.minThrPPercent ? "thrpDiscarded" : "thrpLost";
+    setLocalizedText(figure.querySelector("figcaption"), minimum ? "thrpDistribution" : "thrpAllDistribution", minimum);
+    const discardedLabel = minimum ? "thrpDiscarded" : "thrpLost";
     setLocalizedText(document.querySelector(".thrp-discarded[data-i18n]"), discardedLabel);
     const maxExtra = Math.max(0, ...buckets.map(([, , wins]) => wins.length - 1));
     byId("thrp-extra-legend").hidden = maxExtra === 0;
@@ -285,3 +145,41 @@ function drawDistribution(result, entry) {
     figure.hidden = !buckets.length;
     if (buckets.length) fitThrPLabels();
 }
+
+const parts = Object.fromEntries([...byId("cell-detail").querySelectorAll("[data-detail]")].map(node => [node.dataset.detail,node]));
+
+export function renderDetail(board, data, result) {
+    byId("cell-detail").hidden = !data;
+    if (!data) return;
+    const move = result?.moves.find(m => m.cell === data.cell);
+    updateText(parts.position, tr("cellPosition",cellCoordinate(data.cell,board)));
+    parts.content.hidden = false;
+    updateText(parts.risk,formatPercent(data.mineProbability));
+    updateText(parts.engine, move ? result.engine : "");
+    parts["score-row"].hidden = !move;
+    if (move) {
+        updateText(parts["score-label"],tr(move.safety !== undefined ? "safeChance" : "score"));
+        updateText(parts.score, formatPercent(move.value ?? move.safety ?? (result.engine === "Safe" ? 1 : move.wins/result.layouts)));
+    }
+    renderObserve(parts["observe-result"],parts["observe-score-heading"],data.outcomes,move?.outcomes ?? []);
+    const history = move?.history ?? [];
+    const searchHistory = parts["anytime-search-history"];
+    searchHistory.hidden = parts.side.hidden = history.length === 0;
+    parts.columns.classList.toggle("split", !parts.side.hidden);
+    renderTableRows(searchHistory, history, 2, (row, { depth, value }, index) => {
+        updateText(row.cells[0], String(depth));
+        updateText(row.cells[1], formatPercent(value));
+        row.classList.toggle("latest", index === history.length - 1);
+    });
+    const risk = data.risk;
+    parts["long-term-risk"].hidden = !risk;
+    if (risk) {
+        updateText(parts["risk-body-union"],formatPercent(risk.body));
+        const rows = [textElement("div",tr("compensation")+" "+formatPercent(risk.compensation))];
+        risk.restrictions.forEach((p,i) => {
+            if (p) rows.push(textElement("div",tr("restrictionsHit",i,formatPercent(p))));
+        });
+        parts["risk-restriction-distribution"].replaceChildren(...rows);
+    }
+}
+export {formatPercent,formatWeightedScore};

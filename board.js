@@ -1,3 +1,39 @@
+import {tr} from "./i18n.js";
+import {byId, textElement} from "./view.js";
+
+const boardElement = byId("board");
+const coordinateDisplay = byId("coordinate-display");
+const probabilityDisplay = byId("probability-display");
+const cellSizeSetting = byId("cell-size");
+const longPressFlag = byId("long-press-flag");
+const longPressDuration = byId("long-press-duration");
+const boardPresses = new Map();
+let selectedCell = -1, hoveredCell = -1;
+let mode, state, activate;
+function activeState() { return state; }
+
+// 邻格掩码按盘内行优先位序绘制。
+export function neighbors(cell, {rows, cols}) {
+    const y = Math.floor(cell / cols), x = cell % cols, cells = [];
+    for (let r = Math.max(0, y - 1); r <= Math.min(rows - 1, y + 1); ++r)
+        for (let c = Math.max(0, x - 1); c <= Math.min(cols - 1, x + 1); ++c)
+            if (r !== y || c !== x) cells.push(r * cols + c);
+    return cells;
+}
+
+export function displayBoard(nextMode, nextState, handler) {
+    if (mode !== nextMode) cancelPresses();
+    mode = nextMode;
+    state = nextState;
+    selectedCell = state?.selected ?? -1;
+    if (mode !== "analysis") hoveredCell = -1;
+    activate = handler;
+    if (state) {
+        layoutBoard(state);
+        drawViewport(true);
+    }
+}
+
 const boardScroll = boardElement.parentElement;
 const boardArea = boardElement.closest(".game-area");
 const rowLabels = byId("board-row-labels");
@@ -15,7 +51,7 @@ function letterLabel(index) {
     return label;
 }
 
-function cellCoordinate(cell, state) {
+export function cellCoordinate(cell, state) {
     return letterLabel(Math.floor(cell / state.cols)) + (cell % state.cols + 1);
 }
 
@@ -68,7 +104,7 @@ function createCell(cell) {
     return button;
 }
 
-function cellButton(cell) {
+export function cellButton(cell) {
     if (mountedCells.has(cell)) return mountedCells.get(cell);
     const button = createCell(cell);
     paintCell(button, cell, activeState());
@@ -85,8 +121,9 @@ function resizeBoard() {
     drawViewport();
 }
 
-function drawViewport(refresh = false) {
+export function drawViewport(refresh = false) {
     const state = activeState();
+    selectedCell = state?.selected ?? -1;
     if (!state || !boardCols || state.cols !== boardCols || state.rows !== boardRows) return;
     const rect = boardElement.getBoundingClientRect();
     const clip = boardScroll.getBoundingClientRect();
@@ -149,12 +186,13 @@ function clearPressedCells() {
 
 function updatePressedCells() {
     clearPressedCells();
-    if (mode !== "play" || operationBusy || playState.lost || playState.won) return;
+    if (mode !== "play" || !state || state.finished) return;
     for (const { cell } of boardPresses.values()) {
-        const value = playState.cells[cell];
-        const targets = value >= "1" && value <= "8" ? neighbors(cell, playState) : [cell];
+        if (cell < 0) continue;
+        const value = state.cells[cell];
+        const targets = value >= "1" && value <= "8" ? neighbors(cell, state) : [cell];
         for (const target of targets) {
-            if (playState.cells[target] !== "?" || playState.playerFlags.has(target)) continue;
+            if (state.cells[target] !== "?" || state.playerFlags.has(target)) continue;
             pressedCells.add(target);
             mountedCells.get(target)?.classList.add("open");
         }
@@ -163,6 +201,7 @@ function updatePressedCells() {
 
 function selectAnalysisCell(cell) {
     if (mode !== "analysis" || hoveredCell === cell) return;
+    if (cell >= 0 && document.activeElement?.matches(".cell")) document.activeElement.blur();
     mountedCells.get(hoveredCell)?.classList.remove("hovered");
     hoveredCell = cell;
     mountedCells.get(cell)?.classList.add("hovered");
@@ -171,7 +210,7 @@ function selectAnalysisCell(cell) {
 boardElement.addEventListener("keydown", event => {
     if (mode !== "play" || event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
     const next = cellFromTarget(event.target) + (event.shiftKey ? -1 : 1);
-    if (next < 0 || next >= playState.cells.length || mountedCells.has(next)) return;
+    if (next < 0 || next >= state.cells.length || mountedCells.has(next)) return;
     event.preventDefault();
     cellButton(next).focus();
 });
@@ -179,20 +218,18 @@ boardScroll.addEventListener("scroll", () => drawViewport());
 window.addEventListener("scroll", () => drawViewport());
 new ResizeObserver(() => drawViewport()).observe(boardScroll);
 
-const actionNames = { [ThrPAction.Open]: "thrpOpen", [ThrPAction.Chord]: "thrpChord", [ThrPAction.Unflag]: "thrpUnflag" };
+window.addEventListener("resize", resizeBoard);
 
 function paintCell(button, cell, state) {
     const value = state.cells[cell];
     const hidden = value === "?";
-    const flagged = (hidden || mode !== "play") && state.playerFlags.has(cell);
-    const move = candidateView.preview;
+    const flagged = state.playerFlags.has(cell);
+    const move = state.preview;
     const target = move?.cell === cell;
-    const thrp = mode === "reviewer" || !!thrpResult;
-    const chord = thrp && move?.kind === ThrPAction.Chord;
-    const addFlag = chord && !flagged && move.addFlags.includes(cell);
-    const removeFlag = chord && move.removeFlags.includes(cell);
-    const score = hidden || value === "S" ? search.moves.get(cell) : null;
-    const open = hidden || value === "S" ? candidateView.openMoves.get(cell) : null;
+    const addFlag = move?.addFlags?.includes(cell);
+    const removeFlag = move?.removeFlags?.includes(cell);
+    const score = state.scores?.get(cell);
+    const probabilities = state.finished ? null : state.probability?.mineProbability;
     let classes = "cell", text = "", detail = "", title = "";
     let label = cellPosition(cell, state);
     if (state.candidates?.has(cell)) {
@@ -203,10 +240,14 @@ function paintCell(button, cell, state) {
     if (value >= "1" && value <= "8") classes += " number-" + value;
     if (value === "S") classes += " forced-safe";
     if (value === "M") classes += " forced-mine";
+    if (mode === "analysis" && state.used?.has(cell)) classes += " used-flag";
     if (addFlag) classes += " thrp-flag";
     if (removeFlag) classes += " thrp-unflag";
 
-    if (flagged) {
+    if (state.skins?.has(cell)) classes += " " + state.skins.get(cell);
+    if (flagged && state.layout && state.layout[cell] === "0") classes += " wrong";
+    if (addFlag) text = "";
+    else if (flagged) {
         classes += " flagged";
         text = "⚑";
     } else if (value === "*") {
@@ -214,17 +255,10 @@ function paintCell(button, cell, state) {
         text = "✹";
     } else if (score) {
         classes += " analysis-candidate";
-        const pct = Number(score.value) * 100;
-        detail = search.result.engine === SearchEngine.BruteForce ? tr("exact") : tr("moveDepth", score.depth);
-        title = tr("moveScore", pct.toFixed(4), detail);
-        label = tr("cellDescription", label, title);
-        text = score.value === null ? "—" : pct.toFixed(1) + "%";
-    } else if (open) {
-        classes += " analysis-candidate";
-        const network = mode === "reviewer" || thrpResult.engine === ThrPEngine.NN;
-        text = network ? open.score.toFixed(1) : formatWeightedScore(open.score, true);
-        if (!network && open.completedLayouts === thrpResult.rootEligible) detail = tr("exact");
-    } else if (hidden && probabilityDisplay.checked && probabilities?.[cell] !== undefined) {
+        text = score.text;
+        title = score.title;
+        detail = score.detail;
+    } else if (hidden && probabilityDisplay.checked && probabilities?.[cell] != null) {
         const probability = probabilities[cell];
         classes += " probability-cell";
         if (probability === 0) classes += " prob-safe";
@@ -235,14 +269,11 @@ function paintCell(button, cell, state) {
 
     if (mode === "analysis" && selectedCell === cell) classes += " selected";
     if (mode === "analysis" && hoveredCell === cell) classes += " hovered";
-    if (target) classes += " analysis-best";
+    if (target || state.best?.has(cell)) classes += " analysis-best";
     if (mode === "play" && state.firstMove && hidden && state.effOpening?.has(cell)) {
         classes += " eff-opening";
         label = tr("cellDescription", label, tr("recommendedOpening"));
     }
-    if (thrp && target) label = tr("cellDescription", label, tr(actionNames[move.kind]));
-    else if (addFlag || removeFlag) label = tr("cellDescription", label, tr(addFlag ? "thrpFlag" : "thrpUnflag"));
-
     const tabIndex = mode === "play" || cell === Math.max(0, selectedCell) ? 0 : -1;
     if (button.className !== classes) button.className = classes;
     if (button.textContent !== text) button.textContent = text;
@@ -259,32 +290,11 @@ function paintCell(button, cell, state) {
 }
 
 function canPressCell(cell) {
-    return cell >= 0 && !operationBusy && !(mode === "play" && (playState.lost || playState.won));
+    return cell >= 0 && state && !state.finished;
 }
 
 function activateBoardCell(cell, flag = false) {
-    if (!canPressCell(cell)) return;
-    if (flag) {
-        const value = activeState().cells[cell];
-        if (mode === "analysis" ? !/[0-8]/.test(value) : value === "?")
-            toggleFlag(cell);
-    } else if (mode === "play") {
-        activatePlayCell(cell);
-    } else {
-        if (candidateSelection.cell === cell) {
-            clearCandidateFilter();
-        } else if (selectedCell === cell) {
-            selectedCell = -1;
-        } else {
-            filterCandidatesAt(cell);
-            selectedCell = cell;
-        }
-        // 鼠标按下时已清除焦点，撤选时只保留键盘留在棋盘中的焦点。
-        if (selectedCell === cell || boardElement.contains(document.activeElement))
-            cellButton(cell).focus({ preventScroll: true });
-        render();
-        updateDetailSelection();
-    }
+    if (canPressCell(cell)) activate(cell, flag);
 }
 
 function clearBoardPress(pointerId) {
@@ -307,54 +317,8 @@ function scheduleBoardFlag(pointerId, press) {
             return;
         }
         clearBoardPress(pointerId);
-        if (mode !== "analysis" || press.cell === press.startCell)
-            activateBoardCell(press.cell, true);
+        activateBoardCell(press.cell, true);
     }, Math.min(remaining, 0x7fffffff));
-}
-
-function paintBoardPress(press, event) {
-    const { left, top, width, height } = cellButton(0).getBoundingClientRect();
-    const targets = new Set();
-    const add = (x, y) => {
-        const cell = cellFromTarget(document.elementFromPoint(x, y));
-        if (cell >= 0) targets.add(cell);
-    };
-    // 按格子边界分段，补齐相邻指针采样点之间经过的格子。
-    for (const point of [...(event.getCoalescedEvents?.() ?? []), event]) {
-        const { x, y } = press;
-        const { clientX, clientY } = point;
-        const cuts = [1];
-        for (const [start, end, origin, size] of [[x, clientX, left, width], [y, clientY, top, height]]) {
-            const first = Math.floor((Math.min(start, end) - origin) / size) + 1;
-            const last = Math.max(start, end);
-            for (let edge = origin + first * size; edge < last; edge += size)
-                cuts.push((edge - start) / (end - start));
-        }
-        cuts.sort((a, b) => a - b);
-        let last = 0;
-        for (const cut of cuts) {
-            if (cut === last) continue;
-            const middle = (last + cut) / 2;
-            add(x + (clientX - x) * middle, y + (clientY - y) * middle);
-            last = cut;
-        }
-        add(clientX, clientY);
-        press.x = clientX;
-        press.y = clientY;
-    }
-
-    const firstEdit = !press.changed;
-    const flagCount = analysisState.playerFlags.size;
-    if (press.touched)
-        for (const cell of press.touched) targets.delete(cell);
-    const changed = editAnalysisCells(targets, press.brush, firstEdit);
-    if (!changed.length) return;
-    press.changed = true;
-    if (press.touched)
-        for (const cell of changed) press.touched.add(cell);
-    if (firstEdit || flagCount !== analysisState.playerFlags.size)
-        render();
-    else redrawCells(changed);
 }
 
 function beginBoardPress(event) {
@@ -365,15 +329,7 @@ function beginBoardPress(event) {
     event.preventDefault();
     document.activeElement.blur();
     if (event.button === 2) return activateBoardCell(cell, true);
-    if (mode === "analysis" && analysisBrush !== null) {
-        const press = { brush: analysisBrush, before: analysisState.cells, changed: false, x: event.clientX, y: event.clientY };
-        if (press.brush === "G") press.touched = new Set();
-        boardPresses.set(event.pointerId, press);
-        boardElement.setPointerCapture(event.pointerId);
-        paintBoardPress(press, event);
-        return;
-    }
-    const flagAt = longPressFlag.checked ? event.timeStamp + longPressDuration.valueAsNumber : Infinity;
+    const flagAt = mode === "play" && longPressFlag.checked ? event.timeStamp + longPressDuration.valueAsNumber : Infinity;
     const press = { startCell: cell, cell, flagAt, timer: undefined };
     boardPresses.set(event.pointerId, press);
     if (Number.isFinite(flagAt))
@@ -387,11 +343,6 @@ function finishBoardPress(event) {
     const press = clearBoardPress(event.pointerId);
     if (!press)
         return;
-    if (press.brush) {
-        paintBoardPress(press, event);
-        finishAnalysisEdit(press.before, press.touched?.size > 0);
-        return;
-    }
     const cell = cellFromTarget(document.elementFromPoint(event.clientX, event.clientY));
     if (mode === "analysis" && cell !== press.startCell)
         return;
@@ -418,29 +369,23 @@ document.addEventListener("pointermove", (event) => {
         finishBoardPress(event);
 
     const press = boardPresses.get(event.pointerId);
-    if (!operationBusy && mode === "analysis")
-        selectAnalysisCell(cellFromTarget(press?.brush ? document.elementFromPoint(event.clientX, event.clientY) : event.target));
     if (!press) return;
-    if (press.brush) return paintBoardPress(press, event);
     const cell = cellFromTarget(document.elementFromPoint(event.clientX, event.clientY));
     if (press.cell !== cell) {
         press.cell = cell;
         updatePressedCells();
     }
 });
-document.addEventListener("pointercancel", (event) => {
-    const press = clearBoardPress(event.pointerId);
-    if (press?.brush) finishAnalysisEdit(press.before, press.touched?.size > 0);
-});
-window.addEventListener("blur", () => {
-    const strokes = [...boardPresses.values()];
-    boardPresses.clear();
-    clearPressedCells();
-    for (const press of strokes)
-        if (press.brush) finishAnalysisEdit(press.before, press.touched?.size > 0);
-});
+function cancelPresses() {
+    for (const id of boardPresses.keys()) clearBoardPress(id);
+}
+document.addEventListener("pointercancel", event => clearBoardPress(event.pointerId));
+window.addEventListener("blur", cancelPresses);
 boardElement.addEventListener("click", (event) => {
     // 指针事件已经处理棋盘操作，这里接收键盘和程序触发的点击。
     if (event.detail === 0)
         activateBoardCell(cellFromTarget(event.target));
 });
+
+
+export {hoveredCell};

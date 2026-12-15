@@ -1772,3 +1772,4 @@ const zntDistributions = {
     intermediate: { natural: zntCounts.intermediate, estimates: zntIntermediate, weighted: zntSplitSamples, tailStart: 270 },
     advanced: { natural: zntCounts.advanced, estimates: [], weighted: [] },
 };
+export {zntDistributions};
