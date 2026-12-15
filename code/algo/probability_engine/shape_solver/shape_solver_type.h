@@ -15,7 +15,7 @@ struct ShapeSolverType {
     // 两段切片均来自后端 analyze 的 values 参数，缓存中对应 ShapeSolver::DistributionPool::values。
     // 清池或截断对应段后失效。
     // ways[i] 对应 start + i 个前沿雷，另有 tCount 个自由 T 格。
-    // 实例分布的 expectations 按 [雷数][Box] 排列；逻辑块分布仅提供计数，boxCount 为零。
+    // 实例分布的 expectations 按 [雷数][Box] 排列；自由格分布仅提供计数，boxCount 为零。
     struct Distribution {
         vectorPool<long double>::vector ways;
         vectorPool<long double>::vector expectations;

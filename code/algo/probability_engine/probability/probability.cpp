@@ -35,9 +35,8 @@ struct Probability::Workspace {
 
     struct Sample {
         vectorPool<long double> values;
-        // suffix[i] 切自 Sample::values，存从实例 i 起的后缀多项式，首项次数为 suffixStart[i]。
+        // suffix[i] 切自 Sample::values，存从实例 i 起的后缀多项式，下标直接表示雷数。
         vector<vectorPool<long double>::vector> suffix;
-        vector<int> suffixStart;
         vector<ObservedBoard::CellId> freeCells;
     } sample;
 };
@@ -77,7 +76,7 @@ Poly Probability::multiplyFrontiers(const vector<Poly> &factors, vector<Node> &n
     int leafBase = 1;
     while (leafBase < (int)factors.size) leafBase *= 2;
     nodes.resize(leafBase);
-    values.data.resize(0);
+    values.data.clear();
     Node &unit = nodes[0];
     unit = {0, values.push_back()};
     values.push_back(unit.coefficients, 1.0L);
@@ -99,7 +98,7 @@ void Probability::forEachOutside(const vector<Poly> &factors, const vector<Node>
                                  vector<Node> &outside, const Callback &callback) {
     if (factors.size == 0) return;
     const int leafBase = nodes.size;
-    outside.resize(std::bit_width(nodes.size));
+    outside.resize(std::bit_width((unsigned int)leafBase));
     outside[0] = nodes[0];
     auto visit = [&]<typename Visit>(const Visit &self, int index, int depth) -> void {
         const Node &current = outside[depth];
@@ -111,14 +110,18 @@ void Probability::forEachOutside(const vector<Poly> &factors, const vector<Node>
         const int left = index << 1;
         const int right = left | 1;
         Node &next = outside[depth + 1];
+        // 子树的外部乘积只在本次递归中生效，兄弟子树复用同一段空间。
+        const vectorPool<long double>::vector tail = values.push_back();
         multiplyProduct(next, values, [&] {
             return std::pair{current.view(values), productAt(right, factors, nodes, values)};
         });
         self(self, left, depth + 1);
+        values.pop_back(tail);
         multiplyProduct(next, values, [&] {
             return std::pair{current.view(values), productAt(left, factors, nodes, values)};
         });
         self(self, right, depth + 1);
+        values.pop_back(tail);
     };
     visit(visit, 1, 0);
 }
@@ -141,13 +144,13 @@ long double Probability::countWeightedWays(const Poly &polynomial, int totalMine
 }
 
 long double Probability::limitProbability(long double probability) {
-    // 实战研究已确认，使用此阈值绝对不会误判。
+    // 沿用实战验证过的必雷截断阈值。
     // 截断集中在查询出口，调用方按 BoxResult 的精确值约定判定。
     return probability >= 1.0L - 1e-10L ? 1.0L : probability;
 }
 
 void Probability::BoxResult::lowestProbabilities(const Pool &probabilities, const Structure::Result &structure, int count, vector<long double> &output) const {
-    output.resize(0);
+    output.clear();
     if (count == 0) return;
     const Structure::Pool::Instances &instances = probabilities.distributions.shapes.instances;
     for (int component = 0; component < (int)instanceBoxes.count; ++component) {
@@ -173,15 +176,20 @@ void Probability::BoxResult::lowestProbabilities(const Pool &probabilities, cons
 }
 
 void Probability::Pool::clear() {
-    blocks.data.resize(0);
-    blockProbabilities.data.resize(0);
-    instanceBoxes.data.resize(0);
-    boxProbabilities.data.resize(0);
+    blocks.data.clear();
+    blockProbabilities.data.clear();
+    instanceBoxes.data.clear();
+    boxProbabilities.data.clear();
+}
+
+void Probability::Pool::truncate(mss::size_t first) {
+    boxProbabilities.data.resize(first ? instanceBoxes.data[first - 1].offset + instanceBoxes.data[first - 1].count : 0);
+    instanceBoxes.data.resize(first);
 }
 
 // 任一块无解时返回 false。
 bool Probability::collectFrontiers(const vector<ShapeSolver::DistributionId> &distributionIds, const ShapeSolver::DistributionPool &distributions, vector<Poly> &frontiers, int &tSum) {
-    frontiers.resize(0);
+    frontiers.clear();
     tSum = 0;
     for (int component = 0; component < (int)distributionIds.size; ++component) {
         const ShapeSolver::Distribution &distribution = distributions.list[distributionIds[component]];
@@ -286,29 +294,20 @@ void Probability::sampleMineBoard(const ObservedBoard::Result &board, const Basi
     Workspace &workspace = getWorkspace();
     const Structure::Pool &pool = assignments.shapes;
     const int componentCount = (int)structure.instanceIds.size;
-    for (int component = 0; component < componentCount; ++component) {
-        const Structure::Instance &instance = pool.instances.list.data[structure.instanceIds.data[component]];
-        ShapeSolver().assignments(instance, assignments);
-    }
-
     // 后缀多项式：suffix[c] 是组件 c..n-1 的雷数分布乘积；suffix[n] 为常数 1。
     vectorPool<long double> &sampleValues = workspace.sample.values;
     vector<vectorPool<long double>::vector> &suffix = workspace.sample.suffix;
-    vector<int> &suffixStart = workspace.sample.suffixStart;
     vector<ObservedBoard::CellId> &freeCells = workspace.sample.freeCells;
-    sampleValues.data.resize(0);
+    sampleValues.data.clear();
     suffix.resize(componentCount + 1);
-    suffixStart.resize(componentCount + 1);
-    suffixStart.data[componentCount] = 0;
     suffix.data[componentCount] = sampleValues.push_back();
     sampleValues.push_back(suffix.data[componentCount], 1.0L);
     for (int component = componentCount - 1; component >= 0; --component) {
         const Structure::Instance &instance = pool.instances.list.data[structure.instanceIds.data[component]];
-        const ShapeSolver::Assignments &assignment = assignments.cached(instance.shape);
+        const ShapeSolver::Assignments &assignment = ShapeSolver().assignments(instance, assignments);
         const int leftCount = (int)assignment.ways.count;
         const vectorPool<long double>::vector right = suffix.data[component + 1];
         const int rightCount = (int)right.count;
-        suffixStart.data[component] = suffixStart.data[component + 1];
         suffix.data[component] = sampleValues.push_back();
         if (leftCount == 0 || rightCount == 0)
             continue;
@@ -324,13 +323,12 @@ void Probability::sampleMineBoard(const ObservedBoard::Result &board, const Basi
     }
 
     const vectorPool<long double>::vector &frontier = suffix.data[0];
-    const int frontierStart = suffixStart.data[0];
     const long double *frontierWays = sampleValues.data.data + frontier.offset;
     const int remainingMines = board.totalMines - basic.mineSum;
     const int freeCount = basic.unknownSum;
     long double totalWays = 0.0L;
     for (int i = 0; i < (int)frontier.count; ++i) {
-        const int freeMines = remainingMines - frontierStart - i;
+        const int freeMines = remainingMines - i;
         if (freeMines < 0 || freeMines > freeCount)
             continue;
         totalWays += frontierWays[i] * Combination().choose(freeCount, freeMines);
@@ -342,19 +340,19 @@ void Probability::sampleMineBoard(const ObservedBoard::Result &board, const Basi
     long double accumulated = 0.0L;
     int frontierMines = -1;
     for (int i = 0; i < (int)frontier.count; ++i) {
-        const int freeMines = remainingMines - frontierStart - i;
+        const int freeMines = remainingMines - i;
         if (freeMines < 0 || freeMines > freeCount)
             continue;
         accumulated += frontierWays[i] * Combination().choose(freeCount, freeMines);
         if (frontierDraw < accumulated / totalWays) {
-            frontierMines = frontierStart + i;
+            frontierMines = i;
             break;
         }
     }
     assert_(frontierMines >= 0, "Probability::sampleMineBoard: 全盘抽样未命中雷数档");
 
     result.resize(board.cells.rows(), board.cells.cols(), 0);
-    freeCells.resize(0);
+    freeCells.clear();
     for (int row = 0; row < board.cells.rows(); ++row)
         for (int col = 0; col < board.cells.cols(); ++col) {
             const Basic::Mark mark = basic.marks[row][col];
@@ -370,14 +368,13 @@ void Probability::sampleMineBoard(const ObservedBoard::Result &board, const Basi
         const ShapeSolver::Assignments &assignment = assignments.cached(instance.shape);
         const long double *ways = assignments.storage.ways.data.data + assignment.ways.offset;
         const vectorPool<long double>::vector &outside = suffix.data[component + 1];
-        const int outsideStart = suffixStart.data[component + 1];
         const long double *outsideWays = sampleValues.data.data + outside.offset;
-        const long double componentTotal = sampleValues.data.data[suffix.data[component].offset + (remainingFrontier - suffixStart.data[component])];
+        const long double componentTotal = sampleValues.data.data[suffix.data[component].offset + remainingFrontier];
         const long double draw = random.nextUnit();
         long double sum = 0.0L;
         int componentMines = -1;
         for (int mines = 0; mines < (int)assignment.ways.count; ++mines) {
-            const int index = remainingFrontier - mines - outsideStart;
+            const int index = remainingFrontier - mines;
             if (index < 0 || index >= (int)outside.count)
                 continue;
             sum += ways[mines] * outsideWays[index];
@@ -413,9 +410,8 @@ void Probability::sampleMineBoard(const ObservedBoard::Result &board, const Basi
     }
 }
 
-long double Probability::mineProbability(const BoxResult &result, const Pool &pool, ObservedBoard::CellId cell, const ObservedBoard::Result &board, const Basic::Result &basic, const Structure::Result &structure) {
-    const std::pair<int, int> position = board.pos(cell);
-    const Basic::Mark mark = basic.marks[position.first][position.second];
+long double Probability::mineProbability(const BoxResult &result, const Pool &pool, ObservedBoard::CellId cell, const Basic::Result &basic, const Structure::Result &structure) {
+    const Basic::Mark mark = basic.marks[0][cell];
     const Structure::Result::CellLocation &location = structure.cellLoc[cell];
     if (location.instanceIndex < 0) {
         if (mark == Basic::Mark::F)

@@ -1,27 +1,47 @@
 #pragma once
 
-#include "algo/thrp_engine/move.h"
-#include "core/datastructure/dynamic_bitset.h"
+#include "algo/thrp_engine/base/move.h"
 #include "game/position.h"
 
 namespace mss::thrp {
 
-// 先检查单招证优规则，再尝试独立孤岛。
 struct MoveProof {
-    // 标一开一可以先单开同一格，再按新信息决定是否付标旗的一击。
-    bool dominatedChord(int addedFlags, int directReveals, bool removesFlags = false) const {
-        return addedFlags == 1 && directReveals == 1 && !removesFlags;
-    }
+    struct Result {
+        enum class Kind { LocalCheck, IsolatedIsland, UniqueCandidate };
 
-    // 观测、概率及池须对应同一有解盘面。flags 用盘面格号记录实旗。输入借用至返回。
-    // 返回已证可作全局最优首招的单开或双击。无结论或超过 512 格时返回空招。
-    Move prove(const Position::State &position, const Position::Pool &positions,
-               const Position::ProbabilityResult &probability, const DynamicBitset &flags);
+        Kind kind;
+        Move move;
+    };
+
+    // 先做局部检查，再对孤岛调用 Dom::plan，只取首招。成功时覆写 result，不跨步保留序列。
+    // UniqueCandidate 由协调器在精确存活校验后发布。
+    bool analyze(const Position::State &position, const Position::ProbabilityResult &probability,
+                 const probability::Probability::Pool &probabilities, Result &result);
 
   private:
-    template <int Words>
-    Move proveSized(const Position::State &position, const Position::Pool &positions,
-                    const Position::ProbabilityResult &probability, const DynamicBitset &flags);
+    struct Workspace;
+    Workspace &getWorkspace();
+    template <class Graph>
+    bool prepare(Graph &graph, const Position::State &position, const Position::ProbabilityResult &probability,
+                 const probability::Probability::Pool &probabilities);
+    template <class Graph>
+    bool hasOutside(Graph &graph, int center);
+    template <class Graph>
+    bool pays(Graph &graph, int center, int added, const DynamicBitset &used);
+    template <class Graph>
+    bool witness(Graph &graph, int target, int center, int added, const DynamicBitset &used, unsigned bit, unsigned &prior);
+    template <class Graph>
+    bool chord(Graph &graph, int center, const Position::State &position, Move &move);
+    template <class Graph>
+    bool single(Graph &graph, int cell);
+    template <class Graph>
+    bool localCheck(Graph &graph, const Position::State &position, Move &move);
+    template <class Graph>
+    bool closed(Graph &graph, int start, vector<int> &queue, vector<int> &visited);
+    template <class Graph>
+    bool isolatedIsland(Graph &graph, const Position::State &position, Move &move);
+    template <class Test>
+    bool firstMatch(const DynamicBitset &cells, Test test);
 };
 
 } // 命名空间 mss::thrp

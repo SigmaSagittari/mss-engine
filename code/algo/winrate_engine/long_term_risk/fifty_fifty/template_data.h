@@ -39,14 +39,12 @@ struct TemplateData {
     span<const Blocker> blockers(const Prefix &rules, int pattern);
     // safeOffset 为必安格相对于假定根雷的偏移。
     span<const Root> roots(const Prefix &rules, Offset safeOffset);
-    // eligible 非零处可占据本体。按锚点和目录原顺序交付本体匹配。
+    // eligible 非零处可占据本体。按锚点行优先、同一锚点内按前缀树深度优先交付本体匹配。同分事件沿用此顺序。
     void scan(const Prefix &rules, const Grid<unsigned char> &eligible, vector<Match> &matches);
 
   private:
     struct Table;
-    struct Workspace;
     Table &getTable();
-    Workspace &getWorkspace();
     void compileGeometry(Table &table, int limit);
     void compileBlockers(Prefix &rules);
     void compileChecks(Prefix &rules);

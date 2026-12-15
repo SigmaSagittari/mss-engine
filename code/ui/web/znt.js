@@ -1,3 +1,6 @@
+import {zntDistributions} from "./znt_data.js";
+import {locale, tr, numberText, formatCount} from "./i18n.js";
+import {setLocalizedText} from "./view.js";
 const zntDialog = document.getElementById("znt-dialog");
 const zntDifficulty = document.getElementById("znt-difficulty");
 const zntFrequency = document.getElementById("znt-frequency");
@@ -28,8 +31,8 @@ let zntGameThreshold;
 let zntTableNeedsRender;
 
 // 以中级 ≥215% 的自然命中率为基准。分裂样本的产量不参与门槛选择。
-const zntBandRate = zntCounts.intermediate.reduce((n, [d, b, c]) => n + (100 * b >= 215 * d ? c : 0), 0)
-    / zntCounts.intermediate.reduce((n, [, , c]) => n + c, 0);
+const zntBandRate = zntDistributions.intermediate.natural.reduce((n, [d, b, c]) => n + (100 * b >= 215 * d ? c : 0), 0)
+    / zntDistributions.intermediate.natural.reduce((n, [, , c]) => n + c, 0);
 
 function zntBandKey(percent, { bandStart, tailStart }) {
     return percent >= bandStart ? Math.min(tailStart, Math.floor(percent)) : Math.round(percent * 10000) / 10000;
@@ -456,3 +459,5 @@ document.querySelector(".znt-gradient").style.backgroundImage =
 zntShowAverage.addEventListener("click", () => showZntPage(false));
 zntShowHeatmap.addEventListener("click", () => showZntPage(true));
 window.addEventListener("resize", scheduleZntHeatmap);
+
+export {showZntDistribution};

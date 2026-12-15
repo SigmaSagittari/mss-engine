@@ -1,7 +1,8 @@
 #pragma once
 
 #include "policy.h"
-#include "algo/thrp_engine/strategy/nn/features.h"
+#include "algo/thrp_engine/strategy/network/network.h"
+#include "algo/thrp_engine/base/topology.h"
 #include "core/datastructure/vector.h"
 
 namespace mss::nn_trainer {
@@ -20,7 +21,7 @@ struct InferReservoir {
             : backend(backend), device(device), batchSize(batchSize), maxPending(maxPending), trtCache(trtCache) {}
     };
 
-    using Input = thrp::NetworkFeatures::Input;
+    using Input = thrp::Network::Decision;
 
     // 拥有一个策略的模型及共享推理缓冲。构造时读取策略和配置，之后调用方可释放这两个输入。
     struct Pool {
@@ -32,6 +33,8 @@ struct InferReservoir {
       private:
         friend struct InferReservoir;
         struct State;
+        struct Cpu;
+        Cpu *cpu;
         State *state;
     };
 

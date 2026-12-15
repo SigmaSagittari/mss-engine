@@ -1,4 +1,4 @@
-"""从 W64-B2 冠军检查点导出供桌面与 Wasm 共用的小端 FP16 权重。"""
+"""从 W64-B2 冠军检查点导出供桌面与 Wasm 共用的无头小端 FP32 权重。"""
 import argparse
 from pathlib import Path
 
@@ -8,16 +8,15 @@ from model import load_policy
 
 
 def export(checkpoint, destination):
-    net = load_policy(checkpoint).half().eval()
+    net = load_policy(checkpoint).float().eval()
     if (net.width, net.blocks) != (64, 2):
         raise ValueError("expected W64-B2")
-    data = bytearray(b"MSSNN01\0")
+    data = bytearray()
 
     def append(tensor):
-        data.extend(tensor.detach().numpy().astype("<f2").tobytes())
+        data.extend(tensor.detach().numpy().astype("<f4").tobytes())
 
     def conv(layer, bn):
-        # 与已发布 FP16 ONNX 的 BN 折叠使用相同的参数精度。
         scale = bn.weight / torch.sqrt(bn.running_var + bn.eps)
         weight = layer.weight * scale[:, None, None, None]
         append(weight.permute(2, 3, 1, 0))
@@ -38,6 +37,8 @@ def export(checkpoint, destination):
         for head in (net.open_head, net.chord_head):
             dense(head[0])
             dense(head[2])
+    if len(data) != 357314 * 4 or not torch.isfinite(torch.frombuffer(data, dtype=torch.float32)).all():
+        raise ValueError("invalid W64 weights")
     destination.write_bytes(data)
 
 

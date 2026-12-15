@@ -1,86 +1,83 @@
 const token = document.querySelector('meta[name="mss-token"]').content;
+const native = token !== "__MSS_TOKEN__";
+if (!native && !crossOriginIsolated && navigator.serviceWorker && !navigator.serviceWorker.controller) {
+    navigator.serviceWorker.addEventListener("controllerchange", () => location.reload(), {once:true});
+    navigator.serviceWorker.register("./coi-serviceworker.js").catch(() => {});
+}
+const worker = native ? null : new Worker("./solver_worker.js");
+export const interruptible = native || crossOriginIsolated;
+let serial = crypto.getRandomValues(new Uint32Array(1))[0] & 0x3fffffff;
+let tail = Promise.resolve(), active;
 
-// Anytime 启动成功后返回更新序列；其余请求返回最终结果。
-async function requestApi(path, fields = {}, { signal, onProgress } = {}) {
-    const searchStart = path === "/api/anytime-search/start";
-    if (!token) {
-        // 普通 Wasm 请求等待本批结束。只有 ThrP 流的取消会终止 Worker。
-        const result = await wasmRequest(path, fields, onProgress, onProgress ? signal : undefined);
-        if (onProgress) {
-            signal?.throwIfAborted();
-            if (!result) throw new UiError("thrpDisconnected");
-        }
-        const data = requireApiSuccess(result);
-        return searchStart ? pollSearch(signal) : data;
-    }
-
-    const response = await fetch(path, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded", "X-Mss-Token": token },
-        body: new URLSearchParams(fields),
-        signal
-    });
-    if (!searchStart && !onProgress)
-        return requireApiSuccess(await readApiJson(response), response);
-    if (!response.ok || !response.headers.get("Content-Type")?.startsWith("text/event-stream")) {
-        requireApiSuccess(await readApiJson(response), response);
-        throw new UiError("requestFailed");
-    }
-
-    const events = readEventStream(response, signal);
-    if (searchStart) return events;
-    let result;
-    for await (const event of events) {
-        if (event.progress) onProgress(event.progress);
-        else result = event;
-    }
-    signal?.throwIfAborted();
-    if (!result) throw new UiError("thrpDisconnected");
-    return requireApiSuccess(result);
+function post(path, body) {
+    return fetch("/api/" + path, {
+        method:"POST", keepalive:path === "task/stop", headers:{"Content-Type":"application/json","X-Mss-Token":token}, body
+    }).then(response => response.json());
 }
 
-function readApiJson(response) {
-    if (!response.ok && !response.headers.get("Content-Type")?.startsWith("application/json"))
-        throw new UiError("httpFailed", response.status);
-    return response.json();
+export function interrupt() {
+    if (!active || active.cancelled) return;
+    active.cancelled = true;
+    if (active.control) Atomics.or(active.control, 0, 1);
+    if (native && active.sent) post("task/stop",String(active.id)).catch(() => {});
 }
+window.addEventListener("pagehide", interrupt);
 
-function requireApiSuccess(result, response) {
-    if ((!response || response.ok) && result.ok) return result;
-    const code = result.errorCode;
-    if (Number.isInteger(code))
-        throw Object.hasOwn(messages, code) ? new UiError(code) : new UiError("unknownErrorCode", code);
-    if (response && !response.ok) throw new UiError("httpFailed", response.status);
-    throw new UiError("requestFailed");
-}
-
-async function* pollSearch(signal) {
-    while (!signal.aborted) {
-        const result = await requestApi("/api/anytime-search/update");
-        if (signal.aborted) break;
-        yield result;
-        if (!signal.aborted)
-            await new Promise(resolve => setTimeout(resolve, result.paused ? 100 : 0));
-    }
-}
-
-async function* readEventStream(response, signal) {
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let pending = "";
-    try {
-        while (!signal?.aborted) {
-            const { value, done } = await reader.read();
-            if (done || signal?.aborted) break;
-            pending += decoder.decode(value, { stream: true });
-            let end;
-            while (!signal?.aborted && (end = pending.indexOf("\n\n")) >= 0) {
-                const event = pending.slice(0, end);
-                pending = pending.slice(end + 2);
-                yield JSON.parse(event.slice(6));
+async function monitor(task) {
+    const valid = () => active === task && !task.cancelled;
+    let requested;
+    while (valid()) {
+        await new Promise(resolve => setTimeout(resolve,100));
+        if (!valid()) return;
+        const detail = task.detail?.() ?? -1;
+        const a = task.control;
+        const now = performance.now();
+        if (native) {
+            const data = await post("task/progress",JSON.stringify({task:task.id,detail})).catch(() => null);
+            // 原生请求取回上一拍的快照，速度按发起该次采样的时间计算。
+            if (valid() && data) task.update(data,task.find ? now : requested);
+        } else {
+            if (task.find && requested && !(Atomics.load(a,0) & 2)) {
+                task.update({attempts:(Atomics.load(a,2) >>> 0) + 4294967296*(Atomics.load(a,3) >>> 0),
+                             domCalls:(Atomics.load(a,4) >>> 0) + 4294967296*(Atomics.load(a,5) >>> 0)});
             }
+            Atomics.store(a,1,detail);
+            Atomics.or(a,0,2);
         }
-    } finally {
-        reader.releaseLock();
+        requested = now;
     }
+}
+
+async function send(path, data, task) {
+    if (task?.cancelled) return {cancelled:true};
+    if (task) {
+        task.sent = true;
+        if (task.update && (native || task.control)) monitor(task);
+    }
+    const body = JSON.stringify(task ? {...data,task:task.id} : data);
+    const reply = native ? await post(path,body) : await new Promise((resolve,reject) => {
+        worker.onmessage = event => {
+            if (!event.data.snapshot) resolve(event.data);
+            else if (active === task && !task.cancelled) task.update(event.data.snapshot);
+        };
+        worker.onerror = reject;
+        worker.postMessage({path:"/api/"+path, body, control:task?.control});
+    });
+    if (!reply.ok) throw new Error(reply.error);
+    return reply.data;
+}
+
+// 会话变更串行提交。停止与进度走独立通道，不排在正在执行的计算后面。
+export function request(path, data = {}, update, detail) {
+    const long = path === "reviewer/next" || path === "play/eff/advance" ||
+        path.startsWith("analysis/") && (path.endsWith("/start") || path.endsWith("/advance"));
+    if (active) interrupt();
+    const task = long ? {id:++serial, update, detail, find:path === "play/eff/advance",
+        control:!native && interruptible ? new Int32Array(new SharedArrayBuffer(24)) : null} : null;
+    if (task) active = task;
+    const response = tail.then(() => send(path,data,task)).finally(() => {
+        if (active === task) active = null;
+    });
+    tail = response.catch(() => {});
+    return response;
 }

@@ -15,6 +15,7 @@ struct Observe {
     };
 
     // 输入来自同一盘面，totalWays 取自 Probability::analyze 且大于零。cell 是 Hidden 或 ForcedSafe。
+    // probabilities.distributions 须保留该盘面分析时生成的全部 Shape 分布。
     void observe(const ObservedBoard::Result &board, const Basic::Result &basic, const Structure::Result &structure,
                  const Probability::BoxResult &boxes, long double totalWays, const Probability::Pool &probabilities,
                  const ShapeSolver::Config &config, ObservedBoard::CellId cell, Result &result);
@@ -23,7 +24,6 @@ struct Observe {
     struct Workspace;
     Workspace &getWorkspace();
     void multiplyPoly(const vector<long double> &left, const Poly &right, vector<long double> &output);
-    void swapValues(vector<long double> &left, vector<long double> &right);
 };
 
 } // 命名空间 mss::probability

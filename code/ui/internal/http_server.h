@@ -1,15 +1,25 @@
 #pragma once
 
+#ifndef __EMSCRIPTEN__
+
+#include <string>
+
+#include "core/datastructure/vector.h"
 #include "ui/internal/session.h"
 
-namespace mss::UI {
+namespace mss::ui {
 
 struct HttpServer {
-    HttpServer(Session &session);
     void run(bool openBrowser);
 
   private:
-    Session &session_;
+    Session session;
+    std::string host, token;
+    vector<float> weights;
+    void loadDefault();
+    struct Connection;
 };
 
-}
+} // 命名空间 mss::ui
+
+#endif

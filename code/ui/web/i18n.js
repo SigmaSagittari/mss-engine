@@ -1,54 +1,38 @@
-const SearchEngine = { Safe: 1, Anytime: 3, BruteForce: 4 };
-const SearchAction = { Pause: 1, Resume: 2 };
-const ThrPPhase = { Enumeration: 0, Filtering: 1, Search: 2 };
-const ThrPStatus = { Exact: 0, TooManyLayouts: 1, QueryLimit: 2, ProofOnly: 4, UnsupportedBoard: 5 };
-const ThrPReason = { None: 0, Proved: 1, Searched: 2 };
-const ThrPEngine = { None: 0, MoveProof: 1, BruteForce: 2, JavaSafeEff: 3, NN: 4 };
-const ThrPAction = { Open: 1, Unflag: 2, Chord: 3 };
-
-// 前端校验和接口失败响应共用这些编号来查找翻译提示，对应 code/ui/internal/session.h 的 Session::Error。
-const ApiError = {
-    TemplatePrefix: 1, // 模板数量须在 1 到目录中的模板总数之间。
-    LtrEventLimit: 2, // 长期风险事件数上限须为正整数。
-    BruteLimit: 3, // 暴力接管的可行摆法数阈值须为非负整数，0 表示关闭接管。
-    ThreadLimit: 4, // 暴力接管的线程上限须为正整数。
-    NodeLimit: 5, // 自动停止节点数须为正整数，-1 表示不限。
-    SearchWidth: 6, // Anytime 第一步、第二步和后续每步的候选格数量上限须为正整数。
-    BoardParameters: 7, // 行数、列数或雷数读不成整数。Eff Board 也用此码报告这三项越界。
-    BoardRange: 8, // 行列数或雷数越界，或 Eff Board 缺少开出角落零格所需的安全格。
-    BoardCells: 9, // 盘面串须每格一个字符，只接受 0 至 8、?、M、S、G。
-    SolverOrder: 10, // 概率求解器只接受 auto 或 autoSA。
-    AnalysisExpired: 11, // 请求的分析编号格式有误，或该编号的结果已不在会话中。
-    CellIndex: 12, // 开局首点或查询详情的格子编号须为 0 到格数减 1 的整数。
-    ThrPClicks: 14, // ThrP 的累计点击数须为非负整数。
-    ThrPMissingClicks: 15, // 盘面已有揭开的格子，累计点击数却为 0。
-    PlayerFlags: 16, // 旗位串须与盘面串等长，每格只接受 0 或 1。
-    ThrPCandidateLimit: 17, // 根筛候选摆法上限须为正整数。
-    ThrPDomLimit: 18, // 后续搜索的首次查询上限须为正整数。
-    ThrPFlagOnOpen: 19, // 已揭开的格子上有旗。
-    ThrPUnsolvable: 20, // 给 ThrP 的盘面没有符合所有已知条件的摆法。
-    EffThreshold: 21, // Eff Board 的最低 ZNT 须为有限的正数。
-    Seed: 22, // 生成盘面的种子须恰好 32 个十六进制字符，高 64 位在前。
-    Minefield: 23, // 自动开格使用的实际雷位须每格用一个 0 或 1 表示。
-    MineCount: 24, // 实际雷位中的雷数与盘面的总雷数不符。
-    BoardMismatch: 25, // 自动开格收到与实际雷位不符的已揭数字，或收到人工指定的雷格、安全格。
-    SearchTargetMine: 26, // 没有可开的确定安全格，且选中的搜索目标里有确定雷。
-    SearchAction: 27, // 搜索控制只接受暂停或继续。
-    UnknownEndpoint: 28, // 求解器没有提供请求的接口。
-    BoardLogicConflict: 29, // 基础推理得出的格子状态、邻雷数或可行总雷数与盘面冲突。
-    BoardMineCountConflict: 30, // 各连通块单独有解，整盘却凑不出指定的总雷数。
-    BoardComponentConflict: 31, // 至少一个连通块没有可行摆法。
-    HttpMethod: 32, // 原生 HTTP 接口要求 POST。
-    RequestOrigin: 33, // 请求来源或会话令牌未通过原生服务校验。
-    WorkerFailed: 34, // solver_worker.js 启动或执行求解失败时返回，异常细节见控制台。
-    ThrPRootMemoryLimit: 35, // 根筛前沿表内存上限须为正整数，单位为 MiB。
-    ThrPMinPercent: 36, // 最低百分比无效。
-    NetworkWeights: 38,
-    ThrPStrategy: 39,
-    ThrPScoreTable: 37, // ThrP 的评分表选项无效。
-};
-
 const messages = {
+    domOpen: ["单开","Open","Mở"],
+    domChord: ["双击","Chord","Bấm đúp"],
+    domFlag: ["插旗","Flag","Cắm cờ"],
+    unflag: ["拔旗","Unflag","Gỡ cờ"],
+    queryCount: [n => "查询 "+n+" 次", n => n+" queries", n => n+" lượt truy vấn"],
+    eligibleLayouts: [
+        (n,total) => total+" 种摆法中 "+n+" 种达标",
+        (n,total) => n+" of "+total+" layouts meet the target",
+        (n,total) => n+" trong "+total+" cách bố trí đạt mục tiêu"
+    ],
+    history: ["操作进度", "Actions", "Thao tác"],
+    editor: ["布雷编辑器", "Board Editor", "Chỉnh sửa bàn"],
+    toEditor: ["转到布雷编辑器", "Open in Board Editor", "Mở trình chỉnh sửa"],
+    showDom: ["展示 DOM 路径", "Show DOM path", "Hiện đường DOM"],
+    both: ["单开 + 双击", "Open + Chord", "Mở + Bấm đúp"],
+    copyLink: ["复制链接","Copy link","Sao chép liên kết"],
+    conflictBasic: ["基础逻辑冲突","Conflicting clues","Mâu thuẫn số"],
+    conflictMine: ["总雷数冲突","Mine count conflict","Sai số mìn"],
+    conflictComponent: ["连通块无解","Inconsistent component","Vùng vô nghiệm"],
+    unreachable: ["目标不可达","Unreachable target","Không thể đạt mục tiêu"],
+    unsafe: ["有必安格却选择了非必安招法","A safe move was available","Có nước đi an toàn"],
+    compensation: ["补偿","Compensation","Bù"],
+    loss: ["损失","Loss","Tổn thất"],
+    boardData: ["分享 / 导入", "Share / Import", "Chia sẻ / Nhập"],
+    shareLink: ["分享链接", "Share link", "Liên kết chia sẻ"],
+    exportDavid: ["复制 David N. Hill 盘面", "Copy David N. Hill board", "Sao chép bàn David N. Hill"],
+    exportJson: ["复制 JSON", "Copy JSON", "Sao chép JSON"],
+    importData: ["导入", "Import", "Nhập"],
+    importHint: ["粘贴内容或拖入文件：#p / #a / #e / #review= 链接、David N. Hill 盘面、JSON 或 v1 回放", "Paste or drop a file: #p / #a / #e / #review= links, David N. Hill boards, JSON or v1 replays", "Dán hoặc thả tệp: liên kết #p / #a / #e / #review=, bàn David N. Hill, JSON hoặc bản ghi v1"],
+    copyDone: ["已复制", "Copied", "Đã sao chép"],
+    manualCopy: ["已选中内容，请按 Ctrl+C 复制", "Text selected. Press Ctrl+C to copy.", "Đã chọn nội dung. Nhấn Ctrl+C để sao chép."],
+    badImport: ["导入失败，请检查链接、盘面或回放数据。", "Import failed. Check the link, board or replay data.", "Không thể nhập. Kiểm tra liên kết, bàn hoặc bản ghi."],
+    copiedLink: ["链接已复制", "Link copied", "Đã sao chép liên kết"],
+    queriesLimit: ["查询额度（0 不限）", "Query limit (0 unlimited)", "Giới hạn truy vấn (0 vô hạn)"],
     reviewer: ["复盘", "Reviewer", "Xem lại"],
     reviewOpen: ["导入复盘", "Open in Reviewer", "Xem lại ván này"],
     reviewBrowse: ["选择文件", "Browse files", "Chọn tệp"],
@@ -71,6 +55,8 @@ const messages = {
     reviewPending: ["分析中", "Analyzing", "Đang phân tích"],
     reviewInvalid: ["无法读取此回放", "Unable to read replay", "Không thể đọc bản ghi"],
     reviewAuto: ["自动开格", "Auto-open", "Mở tự động"],
+    clearBoard: ["清空棋盘","Clear board","Xóa bàn"],
+    safeRun: ["开安","Safe","Mở an toàn"],
     reviewIsland: [(before, paid, left) => `孤岛 · 最少 ${before} 击，实际 ${paid} 击，剩余 ${left} 击`, (before, paid, left) => `Island · ${before} minimum, ${paid} spent, ${left} remaining`, (before, paid, left) => `Đảo · tối thiểu ${before}, đã dùng ${paid}, còn ${left}`],
     reviewCaution: ["引擎也可能判断错误，评级仅供参考。", "The engine can make mistakes. Treat this rating as a guide.", "Động cơ có thể đánh giá sai. Xếp loại chỉ mang tính tham khảo."],
     reviewProved: ["已证明最优", "Proved optimal", "Đã chứng minh tối ưu"],
@@ -87,7 +73,6 @@ const messages = {
     stopThrP: ["结束 ThrP", "Stop ThrP", "Dừng phân tích ThrP"],
     thrpStopped: ["已结束 ThrP 分析。", "ThrP analysis stopped.", "Đã dừng phân tích ThrP."],
     newGame: ["新游戏", "New game", "Ván mới"],
-    boardData: ["导入/导出", "Import / Export", "Nhập / Xuất"],
     settings: ["设置", "Settings", "Cài đặt"],
     playBoard: ["游玩盘面", "Game board", "Bàn chơi"],
     editCell: ["编辑格子", "Edit cell", "Sửa ô"],
@@ -105,7 +90,6 @@ const messages = {
     thrpCompletedLayouts: ["完整求解的摆法", "Layouts in completed search", "Số cách bố trí đã tìm kiếm xong"],
     candidateMoves: ["候选招法", "Candidate moves", "Các nước đi ứng viên"],
     move: ["招法", "Move", "Nước đi"],
-    thrpUnsupportedCandidates: ["ThrP 指定候选搜索最多支持 512 格。", "ThrP search for selected candidates supports up to 512 cells.", "Tìm kiếm ThrP cho ứng viên đã chọn hỗ trợ tối đa 512 ô."],
     thrpAllDistribution: ["最高 ThrP 分布（全部合法摆法）", "Best possible ThrP distribution (all legal layouts)", "Phân bố ThrP tối đa (mọi cách bố trí hợp lệ)"],
     thrpNoMove: ["没有可用首招。", "No first move available.", "Không có nước đầu khả dụng."],
     thrpCusSearching: [
@@ -179,8 +163,6 @@ const messages = {
     startGame: ["开始新局", "Start game", "Bắt đầu ván mới"],
     close: ["关闭", "Close", "Đóng"],
     visibleBoard: ["可见盘面", "Visible board", "Bàn chơi đang hiển thị"],
-    exportJson: ["导出 JSON", "Export JSON", "Xuất JSON"],
-    exportDavid: ["导出 davidNhill", "Export davidNhill", "Xuất davidNhill"],
     importDraft: ["导入到分析草稿", "Import into analysis draft", "Nhập vào bản nháp phân tích"],
     totalClicks: ["累计点击数（含插旗、拔旗）", "Clicks so far (including placing and removing flags)", "Tổng lượt bấm (gồm cả cắm và gỡ cờ)"],
     startAnalysis: ["开始分析", "Start analysis", "Bắt đầu phân tích"],
@@ -206,7 +188,7 @@ const messages = {
     threadLimit: ["线程上限", "Thread limit", "Giới hạn số luồng"],
     thrpScoring: ["评分", "Scoring", "Chấm điểm"],
     thrpStrategy: ["策略", "Strategy", "Chiến lược"],
-    thrpNNHint: ["NN 仅在中级（16×16，40 雷）生效。模型仍在迭代，对非效率打法到达的局面可能表现较差。", "NN applies only to Intermediate (16×16, 40 mines). The model is still in development and may perform poorly on positions reached without playing for efficiency.", "NN chỉ áp dụng ở cấp Trung bình (16×16, 40 mìn). Mô hình đang được phát triển và có thể chơi kém ở các thế cờ đạt được bằng lối chơi không ưu tiên hiệu suất."],
+    thrpNNHint: ["Network 适用于 16×16 盘面。模型仍在迭代，对非效率打法到达的局面可能表现较差。", "Network supports 16×16 boards. The model is still in development and may perform poorly on positions reached without playing for efficiency.", "Network hỗ trợ bàn 16×16. Mô hình đang được phát triển và có thể chơi kém ở các thế cờ đạt được bằng lối chơi không ưu tiên hiệu suất."],
     thrpNN: ["NN 中局推荐", "NN midgame recommendation", "Đề xuất trung cuộc của NN"],
     thrpNNNoMove: ["NN 没有可行候选招法。", "NN found no viable candidate moves.", "NN không tìm thấy nước đi khả thi."],
     networkScore: ["网络评分", "Network score", "Điểm mạng nơ-ron"],
@@ -218,7 +200,7 @@ const messages = {
     thrpMinPercent: ["最低 ThrP（%）", "Minimum ThrP (%)", "ThrP tối thiểu (%)"],
     thrpBeginnerTakeover: ["初级暴力接管", "Beginner brute-force takeover", "Vét cạn cho bàn dễ"],
     thrpCusTakeover: ["CUS 暴力接管", "CUS brute-force takeover", "Vét cạn cho CUS"],
-    thrpCusRule: ["适用于初级以外、最多 512 格的盘面。最低 ThrP 设为 0 时，全部合法摆法参与评分，无需根筛前沿表。", "Applies to non-beginner boards up to 512 cells. A minimum ThrP of 0 scores all legal layouts without using the root frontier table.", "Áp dụng cho bàn ngoài cấp dễ có tối đa 512 ô. Đặt ThrP tối thiểu bằng 0 để chấm điểm mọi cách bố trí hợp lệ mà không dùng bảng biên ở gốc."],
+    thrpCusRule: ["适用于初级以外的盘面。最低 ThrP 设为 0 时，全部合法摆法参与评分，无需根筛前沿表。", "Applies to non-beginner boards. A minimum ThrP of 0 scores all legal layouts without using the root frontier table.", "Áp dụng cho bàn ngoài cấp dễ có. Đặt ThrP tối thiểu bằng 0 để chấm điểm mọi cách bố trí hợp lệ mà không dùng bảng biên ở gốc."],
     thrpCandidateLimit: ["根筛候选摆法上限", "Root candidate layout limit", "Giới hạn số cách bố trí khi lọc ở gốc"],
     thrpRootMemoryLimit: ["根筛前沿表内存上限（MiB）", "Root frontier memory limit (MiB)", "Giới hạn bộ nhớ bảng biên khi lọc ở gốc (MiB)"],
     thrpDomLimit: ["后续搜索首次查询上限", "Search first-time query limit", "Giới hạn số truy vấn lần đầu khi tìm kiếm tiếp"],
@@ -338,20 +320,10 @@ const messages = {
     ],
     noEffLimit: ["留空不限", "Leave blank for no minimum", "Để trống nếu không đặt mức tối thiểu"],
     invalidEffInput: ["请输入正数或留空。", "Enter a positive number or leave blank.", "Nhập số dương hoặc để trống."],
-    poolBackground: ["后台生成盘面", "Generate in background", "Tạo bàn trong nền"],
-    poolSplit: ["分裂采样（仅中级）", "Split sampling (Intermediate)", "Lấy mẫu phân nhánh (Trung cấp)"],
-    poolCapacity: ["蓄水池容量（张）", "Pool capacity", "Sức chứa"],
-    poolLimit: ["最大同源率 (%)", "Max. same-root rate (%)", "Tỷ lệ cùng gốc tối đa (%)"],
-    poolHint: ["分裂采样使用精确 DOM 判定。满池即可开局，或在至少 10 张且同源率达标时提前开局。同源率是随机抽两张来自同一棵母树的概率。分裂结果可能偏离自然分布。", "Split sampling uses exact DOM. Play when full, or with at least 10 boards if the same-root rate is within the limit. This is the chance that two draws share a root. Sampling may differ from natural generation.", "Phân nhánh dùng DOM chính xác. Bắt đầu khi đầy hoặc có ít nhất 10 bàn và tỷ lệ cùng gốc đạt yêu cầu. Đây là xác suất hai bàn lấy ngẫu nhiên có cùng gốc. Phân bố có thể khác tự nhiên."],
-    poolStock: ["蓄水池", "Pool", "Kho"],
-    poolRate: ["同源率", "Same root", "Cùng gốc"],
-    poolRoots: ["已尝试母树", "Roots tried", "Gốc đã thử"],
-    poolMethod: ["分裂采样", "Split sampling", "Phân nhánh"],
-    poolNatural: ["自然筛选", "Natural screening", "Lọc tự nhiên"],
     effProgress: [
-        (attempts, dom) => "已尝试 " + numberText(attempts) + " 局 · DOM " + numberText(dom) + " 次",
-        (attempts, dom) => numberText(attempts) + " tried · " + numberText(dom) + " DOM calls",
-        (attempts, dom) => "Đã thử " + numberText(attempts) + " ván · " + numberText(dom) + " lần gọi DOM"
+        (attempts, dom) => "已尝试 " + numberText(attempts) + " 局" + (dom == null ? "" : " · DOM " + numberText(dom) + " 次"),
+        (attempts, dom) => numberText(attempts) + " tried" + (dom == null ? "" : " · " + numberText(dom) + " DOM calls"),
+        (attempts, dom) => "Đã thử " + numberText(attempts) + " ván" + (dom == null ? "" : " · " + numberText(dom) + " lần gọi DOM")
     ],
     currentVisibleBoard: ["当前可见盘面", "Current visible board", "Bàn chơi đang hiển thị"],
     pasteableDraft: ["分析草稿（可粘贴 JSON 或 davidNhill 盘面）", "Analysis draft (paste JSON or a davidNhill board)", "Bản nháp phân tích (dán bàn chơi dạng JSON hoặc davidNhill)"],
@@ -365,44 +337,6 @@ const messages = {
     importFailed: [error => "导入失败：" + tr(error.key, ...error.args), error => "Import failed: " + tr(error.key, ...error.args), error => "Nhập thất bại: " + tr(error.key, ...error.args)],
 
     // 接口或浏览器求解线程返回的错误码对应的提示。
-    [ApiError.TemplatePrefix]: ["模板前缀超出目录", "The template prefix is out of range.", "Số mẫu cần dùng vượt phạm vi danh mục."],
-    [ApiError.LtrEventLimit]: ["LTR 模板匹配上限必须是正整数", "The LTR template match limit must be a positive integer.", "Giới hạn số lần khớp mẫu LTR phải là số nguyên dương."],
-    [ApiError.BruteLimit]: ["暴力接管阈值必须是非负整数", "The brute-force takeover threshold must be a nonnegative integer.", "Ngưỡng chuyển sang vét cạn phải là số nguyên không âm."],
-    [ApiError.ThreadLimit]: ["BruteForce 核心数必须是正整数", "The brute-force thread limit must be a positive integer.", "Số luồng vét cạn phải là số nguyên dương."],
-    [ApiError.NodeLimit]: ["自动停止节点数请填正整数或 -1", "Enter a positive node limit or -1.", "Nhập giới hạn số nút là số nguyên dương hoặc -1."],
-    [ApiError.SearchWidth]: ["搜索候选宽度必须是正整数", "Search widths must be positive integers.", "Giới hạn số ứng viên phải là số nguyên dương."],
-    [ApiError.BoardParameters]: ["盘面参数无效", "Invalid board parameters.", "Tham số bàn chơi không hợp lệ."],
-    [ApiError.BoardRange]: ["自定义盘面范围无效", "Custom board dimensions or mine count are out of range.", "Kích thước bàn chơi hoặc số mìn vượt phạm vi cho phép."],
-    [ApiError.BoardCells]: ["盘面数据无效", "Invalid board data.", "Dữ liệu bàn chơi không hợp lệ."],
-    [ApiError.SolverOrder]: ["ShapeSolver 算法无效", "Invalid ShapeSolver algorithm.", "Thuật toán ShapeSolver không hợp lệ."],
-    [ApiError.AnalysisExpired]: ["计算上下文已失效", "The analysis context has expired.", "Phiên phân tích đã hết hiệu lực."],
-    [ApiError.CellIndex]: ["格子编号无效", "Invalid cell index.", "Chỉ số ô không hợp lệ."],
-    [ApiError.ThrPClicks]: ["累计点击数无效", "Invalid total click count.", "Tổng lượt bấm không hợp lệ."],
-    [ApiError.ThrPMissingClicks]: ["已揭开的盘面至少有一次点击", "A board with open cells needs at least one click.", "Bàn có ô đã mở phải có ít nhất một lượt bấm."],
-    [ApiError.PlayerFlags]: ["玩家旗数据无效", "Invalid player flag data.", "Dữ liệu cờ của người chơi không hợp lệ."],
-    [ApiError.ThrPCandidateLimit]: ["根筛候选摆法上限无效", "Invalid root candidate layout limit.", "Giới hạn số cách bố trí khi lọc ở gốc không hợp lệ."],
-    [ApiError.ThrPRootMemoryLimit]: ["根筛前沿表内存上限无效", "Invalid root frontier memory limit.", "Giới hạn bộ nhớ bảng biên khi lọc ở gốc không hợp lệ."],
-    [ApiError.ThrPMinPercent]: ["最低 ThrP 须为整数，初级至少为 1，CUS 至少为 0。", "Minimum ThrP must be a whole number, at least 1 for beginner or 0 for CUS.", "ThrP tối thiểu phải là số nguyên, ít nhất 1 cho cấp dễ hoặc 0 cho CUS."],
-    [ApiError.NetworkWeights]: ["无法读取 NN 权重。", "Could not load the NN weights.", "Không thể tải trọng số NN."],
-    [ApiError.ThrPStrategy]: ["未知的 ThrP 中局策略。", "Unknown ThrP midgame strategy.", "Chiến lược trung cuộc ThrP không xác định."],
-    [ApiError.ThrPScoreTable]: ["ThrP 评分表选项无效", "Invalid ThrP scoring table.", "Bảng chấm điểm ThrP không hợp lệ."],
-    [ApiError.ThrPDomLimit]: ["ThrP 后续搜索首次查询上限无效", "Invalid ThrP search first-time query limit.", "Giới hạn số truy vấn lần đầu khi tìm kiếm tiếp không hợp lệ."],
-    [ApiError.ThrPFlagOnOpen]: ["已揭格上不能有玩家旗", "An open cell cannot have a player flag.", "Không thể cắm cờ trên ô đã mở."],
-    [ApiError.ThrPUnsolvable]: ["ThrP 盘面无解", "This board has no solution for ThrP analysis.", "Bàn chơi này không có lời giải cho phân tích ThrP."],
-    [ApiError.EffThreshold]: ["最低 ZNT 请填正数", "Enter a positive minimum ZNT.", "Nhập ZNT tối thiểu là một số dương."],
-    [ApiError.Seed]: ["开局种子无效", "Invalid seed.", "Seed khởi tạo không hợp lệ."],
-    [ApiError.Minefield]: ["真实雷盘数据无效", "Invalid mine layout data.", "Dữ liệu vị trí mìn không hợp lệ."],
-    [ApiError.MineCount]: ["真实雷盘与总雷数不符", "The mine layout does not match the total mine count.", "Dữ liệu vị trí mìn không khớp với tổng số mìn."],
-    [ApiError.BoardMismatch]: ["游玩观测与真实雷盘不符", "The visible board does not match the mine layout.", "Bàn chơi đang hiển thị không khớp với vị trí mìn thực tế."],
-    [ApiError.SearchTargetMine]: ["Search 目标格已确定为雷", "The search target is a confirmed mine.", "Ô cần tìm kiếm chắc chắn có mìn."],
-    [ApiError.SearchAction]: ["搜索操作无效", "Invalid search action.", "Thao tác tìm kiếm không hợp lệ."],
-    [ApiError.UnknownEndpoint]: ["未知接口", "Unknown endpoint.", "Không tìm thấy điểm cuối API."],
-    [ApiError.BoardLogicConflict]: ["基础逻辑冲突", "The clues contradict one another.", "Các số gợi ý mâu thuẫn nhau."],
-    [ApiError.BoardMineCountConflict]: ["连通块都有解，却与雷数冲突", "The components have solutions, but their mine counts conflict with the total.", "Mỗi nhóm liên thông đều có lời giải, nhưng tổng số mìn không khớp."],
-    [ApiError.BoardComponentConflict]: ["某连通块无解", "A component has no solution.", "Có một nhóm liên thông không có lời giải."],
-    [ApiError.HttpMethod]: ["只接受 POST 请求", "This endpoint accepts POST requests only.", "Điểm cuối này chỉ chấp nhận yêu cầu POST."],
-    [ApiError.RequestOrigin]: ["请求来源无效", "Invalid request origin.", "Nguồn yêu cầu không hợp lệ."],
-    [ApiError.WorkerFailed]: ["求解器运行失败。", "The solver failed.", "Bộ giải gặp lỗi."],
 };
 
 const translatedText = new Map();
@@ -431,16 +365,20 @@ function applyLanguage(language) {
         element.textContent = tr(key, ...args);
 }
 
-class UiError extends Error {
-    constructor(key, ...args) {
-        super(tr(key, ...args));
-        this.key = key;
-        this.args = args;
+export {tr, locale, numberText, applyLanguage, translatedText};
+
+export function formatCount(value, compact = false) {
+    if (typeof value === "string" && /^\d{16,}$/.test(value)) {
+        const head = Number(value.slice(0, 7)) / 1e6;
+        return head.toFixed(6) + "e+" + (value.length - 1);
     }
+    const scientific = typeof value === "string" && value.includes("e") ? value : Number(value).toExponential(6);
+    const [mantissa, exponentText] = scientific.split("e");
+    const exponent = Number(exponentText);
+    if (exponent >= (compact ? 21 : 15))
+        return scientific;
+    const unit = Math.max(0, Math.floor(exponent / 3));
+    const digits = (Number(mantissa) * 10 ** (exponent - unit * 3)).toPrecision(compact ? 4 : 7);
+    return (compact || unit <= 1 ? Number(digits).toString() : digits) + ["", "K", "M", "B", "T", "Qa", "Qi"][unit];
 }
 
-function localizedError(error) {
-    if (error instanceof UiError) return error;
-    console.error(error);
-    return new UiError("requestFailed");
-}

@@ -2,7 +2,8 @@
 #include "condition.h"
 
 #include "algo/thrp_engine/dom/dom.h"
-#include "algo/thrp_engine/effboard_finder/eff_opening.h"
+#include "algo/thrp_engine/board_gen/eff_board_gen.h"
+#include "algo/thrp_engine/base/three_bv.h"
 #include "tools/NN_trainer/compatible_layouts.h"
 
 #include <atomic>
@@ -83,18 +84,18 @@ void TrainData::probabilities(Position::State &state, Position::Pool &pool, floa
     const Position::ProbabilityResult probability = Position().analyzeProbability(state, pool);
     for (int cell = 0; cell < 256; ++cell)
         natural[cell] = (float)probability::Probability().mineProbability(probability.boxes, pool.probabilities, cell,
-                                                                          state.board, state.basic, state.structure);
+                                                                          state.basic, state.structure);
 }
 
 TrainData::Layout TrainData::label(const Grid<char> &grid) {
     bitMask<4> mines;
     for (int cell = 0; cell < 256; ++cell)
         if (grid[0][cell]) mines.set(cell);
-    const int bv = EffOpening().estimate(grid, 1).threeBV;
-    const thrp::Board board(16, 16, 40);
-    const ThrPDom::Result dom = ThrPDom().minimum(board, mines, thrp::BoardState<4>{}, bv);
-    assert_(dom.found() && dom.clicks > 0 && dom.clicks <= bv && bv < 256, "空盘真值超出取值范围");
-    return {mines, (unsigned char)dom.clicks, (unsigned char)bv};
+    const int bv = thrp::ThreeBV().threeBV(grid);
+
+    const int dom = thrp::Dom().minimum(grid, bv);
+    assert_(dom > 0 && dom <= bv && bv < 256, "空盘真值超出取值范围");
+    return {mines, (unsigned char)dom, (unsigned char)bv};
 }
 
 void TrainData::collect(const Root &root, const std::filesystem::path &path, Record &record) {

@@ -1,9 +1,14 @@
 #include "infer_reservoir.h"
 
-#include "algo/thrp_engine/board.h"
+#include "core/datastructure/bit_mask.h"
 #include "core/assert.h"
 #include "core/compiler.h"
 
+#include <fstream>
+#include <deque>
+#if defined(__MINGW32__) && !defined(_stdcall)
+#define _stdcall __stdcall
+#endif
 #include <onnxruntime_cxx_api.h>
 
 #include <algorithm>
@@ -60,8 +65,8 @@ struct InferReservoir::Pool::State {
         unsigned char masks[8][256][256];
 
         Symmetries() : masks{} {
-            const thrp::Board board(16, 16, 40);
-            const vector<thrp::Board::Neighbors> &neighbors = board.neighbors();
+            thrp::Topology board; board.reset(16, 16);
+            
             for (int t = 0; t < 8; ++t) {
                 for (int cell = 0; cell < 256; ++cell) {
                     int row = cell / 16, col = cell % 16;
@@ -74,12 +79,12 @@ struct InferReservoir::Pool::State {
                     cells[t][cell] = row * 16 + col;
                 }
                 for (int cell = 0; cell < 256; ++cell) {
-                    const thrp::Board::Neighbors &before = neighbors[cell];
-                    const thrp::Board::Neighbors &after = neighbors[cells[t][cell]];
-                    for (int i = 0; i < before.count; ++i) {
-                        const int at = cells[t][before.cells[i]];
+                    span<const int> before = board.adjacent(cell);
+                    span<const int> after = board.adjacent(cells[t][cell]);
+                    for (int i = 0; i < before.size; ++i) {
+                        const int at = cells[t][before[i]];
                         int bit = 0;
-                        while (after.cells[bit] != at) ++bit;
+                        while (after[bit] != at) ++bit;
                         for (int mask = 0; mask < 256; ++mask)
                             if (mask & (1 << i)) masks[t][cell][mask] |= 1 << bit;
                     }
@@ -104,7 +109,7 @@ struct InferReservoir::Pool::State {
 
         __attribute__((target("avx,f16c"))) void fastImage(const Input &input) {
             for (int p = 0; p < 20; ++p)
-                for (int y = 0; y < 16; ++y) fastHalf(input.planes[p][y], image.data + p * 256 + y * 16, 16);
+                for (int y = 0; y < 16; ++y) fastHalf(input.boardFeatures.data + p * 256 + y * 16, image.data + p * 256 + y * 16, 16);
         }
 #endif
 
@@ -127,23 +132,22 @@ struct InferReservoir::Pool::State {
             else
 #endif
                 for (int p = 0; p < 20; ++p)
-                    for (int y = 0; y < 16; ++y) half(input.planes[p][y], image.data + p * 256 + y * 16, 16, false);
+                    for (int y = 0; y < 16; ++y) half(input.boardFeatures.data + p * 256 + y * 16, image.data + p * 256 + y * 16, 16, false);
             const int count = moves.size;
             cells.resize(count);
             scalars.resize(9 * count);
-            opens.resize(0);
-            chords.resize(0);
-            add.resize(0);
-            reveal.resize(0);
+            opens.clear();
+            chords.clear();
+            add.clear();
+            reveal.clear();
             for (int i = 0; i < count; ++i) {
                 const thrp::Move &move = moves[i];
-                const Input::Features &feature = input.features[i];
                 cells[i] = move.cell;
-                half(feature.scalars, scalars.data + 9 * i, 9, vectorized);
+                half(input.candidateFeatures[i], scalars.data + 9 * i, 9, vectorized);
                 if (move.kind == thrp::Move::Kind::Chord) {
                     chords.push_back(i);
                     add.push_back(move.addFlags);
-                    reveal.push_back(feature.revealMask);
+                    reveal.push_back(input.moves[i].opened);
                 } else opens.push_back(i);
             }
         }
@@ -151,7 +155,6 @@ struct InferReservoir::Pool::State {
 
     struct Job {
         Frame frame;
-        vector<unsigned char> alive;
         vector<float> second;
         vector<float> *scores;
         unsigned long long priority, serial;
@@ -587,7 +590,7 @@ InferReservoir::Pool::State::State(const Policy &policy, const Config &config)
     }
     free.resize(capacity);
     queued.resize(pendingLimit);
-    queued.resize(0);
+    queued.clear();
     for (int i = 0; i < capacity; ++i) free[i] = capacity - i - 1;
     for (Batch &batch : batches) batch.jobs.reset(new int[batchSize]);
     if (paired || symmetry) return;
@@ -692,7 +695,7 @@ void InferReservoir::Pool::State::combine(const Batch &batch) {
         }
         int best = -1;
         for (int i = 0; i < (int)scores.size; ++i) {
-            if (strategy.tau > 0 && job.alive[i] && (best < 0 || job.second[i] > job.second[best])) best = i;
+            if (strategy.tau > 0 && (best < 0 || job.second[i] > job.second[best])) best = i;
             scores[i] = strategy.alpha * (scores[i] / transforms) + (1 - strategy.alpha) * (job.second[i] / transforms);
         }
         if (strategy.tau > 0) {
@@ -736,13 +739,33 @@ bool InferReservoir::Pool::State::get(int &tag) {
     return true;
 }
 
-InferReservoir::Pool::Pool(const Policy &policy, const Config &config) : state(nullptr) {
+// 单网原始 FP32 直接走引擎，提交线程完成推理，接收线程只取已完成的标签。
+struct InferReservoir::Pool::Cpu {
+    thrp::Network::Model model;
+    std::mutex mutex;
+    std::condition_variable ready;
+    std::deque<int> completed;
+    bool closed;
+
+    Cpu(const std::filesystem::path &file) : model(16, 16), closed(false) {
+        std::ifstream stream(file, std::ios::binary);
+        vector<float> weights;
+        weights.resize(357314);
+        stream.read((char *)weights.data, 357314 * sizeof(float));
+        assert_(stream && stream.peek() == EOF && model.loadWeights({weights.data, 357314}), "W64 FP32 权重无效");
+    }
+};
+
+InferReservoir::Pool::Pool(const Policy &policy, const Config &config) : cpu(nullptr), state(nullptr) {
     assert_(config.device >= 0 && config.batchSize > 0 && config.maxPending > 0
             && 4LL * config.batchSize + config.maxPending <= std::numeric_limits<int>::max(), "推理设备、批大小或队列上限无效");
-    state = new State(policy, config);
+    const SingleNet *single = std::get_if<SingleNet>(&policy);
+    if (single && single->onnx.extension() == ".f32") cpu = new Cpu(single->onnx);
+    else state = new State(policy, config);
 }
 
 InferReservoir::Pool::~Pool() {
+    if (cpu) { delete cpu; return; }
     if (state->packer.joinable()) state->packer.join();
     if (state->sender.joinable()) state->sender.join();
     State::Device().check(cudaSetDevice(state->device));
@@ -751,21 +774,26 @@ InferReservoir::Pool::~Pool() {
 
 void InferReservoir::submit(Pool &pool, int tag, const vector<thrp::Move> &candidates, const Input &input,
                             vector<float> &logits, unsigned long long priority) {
+    if (pool.cpu) {
+        Pool::Cpu &cpu = *pool.cpu;
+        thrp::Network().infer(cpu.model, input, logits);
+        std::lock_guard<std::mutex> lock(cpu.mutex);
+        cpu.completed.push_back(tag);
+        cpu.ready.notify_one();
+        return;
+    }
     Pool::State &state = *pool.state;
-    assert_(candidates.size > 0 && candidates.size <= Pool::State::maxArms && candidates.size == input.features.size,
+    assert_(candidates.size > 0 && candidates.size <= Pool::State::maxArms && candidates.size == input.moves.size,
             "推理候选和特征数量无效");
-    const bool useAlive = state.paired && state.strategy.tau > 0;
-    if (useAlive) assert_(input.alive.size == candidates.size, "双网回退须提供完整存活标记");
     int id;
     {
         std::unique_lock<std::mutex> lock(state.mutex);
-        state.space.wait(lock, [&] { return state.free.size && state.queued.size + state.building < (std::size_t)state.pendingLimit; });
+        state.space.wait(lock, [&] { return state.free.size && state.queued.size + state.building < state.pendingLimit; });
         id = state.free[--state.free.size];
         ++state.building;
     }
     Pool::State::Job &job = state.jobs[id];
     job.frame.fill(candidates, input, state.vectorized);
-    if (useAlive) job.alive = input.alive;
     job.tag = tag;
     job.priority = priority;
     job.scores = &logits;
@@ -780,6 +808,15 @@ void InferReservoir::submit(Pool &pool, int tag, const vector<thrp::Move> &candi
 }
 
 bool InferReservoir::receive(Pool &pool, int &tag) {
+    if (pool.cpu) {
+        Pool::Cpu &cpu = *pool.cpu;
+        std::unique_lock<std::mutex> lock(cpu.mutex);
+        cpu.ready.wait(lock, [&] { return cpu.closed || !cpu.completed.empty(); });
+        if (cpu.completed.empty()) return false;
+        tag = cpu.completed.front();
+        cpu.completed.pop_front();
+        return true;
+    }
     try {
         return pool.state->get(tag);
     } catch (const std::exception &error) {
@@ -789,6 +826,12 @@ bool InferReservoir::receive(Pool &pool, int &tag) {
 }
 
 void InferReservoir::close(Pool &pool) {
+    if (pool.cpu) {
+        std::lock_guard<std::mutex> lock(pool.cpu->mutex);
+        pool.cpu->closed = true;
+        pool.cpu->ready.notify_one();
+        return;
+    }
     Pool::State &state = *pool.state;
     {
         std::lock_guard<std::mutex> lock(state.mutex);

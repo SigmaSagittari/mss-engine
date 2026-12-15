@@ -12,15 +12,18 @@ namespace mss::winrate {
 
 struct FiftyFifty::Workspace {
     struct Constraint { int cells[8]; int count, sum; };
+    // 危险：只读 indices 前 count 项，构造数字约束时逐项写入，避免清零整张邻接表。
     struct Adjacent { int indices[8]; int count; };
-    // 两个轴都只存待推导的 H 格，位列对应当前假设为雷的候选。
-    Grid<unsigned long long> mines, safes;
-    vector<probability::Basic::Mark> marks;
-    vector<Constraint> constraints;
-    vector<Adjacent> adjacent;
-    vector<unsigned long long> active;
-    vector<int> compact, cells;
-    vector<unsigned long long> found;
+    struct Chain {
+        // 两个轴都只存待推导的 H 格，位列对应当前假设为雷的候选。
+        Grid<unsigned long long> mines, safes;
+        vector<probability::Basic::Mark> marks;
+        vector<Constraint> constraints;
+        vector<Adjacent> adjacent;
+        // 危险：只在 detect 收集 H 格时写 compact，仅对 H 格读取，省去整盘初始化。
+        vector<int> compact, cells;
+        vector<unsigned long long> found;
+    } chain;
     vector<int> pending;
     vector<unsigned char> queued;
 };
@@ -32,12 +35,13 @@ MSS_NOINLINE FiftyFifty::Workspace &FiftyFifty::getWorkspace() {
 
 template <typename Constraint, typename Adjacent>
 void FiftyFifty::propagate(const vector<Constraint> &constraints, const vector<Adjacent> &adjacent,
-                          const vector<unsigned long long> &active, Grid<unsigned long long> &mines, Grid<unsigned long long> &safes) {
-    Workspace &workspace = getWorkspace();
-    vector<int> &pending = workspace.pending;
-    vector<unsigned char> &queued = workspace.queued;
-    const int words = active.size;
-    pending.resize(0);
+                           Grid<unsigned long long> &mines, Grid<unsigned long long> &safes) {
+    vector<int> &pending = getWorkspace().pending;
+    vector<unsigned char> &queued = getWorkspace().queued;
+    const int words = mines.cols();
+    // 最后一列只允许实际存在的候选参与推导。
+    const unsigned long long tail = ~0ULL >> ((64 - mines.rows() % 64) % 64);
+    pending.clear();
     queued.resize(constraints.size);
     for (int i = 0; i < (int)constraints.size; ++i) {
         pending.push_back(i);
@@ -48,7 +52,6 @@ void FiftyFifty::propagate(const vector<Constraint> &constraints, const vector<A
         queued[index] = 0;
         const Constraint &constraint = constraints[index];
         for (int word = 0; word < words; ++word) {
-            if (!active[word]) continue;
             unsigned long long mineCount[4] = {}, safeCount[4] = {};
             for (int i = 0; i < constraint.count; ++i) {
                 const int id = constraint.cells[i];
@@ -61,7 +64,7 @@ void FiftyFifty::propagate(const vector<Constraint> &constraints, const vector<A
                     safeBits = nextSafes;
                 }
             }
-            unsigned long long forceSafe = active[word], forceMine = active[word];
+            unsigned long long forceSafe = word + 1 == words ? tail : ~0ULL, forceMine = forceSafe;
             for (int bit = 0; bit < 4; ++bit) {
                 forceSafe &= constraint.sum & (1 << bit) ? mineCount[bit] : ~mineCount[bit];
                 forceMine &= (constraint.count - constraint.sum) & (1 << bit) ? safeCount[bit] : ~safeCount[bit];
@@ -86,29 +89,25 @@ void FiftyFifty::propagate(const vector<Constraint> &constraints, const vector<A
     }
 }
 
-void FiftyFifty::detect(const Position::State &position, const Position::ProbabilityResult &probability,
-                        const probability::Probability::Pool &probabilities, int prefix, Result &result) {
+void FiftyFifty::detect(const Position::State &position, const vector<long double> &mineRisk, int prefix, Result &result) {
     using Kind = Result::Kind;
-    Workspace &workspace = getWorkspace();
-    vector<probability::Basic::Mark> &marks = workspace.marks;
-    vector<int> &compact = workspace.compact;
-    vector<int> &cells = workspace.cells;
-    vector<Workspace::Adjacent> &adjacent = workspace.adjacent;
-    vector<Workspace::Constraint> &constraints = workspace.constraints;
-    Grid<unsigned long long> &mines = workspace.mines;
-    Grid<unsigned long long> &safes = workspace.safes;
-    vector<unsigned long long> &active = workspace.active;
-    vector<unsigned long long> &found = workspace.found;
+    Workspace::Chain &chain = getWorkspace().chain;
+    vector<probability::Basic::Mark> &marks = chain.marks;
+    vector<int> &compact = chain.compact, &cells = chain.cells;
+    vector<Workspace::Adjacent> &adjacent = chain.adjacent;
+    vector<Workspace::Constraint> &constraints = chain.constraints;
+    Grid<unsigned long long> &mines = chain.mines, &safes = chain.safes;
+    vector<unsigned long long> &found = chain.found;
     const probability::ObservedBoard::Result &board = position.board;
     const int rows = board.cells.rows(), cols = board.cells.cols(), size = rows * cols;
     marks.resize(size);
+    compact.clear();
     compact.resize(size);
-    cells.resize(0);
+    cells.clear();
     for (int cell = 0; cell < size; ++cell) {
-        const long double p = probability::Probability().mineProbability(probability.boxes, probabilities, cell, board, position.basic, position.structure);
+        const long double p = mineRisk[cell];
         const probability::Basic::Mark mark = p == 1.0L ? probability::Basic::Mark::F : p == 0.0L ? probability::Basic::Mark::S : position.basic.marks[0][cell];
         marks[cell] = mark;
-        compact[cell] = -1;
         if (mark == probability::Basic::Mark::H) {
             compact[cell] = cells.size;
             cells.push_back(cell);
@@ -116,24 +115,22 @@ void FiftyFifty::detect(const Position::State &position, const Position::Probabi
     }
     const int count = cells.size, words = (count + 63) / 64;
     result.kind = Kind::None;
-    result.cells.resize(0);
+    result.cells.clear();
     if (count == 0) return;
 
     TemplateData templates;
     const TemplateData::Prefix &rules = templates.prefix(prefix);
     const vector<TemplateData::Pattern> &patterns = templates.patterns(rules);
+    adjacent.clear();
     adjacent.resize(count);
-    constraints.resize(0);
+    constraints.clear();
     mines.resize(count, words, 0);
     safes.resize(count, words, 0);
-    active.resize(words);
     found.resize(words);
-    std::fill_n(active.data, words, 0);
     std::fill_n(found.data, words, 0);
     for (int i = 0; i < count; ++i) {
         adjacent[i].count = 0;
         mines[i][i / 64] = 1ULL << (i % 64);
-        active[i / 64] |= mines[i][i / 64];
     }
     for (int row = 0; row < rows; ++row) for (int col = 0; col < cols; ++col) {
         if (!probability::ObservedBoard().isNumber(board.cells[row][col])) continue;
@@ -151,7 +148,7 @@ void FiftyFifty::detect(const Position::State &position, const Position::Probabi
         }
         constraints.push_back(constraint);
     }
-    propagate(constraints, adjacent, active, mines, safes);
+    propagate(constraints, adjacent, mines, safes);
 
     using Offset = TemplateData::Offset;
     const vectorPool<Offset> &points = templates.points(rules);
@@ -202,10 +199,10 @@ void FiftyFifty::detect(const Position::State &position, const Position::Probabi
     }
     for (int index = 0; index < count; ++index) if (found[index / 64] & (1ULL << (index % 64))) {
         const int cell = cells[index];
-        const long double p = probability::Probability().mineProbability(probability.boxes, probabilities, cell, board, position.basic, position.structure);
+        const long double p = mineRisk[cell];
         const bool forced = std::abs(p - 0.5L) <= 1e-9L;
         if (forced && result.kind != Kind::Forced) {
-            result.cells.resize(0);
+            result.cells.clear();
             result.kind = Kind::Forced;
         }
         if (result.kind != Kind::Forced) result.kind = Kind::Semi;

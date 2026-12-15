@@ -37,7 +37,7 @@ ObservedBoard::CellId Basic::Result::firstT() const {
 }
 
 void Basic::Pool::clear() {
-    changes.data.resize(0);
+    changes.data.clear();
 }
 
 bool Basic::isCandidate(Mark mark) { return mark == Mark::H || mark == Mark::T; }
@@ -103,7 +103,7 @@ template <typename SetMark> void Basic::propagate(const ObservedBoard::Result &b
         // 当前数字处理完再出队，避免它被自己的推导重新排队。
         queued.data[cell] = 0;
     }
-    pending.resize(0);
+    pending.clear();
 }
 
 void Basic::analyze(Result &result, const ObservedBoard::Result &board) {

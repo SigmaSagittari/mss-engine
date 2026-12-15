@@ -50,6 +50,8 @@ struct Probability {
 
         Pool(ShapeSolver::DistributionPool &distributions) : distributions(distributions) {}
         void clear();
+        // 截掉 instanceBoxes 从 first 开始的所有投影，同步回收对应的 Box 概率。
+        void truncate(mss::size_t first);
     };
 
     // ID 来自 results.distributions，每项对应一块，重复 ID 各算一次。
@@ -69,7 +71,7 @@ struct Probability {
     void sampleMineBoard(const ObservedBoard::Result &board, const Basic::Result &basic, const Structure::Result &structure, ShapeSolver::AssignmentPool &assignments, U128 seed, Grid<char> &result);
 
     // 查询同一盘面的格子雷概率，要求全盘有解。判定约定见 BoxResult。
-    long double mineProbability(const BoxResult &result, const Pool &pool, ObservedBoard::CellId cell, const ObservedBoard::Result &board, const Basic::Result &basic, const Structure::Result &structure);
+    long double mineProbability(const BoxResult &result, const Pool &pool, ObservedBoard::CellId cell, const Basic::Result &basic, const Structure::Result &structure);
 
   private:
     struct Workspace;

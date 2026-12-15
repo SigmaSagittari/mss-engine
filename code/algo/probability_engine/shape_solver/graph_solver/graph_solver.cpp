@@ -16,16 +16,16 @@ struct ShapeSolverGraph::Workspace {
     // 每个 frontier 状态的 Count 用 next 串成一条链，存在全局 counts 数组里。
     // 试过按状态单独分配数组和哈希表，链的局部性和零额外分配最快；警告后人不要随手替换。
     struct State {
-        int wordOffset;
+        mss::size_t wordOffset;
         int firstCount;
         int lastCount;
     };
 
     struct Count {
         long double ways;
-        int mineCount;
         // 本组矩在 momentValues 里的起点。
-        int momentOffset;
+        mss::size_t momentOffset;
+        int mineCount;
         int next;
     };
 
@@ -82,11 +82,11 @@ int ShapeSolverGraph::Workspace::Layer::frontierValue(const State &state, int sl
 }
 
 void ShapeSolverGraph::Workspace::Layer::reset() {
-    states.resize(0);
-    counts.resize(0);
-    momentBoxes.resize(0);
-    momentValues.resize(0);
-    frontierWords.resize(0);
+    states.clear();
+    counts.clear();
+    momentBoxes.clear();
+    momentValues.clear();
+    frontierWords.clear();
     index.clear();
     states.push_back({0, 0, 0});
     counts.push_back({1.0L, 0, 0, -1});
@@ -100,10 +100,10 @@ void ShapeSolverGraph::advanceDistribution(const Layer &current, const Step &pla
     const vector<long double> &momentValues = current.momentValues;
 
     // 按 StepPlan 限定当前 Box 的雷数；合并相同 frontier 与组件总雷数，并传播已闭合 Box 的加权雷数。
-    next.states.resize(0);
-    next.counts.resize(0);
-    next.momentValues.resize(0);
-    next.frontierWords.resize(0);
+    next.states.clear();
+    next.counts.clear();
+    next.momentValues.clear();
+    next.frontierWords.clear();
     next.index.clear();
     next.momentBoxes = momentBoxes;
     for (int i = 0; i < (int)plan.closings.size; ++i)
@@ -122,7 +122,7 @@ void ShapeSolverGraph::advanceDistribution(const Layer &current, const Step &pla
             maxMine = std::min(maxMine, check.sum - partial);
         }
         for (int mine = minMine; mine <= maxMine; ++mine) {
-            const int packedOffset = (int)next.frontierWords.size;
+            const mss::size_t packedOffset = next.frontierWords.size;
             for (int slot = 0; slot < (int)plan.gather.size; ++slot) {
                 if ((slot & 15) == 0)
                     next.frontierWords.push_back(0);
@@ -131,7 +131,7 @@ void ShapeSolverGraph::advanceDistribution(const Layer &current, const Step &pla
                 next.frontierWords.data[next.frontierWords.size - 1] |= value << ((slot & 15) * 4);
             }
             U128Hasher hasher;
-            for (int i = packedOffset; i < (int)next.frontierWords.size; ++i)
+            for (mss::size_t i = packedOffset; i < next.frontierWords.size; ++i)
                 hasher.mix(next.frontierWords.data[i]);
             const U128 hash = hasher.finalize();
             Workspace::State *target;
@@ -155,7 +155,7 @@ void ShapeSolverGraph::advanceDistribution(const Layer &current, const Step &pla
                 const bool firstContribution = targetIndex < 0;
                 if (firstContribution) {
                     targetIndex = (int)next.counts.size;
-                    next.counts.push_back({0.0L, mineCount, (int)next.momentValues.size, -1});
+                    next.counts.push_back({0.0L, next.momentValues.size, mineCount, -1});
                     if (target->lastCount >= 0)
                         next.counts.data[target->lastCount].next = targetIndex;
                     else
@@ -184,9 +184,9 @@ void ShapeSolverGraph::advanceDistribution(const Layer &current, const Step &pla
 }
 
 void ShapeSolverGraph::Workspace::ObservedLayer::reset() {
-    states.resize(0);
-    counts.resize(0);
-    frontierValues.resize(0);
+    states.clear();
+    counts.clear();
+    frontierValues.clear();
     index.clear();
     states.push_back({0, 0, 0});
     counts.push_back({1.0L, 0, 0, -1});
@@ -213,9 +213,9 @@ void ShapeSolverGraph::advanceObservation(const Layer &current, const Step &plan
     const vector<char> &frontierValues = current.frontierValues;
 
     // 推进同一 frontier 转移，同时把当前 Box 的雷分到点击格邻居和其余格中。
-    next.states.resize(0);
-    next.counts.resize(0);
-    next.frontierValues.resize(0);
+    next.states.clear();
+    next.counts.clear();
+    next.frontierValues.clear();
     next.index.clear();
     const bool isXBox = plan.box == xBox;
     const int size = plan.boxSize;
@@ -245,7 +245,7 @@ void ShapeSolverGraph::advanceObservation(const Layer &current, const Step &plan
                 target = &next.states.data[*found];
             } else {
                 const int id = (int)next.states.size;
-                next.states.push_back({(int)next.frontierValues.size, -1, -1});
+                next.states.push_back({next.frontierValues.size, -1, -1});
                 for (int slot = 0; slot < (int)plan.gather.size; ++slot) {
                     const int source = plan.gather[slot];
                     const char value = source < 0 ? (char)mine : frontierValues.data[state.wordOffset + source];
@@ -363,7 +363,7 @@ void ShapeSolverGraph::observe(const Structure::Shape &shape, const Structure::P
     ShapeSolverGraphStep().buildAdjacency(shape, shapes, boxes.size, offsets, adjacent);
     ShapeSolverGraphStep().makeOrder(offsets, adjacent, config, order);
 
-    result.values.data.resize(0);
+    result.values.data.clear();
     Workspace::ObservedLayer &initial = workspace.observedCurrent;
     Workspace::ObservedLayer &alternate = workspace.observedNext;
     Workspace::ObservedLayer *current = &initial;

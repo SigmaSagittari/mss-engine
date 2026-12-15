@@ -23,11 +23,11 @@ struct U128 {
 };
 
 struct U128Hash {
-    std::size_t operator()(const U128 &key) const noexcept { return key.lo ^ key.hi; }
+    std::uint64_t operator()(const U128 &key) const noexcept { return key.lo ^ key.hi; }
 };
 
 struct SplitMix64Hash {
-    std::size_t operator()(std::uint64_t key) const noexcept { return splitmix64(key); }
+    std::uint64_t operator()(std::uint64_t key) const noexcept { return splitmix64(key); }
 };
 
 // 增量内容摘要：两次 mix 后 finalize 得到 U128；同输入同种子结果稳定。
@@ -44,14 +44,14 @@ class U128Hasher {
     template <typename First, typename Second, typename... Rest> void mix(First first, Second second, Rest... rest) {
         mix(first); mix(second); (mix(rest), ...);
     }
-    void mixBytes(const void *data, std::size_t count) {
+    void mixBytes(const void *data, unsigned long long count) {
         const unsigned char *bytes = (const unsigned char *) data;
         for (; count >= sizeof(std::uint64_t); bytes += sizeof(std::uint64_t), count -= sizeof(std::uint64_t)) {
             std::uint64_t word;
             std::memcpy(&word, bytes, sizeof(word));
             mix(word);
         }
-        for (std::size_t i = 0; i < count; ++i) mix(bytes[i]);
+        for (unsigned long long i = 0; i < count; ++i) mix(bytes[i]);
     }
     U128 finalize() const { return {lo_, hi_}; }
 

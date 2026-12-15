@@ -41,7 +41,7 @@ struct Condition {
                 continue;
             }
             const long double p = probability::Probability().mineProbability(probability.boxes, positions.probabilities, cell,
-                                                                          position.board, position.basic, position.structure);
+                                                                          position.basic, position.structure);
             if (p != 0 && p != 1) continue;
             // 概率接口会把接近 1 的概率截为 1。反向赋值无解才视为已定。
             test[0] = {cell, Cell::Hidden, p == 1 ? Cell::ForcedSafe : Cell::ForcedMine};

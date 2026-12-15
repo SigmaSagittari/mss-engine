@@ -2,7 +2,6 @@
 
 #include <functional>
 
-#include "algo/probability_engine/logic_component/logic_component.h"
 #include "algo/probability_engine/shape_solver/dfs_solver.h"
 #include "algo/probability_engine/shape_solver/shape_solver_config.h"
 #include "algo/probability_engine/shape_solver/shape_solver_type.h"
@@ -15,21 +14,21 @@
 
 namespace mss::probability {
 
-// 求解实例分布和观测结果，并把实例分布组合成逻辑块分布。
+// 求解实例分布和观测结果。
 struct ShapeSolver {
     using DistributionId = int;
     using Config = ShapeSolverConfig;
     using Distribution = ShapeSolverType::Distribution;
     using Observed = ShapeSolverType::Observed;
 
-    // 实例和逻辑块共用 list 和 values；DistributionId 在 clear 前有效。
+    // 实例和自由格共用 list 和 values；DistributionId 在 clear 前有效。
     // 结构池清空时必须同步 clear；values 扩容后须重新取得系数地址。
     struct DistributionPool {
         const Structure::Pool &shapes;
         vectorPool<long double> values;
         vector<Distribution> list;
         FlatHashTable<Structure::ShapeId, DistributionId> byShape;
-        FlatHashTable<U128, DistributionId, U128Hash> byComponent;
+        FlatHashTable<int, DistributionId, SplitMix64Hash> byFreeCount;
 
         DistributionPool(const Structure::Pool &shapes) : shapes(shapes) {}
 
@@ -57,12 +56,7 @@ struct ShapeSolver {
     // instance 来自 pool.shapes.instances；同一 ShapeId 共用分布。
     DistributionId analyze(const Structure::Instance &instance, const Config &config, DistributionPool &pool);
 
-    // component 的实例 ID 必须来自 pool.shapes.instances，切片来自 components。
-    // 缓存身份包含实例分布 ID 的多重集合及 T 格数。返回的分布保留 T 格数，ways 只计前沿。
-    DistributionId analyzeComponent(const LogicComponent::Result::Component &component, const LogicComponent::Pool &components,
-                                    const Config &config, DistributionPool &pool);
-
-    // tCount 非负。返回只含自由格的分布，与同样大小的纯 T 块共享缓存。
+    // tCount 非负。相同数量的自由格共用分布。
     DistributionId analyzeFreeCells(int tCount, DistributionPool &pool);
 
     // adjacentBoxCells 是点击格在本组件各 Box 中的相邻格数，长度必须等于 Box 数。
@@ -85,10 +79,6 @@ struct ShapeSolver {
   private:
     // Box 数达到此值改用 Graph，只影响后端选择，不影响结果。
     static constexpr int graphThreshold = 35;
-
-    struct Workspace;
-    Workspace &getWorkspace();
-    DistributionId combine(const vector<DistributionId> &factors, int tCount, DistributionPool &pool);
 };
 
 } // 命名空间 mss::probability

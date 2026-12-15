@@ -60,8 +60,8 @@ struct Structure {
         };
 
         // 清池或截断对应段后，切片失效。
-        vectorPool<Change>::vector removed; // 来自 Pool::deltas.removed，按原实例下标降序删除。
-        vectorPool<InstanceId>::vector added; // 来自 Pool::deltas.added，按追加顺序记录实例 ID。
+        vectorPool<Change>::vector removed; // 来自 Deltas::removed，按原实例下标降序删除。
+        vectorPool<InstanceId>::vector added; // 来自 Deltas::added，按追加顺序记录实例 ID。
     };
 
     struct Pool {
@@ -92,7 +92,7 @@ struct Structure {
         struct Deltas {
             vectorPool<Delta::Change> removed;
             vectorPool<InstanceId> added;
-        } deltas;
+        };
 
         void clear();
     };
@@ -104,10 +104,10 @@ struct Structure {
     // 跟着变；新揭的数字挨着旧块，几个块被它连成一片。
     // 新 H 只会由新揭的数字带入，所以新块里总有「作废块里的 H」或「本批变化的格子」：其余 H 的旧块
     // 没作废，它们仍在原来那块里。以这两类格子为种子重建，就能走全每个新块。
-    Delta update(Result &result, const ObservedBoard::Result &board, const Basic::Result &basic, Pool &pool,
+    Delta update(Result &result, const ObservedBoard::Result &board, const Basic::Result &basic, Pool &pool, Pool::Deltas &deltas,
                  const ObservedBoard::Delta &observed, const Basic::Delta &marks, const Basic::Pool &basicPool);
     // 正向时 result 是改动前的划分，reverse 时是改动后的划分。
-    void applyDelta(Result &result, const Delta &delta, const Pool &pool, bool reverse = false);
+    void applyDelta(Result &result, const Delta &delta, const Pool &pool, const Pool::Deltas &deltas, bool reverse = false);
 
   private:
     struct Workspace;

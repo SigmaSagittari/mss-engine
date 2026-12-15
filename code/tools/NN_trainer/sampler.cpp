@@ -3,7 +3,8 @@
 #include "compatible_layouts.h"
 #include "game_play.h"
 #include "algo/thrp_engine/dom/dom.h"
-#include "algo/thrp_engine/effboard_finder/eff_opening.h"
+#include "algo/thrp_engine/board_gen/eff_board_gen.h"
+#include "algo/thrp_engine/base/three_bv.h"
 #include "core/assert.h"
 #include "core/compiler.h"
 #include "core/datastructure/flat_hashtable.h"
@@ -134,9 +135,9 @@ struct Sampler::Run {
 
       private:
         int highPotentialBv(const Grid<char> &layout) {
-            const EffOpening::Estimate estimate = EffOpening().estimate(layout, 160);
+            const thrp::EffBoardGen::Estimate estimate = thrp::EffBoardGen().estimate(layout, {160, 100});
             const int budget = (100 * estimate.threeBV - 1) / 160;
-            return estimate.clicks <= budget || ThrPDom().minimum(layout, budget).found() ? estimate.threeBV : 0;
+            return estimate.clicks <= budget || thrp::Dom().minimum(layout, budget) >= 0 ? estimate.threeBV : 0;
         }
     };
 
@@ -341,12 +342,12 @@ struct Sampler::Run {
                 else view[i] = flags.test(i) ? 10 : (unsigned char)value;
             }
             candidates.resize(moves.size);
-            features.resize(sizeof input.planes + moves.size * 9 * sizeof(float));
-            std::memcpy(features.data, input.planes, sizeof input.planes);
+            const int planeBytes = 20 * 256 * sizeof(float);
+            features.resize(planeBytes + moves.size * 9 * sizeof(float));
+            std::memcpy(features.data, input.boardFeatures.data, planeBytes);
             for (int i = 0; i < (int)moves.size; ++i) {
-                const InferReservoir::Input::Features &feature = input.features[i];
-                candidates[i] = {moves[i], feature.revealMask, input.alive[i]};
-                std::memcpy(features.data + sizeof input.planes + i * sizeof feature.scalars, feature.scalars, sizeof feature.scalars);
+                candidates[i] = {moves[i], input.moves[i].opened, 1};
+                std::memcpy(features.data + planeBytes + i * 9 * sizeof(float), input.candidateFeatures[i], 9 * sizeof(float));
             }
         }
 
@@ -370,7 +371,7 @@ struct Sampler::Run {
 
         void move(vector<unsigned char> &out, const thrp::Move &move) const {
             const unsigned short cell = move.cell;
-            out.push_back((unsigned char)move.kind);
+            out.push_back(move.kind == thrp::Move::Kind::Open ? 1 : 3);
             append(out, &cell, sizeof cell);
             out.push_back(move.addFlags);
             out.push_back(move.removeFlags);
@@ -682,7 +683,7 @@ struct Sampler::Run {
                 slots[id].source.reset(resume[--resume.size]);
                 return {Kind::Resume, id, nullptr, 0};
             }
-            if (free.size && roots.size < (std::size_t)capacity && canAdmit) {
+            if (free.size && roots.size < capacity && canAdmit) {
                 const int id = free[--free.size];
                 if (availableSources.size) slots[id].source.reset(availableSources[--availableSources.size]);
                 return {Kind::Main, id, nullptr, ordinal++};

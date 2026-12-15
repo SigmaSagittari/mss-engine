@@ -3,6 +3,9 @@
 #include "core/assert.h"
 #include "core/compiler.h"
 
+#if defined(__MINGW32__) && !defined(_stdcall)
+#define _stdcall __stdcall
+#endif
 #include <onnxruntime_cxx_api.h>
 
 #include <algorithm>
@@ -144,30 +147,29 @@ struct Distiller::Workspace::Decisions {
         unsigned char *out = bytes.data;
         append(out, count);
         append(out, chosen);
-        const float (&planes)[20][16][16] = decision.input.planes;
+        const float *planes = decision.input.boardFeatures.data;
         for (int row = 0; row < 16; ++row) {
             for (int col = 0; col < 16; ++col) {
                 int channel = 0;
-                while (channel < 11 && planes[channel][row][col] == 0) ++channel;
-                *out++ = channel | ((planes[11][row][col] == 1) << 4)
-                    | ((planes[13][row][col] == 1) << 5) | ((planes[14][row][col] == 1) << 6);
+                while (channel < 11 && planes[channel * 256 + row * 16 + col] == 0) ++channel;
+                *out++ = channel | ((planes[11 * 256 + row * 16 + col] == 1) << 4)
+                    | ((planes[13 * 256 + row * 16 + col] == 1) << 5) | ((planes[14 * 256 + row * 16 + col] == 1) << 6);
             }
         }
         for (int p = 12; p <= 15; p += 3)
             for (int row = 0; row < 16; ++row)
-                for (int col = 0; col < 16; ++col) append(out, Ort::Float16_t(planes[p][row][col]).val);
-        for (int p = 16; p < 20; ++p) append(out, Ort::Float16_t(planes[p][0][0]).val);
+                for (int col = 0; col < 16; ++col) append(out, Ort::Float16_t(planes[p * 256 + row * 16 + col]).val);
+        for (int p = 16; p < 20; ++p) append(out, Ort::Float16_t(planes[p * 256 + 0 * 16 + 0]).val);
         for (int i = 0; i < (int)count; ++i) {
             const thrp::Move &move = decision.candidates[i];
-            const InferReservoir::Input::Features &features = decision.input.features[i];
             const unsigned short cell = move.cell;
-            append(out, (unsigned char)move.kind);
+            append(out, (unsigned char)(move.kind == thrp::Move::Kind::Open ? 1 : 3));
             append(out, cell);
             append(out, move.addFlags);
             append(out, move.removeFlags);
-            append(out, features.revealMask);
-            append(out, decision.input.alive[i]);
-            append(out, features.scalars);
+            append(out, decision.input.moves[i].opened);
+            append(out, (unsigned char)1);
+            for (int j = 0; j < 9; ++j) append(out, decision.input.candidateFeatures[i][j]);
             append(out, decision.logits[i]);
         }
     }

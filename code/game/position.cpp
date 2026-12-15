@@ -1,5 +1,7 @@
 #include "game/position.h"
 
+#include <algorithm>
+
 #include "core/algorithm/neighbors.h"
 #include "core/compiler.h"
 
@@ -10,6 +12,8 @@ void Position::Config::hash(U128Hasher &hasher) const {
 }
 
 struct Position::Workspace {
+    Enumeration enumeration;
+    vector<probability::ObservedBoard::Delta::Change> confirmations;
     vector<probability::ShapeSolver::DistributionId> distributionIds;
 };
 
@@ -22,21 +26,33 @@ void Position::Pool::clear() {
     probabilities.clear();
     distributions.clear();
     structure.clear();
-    basic.clear();
-    board.clear();
+    deltas.clear();
     ++probabilityVersion;
 }
 
-void Position::Pool::popDelta(const Delta &delta) {
-    structure.deltas.added.pop_back(delta.structure.added);
-    structure.deltas.removed.pop_back(delta.structure.removed);
+void Position::ProbabilityResult::release(probability::Probability::Pool &pool) const {
+    pool.truncate(boxes.instanceBoxes.offset);
+}
+
+void Position::DeltaPool::clear() {
+    board.clear();
+    basic.clear();
+    structure.added.data.clear();
+    structure.removed.data.clear();
+}
+
+void Position::DeltaPool::pop(const Delta &delta) {
+    structure.added.pop_back(delta.structure.added);
+    structure.removed.pop_back(delta.structure.removed);
     basic.changes.pop_back(delta.basic.changes);
     board.changes.pop_back(delta.board.changes);
 }
 
 Position::State::State(const probability::ObservedBoard::Result &board, const Config &config)
-    : board(board), config_(config), remainingSafe_(0),
-      pendingBoard{}, pendingBasic{}, probabilityVersion(0) {
+    : board(board), opens(0), config_(config), remainingSafe_(0),
+      probabilityVersion(0) {
+    flags.resize(board.cells.rows() * board.cells.cols());
+    usedFlags.resize(board.cells.rows() * board.cells.cols());
     recountSafe();
 }
 
@@ -57,10 +73,8 @@ Position::State Position::analyze(const probability::ObservedBoard::Result &boar
 void Position::rebuild(State &result, Pool &pool) {
     pool.clear();
     result.recountSafe();
-    result.pendingBoard = {};
-    result.pendingBasic = {};
+    result.pending.clear();
     result.probabilityVersion = 0;
-    result.logicComponents.valid = false;
     probability::Basic().analyze(result.basic, result.board);
     probability::Structure().analyze(result.structure, result.board, result.basic, pool.structure);
 }
@@ -75,8 +89,7 @@ Position::CheckedResult Position::analyzeChecked(const probability::ObservedBoar
     }
     probability::Structure().analyze(result.structure, result.board, result.basic, pool.structure);
 
-    Workspace &workspace = getWorkspace();
-    vector<probability::ShapeSolver::DistributionId> &distributionIds = workspace.distributionIds;
+    vector<probability::ShapeSolver::DistributionId> &distributionIds = getWorkspace().distributionIds;
     probability::ShapeSolver::DistributionPool &distributions = probabilityPool.distributions;
     analyzeDistributions(result, distributions, distributionIds);
     checked.totalWays = probability::Probability().countWays(distributionIds, result.board.totalMines - result.basic.mineSum, probabilityPool);
@@ -84,7 +97,7 @@ Position::CheckedResult Position::analyzeChecked(const probability::ObservedBoar
     // 分布全都非空却凑不出指定的总雷数时，才报总雷数冲突。
     if (checked.totalWays == 0.0L) {
         checked.error = CheckError::MineCountConflict;
-        for (std::size_t i = 0; i < result.structure.instanceIds.size; ++i) {
+        for (mss::size_t i = 0; i < result.structure.instanceIds.size; ++i) {
             if (distributions.list[distributionIds[i]].ways.count == 0) {
                 checked.error = CheckError::ComponentConflict;
                 break;
@@ -94,74 +107,93 @@ Position::CheckedResult Position::analyzeChecked(const probability::ObservedBoar
     return checked;
 }
 
-probability::ObservedBoard::Delta Position::updateBoard(State &state, const vector<probability::ObservedBoard::Delta::Change> &changes, probability::ObservedBoard::Pool &pool) {
+probability::ObservedBoard::Delta Position::updateBoard(State &state, const probability::ObservedBoard::Delta::Change *changes, int count, probability::ObservedBoard::Pool &pool) {
     probability::ObservedBoard::Delta observed{pool.changes.push_back()};
-    for (int i = 0; i < (int)changes.size; ++i) {
+    for (int i = 0; i < count; ++i) {
         const probability::ObservedBoard::Delta::Change &change = changes[i];
         state.remainingSafe_ += probability::ObservedBoard().isNumber(change.previous) - probability::ObservedBoard().isNumber(change.next);
+        state.board.cells[0][change.cell] = change.next;
         pool.changes.push_back(observed.changes, change);
     }
-    probability::ObservedBoard().applyDelta(state.board, observed, pool);
     return observed;
 }
 
-void Position::update(State &result, const vector<probability::ObservedBoard::Delta::Change> &changes, Pool &pool) {
-    if (changes.size == 0) return;
-    const probability::ObservedBoard::Delta observed = updateBoard(result, changes, pool.board);
-    const probability::Basic::Delta basic = probability::Basic().update(result.basic, result.board, observed, pool.basic);
-    if (result.pendingBoard.changes.count == 0) {
-        result.pendingBoard = observed;
-        result.pendingBasic = basic;
-    } else {
-        result.pendingBoard.changes.count += observed.changes.count;
-        result.pendingBasic.changes.count += basic.changes.count;
-    }
-    result.logicComponents.valid = false;
+void Position::update(State &result, const vector<probability::ObservedBoard::Delta::Change> &changes) {
+    if (!changes.size) return;
+    const probability::ObservedBoard::Delta observed = updateBoard(result, changes.data, changes.size, result.pending.board);
+    probability::Basic().update(result.basic, result.board, observed, result.pending.basic);
     result.probabilityVersion = 0;
 }
 
+Position::ProbabilityResult Position::confirmMines(State &result, Pool &pool) {
+    const ProbabilityResult probability = analyzeProbability(result, pool);
+    using Cell = probability::ObservedBoard::CellState;
+    vector<probability::ObservedBoard::Delta::Change> &changes = getWorkspace().confirmations;
+    changes.clear();
+    mineCells(result, probability, pool.probabilities, [&](int cell) {
+        changes.push_back({cell, Cell::Hidden, Cell::ForcedMine});
+        result.confirmedMines.push_back(cell);
+    });
+    if (!changes.size) return probability;
+    update(result, changes);
+    return analyzeProbability(result, pool);
+}
+
 void Position::updateStructure(State &result, Pool &pool) {
-    if (result.pendingBoard.changes.count == 0) return;
-    const probability::Structure::Delta structure = probability::Structure().update(result.structure, result.board, result.basic, pool.structure,
-                                                          result.pendingBoard, result.pendingBasic, pool.basic);
-    pool.popDelta({result.pendingBoard, result.pendingBasic, structure});
-    result.pendingBoard = {};
-    result.pendingBasic = {};
+    State::Pending &pending = result.pending;
+    if (!pending.board.changes.data.size) return;
+    const probability::ObservedBoard::Delta observed{{0, pending.board.changes.data.size}};
+    const probability::Basic::Delta marks{{0, pending.basic.changes.data.size}};
+    const probability::Structure::Delta delta = probability::Structure().update(result.structure, result.board, result.basic, pool.structure, pool.deltas.structure,
+                                                                                observed, marks, pending.basic);
+    pool.deltas.structure.added.pop_back(delta.added);
+    pool.deltas.structure.removed.pop_back(delta.removed);
+    pending.clear();
 }
 
 Position::Delta Position::updateWithDelta(State &result, const vector<probability::ObservedBoard::Delta::Change> &changes, Pool &pool) {
+    return updateWithDelta(result, changes.data, changes.size, pool, pool.deltas);
+}
+
+Position::Delta Position::updateWithDelta(State &result, probability::ObservedBoard::Delta::Change change, Pool &pool) {
+    return updateWithDelta(result, &change, 1, pool, pool.deltas);
+}
+
+Position::Delta Position::updateWithDelta(State &result, probability::ObservedBoard::Delta::Change change, Pool &pool, DeltaPool &deltas) {
+    return updateWithDelta(result, &change, 1, pool, deltas);
+}
+
+Position::Delta Position::updateWithDelta(State &result, const probability::ObservedBoard::Delta::Change *changes, int count, Pool &pool, DeltaPool &deltas) {
     updateStructure(result, pool);
     const int previousSafe = result.remainingSafe_;
-    const probability::ObservedBoard::Delta observed = updateBoard(result, changes, pool.board);
-    const probability::Basic::Delta basic = probability::Basic().update(result.basic, result.board, observed, pool.basic);
-    const probability::Structure::Delta structure = probability::Structure().update(result.structure, result.board, result.basic, pool.structure, observed, basic, pool.basic);
+    const probability::ObservedBoard::Delta observed = updateBoard(result, changes, count, deltas.board);
+    const probability::Basic::Delta basic = probability::Basic().update(result.basic, result.board, observed, deltas.basic);
+    const probability::Structure::Delta structure = probability::Structure().update(result.structure, result.board, result.basic, pool.structure, deltas.structure, observed, basic, deltas.basic);
     Delta delta{observed, basic, structure};
     if (observed.changes.count != 0) {
         delta.safeChange = result.remainingSafe_ - previousSafe;
         delta.probabilityVersion = result.probabilityVersion;
-        LogicComponentResult &components = result.logicComponents;
-        if (components.valid) delta.logicComponentVersion = components.version;
-        components.valid = false;
         result.probabilityVersion = 0;
     }
     return delta;
 }
 
 void Position::applyDelta(State &result, const Delta &delta, const Pool &pool, bool reverse) {
+    applyDelta(result, delta, pool.deltas, pool.structure, reverse);
+}
+
+void Position::applyDelta(State &result, const Delta &delta, const DeltaPool &deltas, const probability::Structure::Pool &structure, bool reverse) {
     if (reverse) {
-        probability::Structure().applyDelta(result.structure, delta.structure, pool.structure, true);
-        probability::Basic().applyDelta(result.basic, delta.basic, pool.basic, true);
-        probability::ObservedBoard().applyDelta(result.board, delta.board, pool.board, true);
+        probability::Structure().applyDelta(result.structure, delta.structure, structure, deltas.structure, true);
+        probability::Basic().applyDelta(result.basic, delta.basic, deltas.basic, true);
+        probability::ObservedBoard().applyDelta(result.board, delta.board, deltas.board, true);
     } else {
-        probability::ObservedBoard().applyDelta(result.board, delta.board, pool.board);
-        probability::Basic().applyDelta(result.basic, delta.basic, pool.basic);
-        probability::Structure().applyDelta(result.structure, delta.structure, pool.structure);
+        probability::ObservedBoard().applyDelta(result.board, delta.board, deltas.board);
+        probability::Basic().applyDelta(result.basic, delta.basic, deltas.basic);
+        probability::Structure().applyDelta(result.structure, delta.structure, structure, deltas.structure);
     }
     if (delta.board.changes.count != 0) {
         result.remainingSafe_ += reverse ? -delta.safeChange : delta.safeChange;
-        LogicComponentResult &components = result.logicComponents;
-        // 临时变更期间没有覆盖原结果时，撤回可以继续使用它。
-        components.valid = reverse && delta.logicComponentVersion != 0 && components.version == delta.logicComponentVersion;
         result.probabilityVersion = reverse ? delta.probabilityVersion : 0;
     }
 }
@@ -190,8 +222,7 @@ Position::ProbabilityResult Position::analyzeProbability(State &result, Pool &po
 
 Position::ProbabilityResult Position::analyzeProbability(State &result, Pool &pool, probability::Probability::Pool &probabilities) {
     updateStructure(result, pool);
-    Workspace &workspace = getWorkspace();
-    vector<probability::ShapeSolver::DistributionId> &distributionIds = workspace.distributionIds;
+    vector<probability::ShapeSolver::DistributionId> &distributionIds = getWorkspace().distributionIds;
     analyzeDistributions(result, probabilities.distributions, distributionIds);
     const probability::Probability::Result probability = probability::Probability().analyze(distributionIds, result.board.totalMines - result.basic.mineSum, probabilities);
     const probability::Probability::BoxResult boxes = probability::Probability().projectBoxes(probability, distributionIds, result.structure, probabilities);
@@ -201,8 +232,7 @@ Position::ProbabilityResult Position::analyzeProbability(State &result, Pool &po
 }
 
 long double Position::countWaysUncached(const State &result, Pool &pool) {
-    Workspace &workspace = getWorkspace();
-    vector<probability::ShapeSolver::DistributionId> &distributionIds = workspace.distributionIds;
+    vector<probability::ShapeSolver::DistributionId> &distributionIds = getWorkspace().distributionIds;
     analyzeDistributions(result, pool.distributions, distributionIds);
     return probability::Probability().countWays(distributionIds, result.board.totalMines - result.basic.mineSum, pool.probabilities);
 }
@@ -243,21 +273,21 @@ long double Position::countWays(State &result, const vector<probability::Observe
     if (changes.size == 0) return countWays(result, pool);
     updateStructure(result, pool);
     const int previousSafe = result.remainingSafe_;
-    const probability::ObservedBoard::Delta observed = updateBoard(result, changes, pool.board);
-    const probability::Basic::Delta basic = probability::Basic().update(result.basic, result.board, observed, pool.basic);
+    const probability::ObservedBoard::Delta observed = updateBoard(result, changes.data, changes.size, pool.deltas.board);
+    const probability::Basic::Delta basic = probability::Basic().update(result.basic, result.board, observed, pool.deltas.basic);
     long double ways = 0.0L;
-    if (validBasicDelta(result.board, result.basic, basic, pool.basic)) {
-        const probability::Structure::Delta structure = probability::Structure().update(result.structure, result.board, result.basic, pool.structure, observed, basic, pool.basic);
+    if (validBasicDelta(result.board, result.basic, basic, pool.deltas.basic)) {
+        const probability::Structure::Delta structure = probability::Structure().update(result.structure, result.board, result.basic, pool.structure, pool.deltas.structure, observed, basic, pool.deltas.basic);
         ways = countWaysUncached(result, pool);
-        probability::Structure().applyDelta(result.structure, structure, pool.structure, true);
-        pool.structure.deltas.added.pop_back(structure.added);
-        pool.structure.deltas.removed.pop_back(structure.removed);
+        probability::Structure().applyDelta(result.structure, structure, pool.structure, pool.deltas.structure, true);
+        pool.deltas.structure.added.pop_back(structure.added);
+        pool.deltas.structure.removed.pop_back(structure.removed);
     }
-    probability::Basic().applyDelta(result.basic, basic, pool.basic, true);
-    probability::ObservedBoard().applyDelta(result.board, observed, pool.board, true);
+    probability::Basic().applyDelta(result.basic, basic, pool.deltas.basic, true);
+    probability::ObservedBoard().applyDelta(result.board, observed, pool.deltas.board, true);
     result.remainingSafe_ = previousSafe;
-    pool.basic.changes.pop_back(basic.changes);
-    pool.board.changes.pop_back(observed.changes);
+    pool.deltas.basic.changes.pop_back(basic.changes);
+    pool.deltas.board.changes.pop_back(observed.changes);
     return ways;
 }
 
@@ -267,72 +297,43 @@ void Position::observe(const State &position, const ProbabilityResult &probabili
                       probabilities, position.config_.shapeSolver, cell, result);
 }
 
-const Position::LogicComponentResult &Position::analyzeLogicComponents(State &result, Pool &pool) {
-    updateStructure(result, pool);
-    LogicComponentResult &components = result.logicComponents;
-    if (!components.valid) {
-        probability::LogicComponent().analyze(components.result, result.board, result.basic, result.structure, pool.structure.instances, components.pool);
-        components.version = ++pool.logicComponentVersion;
-        components.valid = true;
-    }
-    return components;
-}
-
-void Position::groupMineCounts(State &result, Pool &pool, probability::ObservedBoard::CellId cell, Group group, vector<MineCount> &counts) {
-    counts.resize(0);
-    updateStructure(result, pool);
-    const int instanceIndex = result.structure.cellLoc[cell].instanceIndex;
-    Workspace &workspace = getWorkspace();
-    vector<probability::ShapeSolver::DistributionId> &ids = workspace.distributionIds;
-    const probability::ShapeSolver::Config &config = result.config_.shapeSolver;
-    probability::ShapeSolver::DistributionPool &distributions = pool.distributions;
-    int blockIndex = instanceIndex;
-    if (group == Group::StructureInstance) {
-        if (instanceIndex < 0) return;
-        analyzeDistributions(result, distributions, ids);
-    } else {
-        const auto [row, col] = result.board.pos(cell);
-        if (instanceIndex < 0 && result.basic.marks[row][col] != probability::Basic::Mark::T) return;
-        const LogicComponentResult &components = analyzeLogicComponents(result, pool);
-        ids.resize(0);
-        int outsideT = result.basic.unknownSum;
-        for (int i = 0; i < (int)components.result.components.size; ++i) {
-            const probability::LogicComponent::Result::Component &component = components.result.components[i];
-            auto containsCell = [&] {
-                if (instanceIndex >= 0) {
-                    for (probability::Structure::InstanceId id : components.pool.instanceIds.span(component.instanceIds))
-                        if (id == result.structure.instanceIds[instanceIndex]) return true;
-                } else {
-                    for (probability::ObservedBoard::CellId id : components.pool.tCells.span(component.tCells))
-                        if (id == cell) return true;
-                }
-                return false;
-            };
-            if (containsCell()) {
-                blockIndex = ids.size;
-                ids.push_back(probability::ShapeSolver().analyzeComponent(component, components.pool, config, distributions));
-                outsideT -= component.tCells.count;
-            } else {
-                for (probability::Structure::InstanceId id : components.pool.instanceIds.span(component.instanceIds))
-                    ids.push_back(probability::ShapeSolver().analyze(pool.structure.instances.list[id], config, distributions));
+Position::Enumeration &Position::prepareEnumeration(const State &state, const Pool &pool, const ProbabilityResult &probability) {
+    Enumeration &data = getWorkspace().enumeration;
+    data.fixed.resize(0);
+    data.fixed.resize(state.board.cells.rows() * state.board.cells.cols());
+    probability.boxes.frontierCells(pool.probabilities, state.structure, [&](probability::ObservedBoard::CellId cell, long double mine) {
+        if (mine == 1.0L) data.fixed.set(cell);
+    });
+    data.freeCells.clear();
+    state.basic.tCells([&](probability::ObservedBoard::CellId cell) { data.freeCells.push_back(cell); });
+    const vector<probability::Structure::InstanceId> &ids = state.structure.instanceIds;
+    data.components.resize(ids.size);
+    data.totals.clear();
+    data.values.clear();
+    int minimum = 0, maximum = data.freeCells.size;
+    // 从后向前汇总剩余雷数范围，正向枚举时先排除不可能的总数，再展开具体格位。
+    const Cancellation::Check check;
+    for (int i = (int)ids.size - 1; i >= 0; --i) {
+        Enumeration::Component &component = data.components[i];
+        component = {data.values.size, data.totals.size, data.totals.size, minimum, maximum};
+        const probability::Structure::Instance &instance = pool.structure.instances.list[ids[i]];
+        int low = state.board.totalMines, high = 0;
+        probability::ShapeSolver().forEachAssignment(instance, pool.structure, [&](const vector<char> &assignment, long double) {
+            int total = 0;
+            for (int box = 0; box < assignment.size; ++box) {
+                total += assignment[box];
+                data.values.push_back(assignment[box]);
             }
-        }
-        if (outsideT != 0) ids.push_back(probability::ShapeSolver().analyzeFreeCells(outsideT, distributions));
+            data.totals.push_back(total);
+            low = std::min(low, total);
+            high = std::max(high, total);
+        });
+        if (!check.running()) return data;
+        component.end = data.totals.size;
+        minimum += low;
+        maximum += high;
     }
-
-    probability::Probability::Pool &probabilities = pool.probabilities;
-    const probability::Probability::Result probability = probability::Probability().analyze(ids, result.board.totalMines - result.basic.mineSum, probabilities);
-    const probability::Probability::Result::Block &block = probabilities.blocks.span(probability.blocks)[blockIndex];
-    const probability::ShapeSolver::DistributionId selected = ids[blockIndex];
-    ids.resize(1);
-    ids[0] = selected;
-    int mines = block.start;
-    for (long double chance : probabilities.blockProbabilities.span(block.probabilities)) {
-        if (chance != 0.0L) counts.push_back({mines, probability::Probability().countWays(ids, mines, probabilities), chance});
-        ++mines;
-    }
-    probabilities.blockProbabilities.pop_back(probability.probabilities);
-    probabilities.blocks.pop_back(probability.blocks);
+    return data;
 }
 
 } // 命名空间 mss

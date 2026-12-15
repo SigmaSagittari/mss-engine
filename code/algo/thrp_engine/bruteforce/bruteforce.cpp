@@ -1,0 +1,1091 @@
+#include "algo/thrp_engine/bruteforce/bruteforce.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+#include "algo/thrp_engine/base/click_plans.h"
+#include "algo/thrp_engine/base/three_bv.h"
+#include "algo/thrp_engine/dom/dom.h"
+#include "algo/thrp_engine/joint_filter/joint_filter.h"
+#include "core/assert.h"
+#include "core/compiler.h"
+#include "core/datastructure/flat_hashtable.h"
+
+namespace mss::thrp {
+
+struct BruteForce::Workspace {
+    struct Layout {
+        vectorPool<signed char>::vector digits; // 负值为雷，其余为邻雷数。
+        int threeBV, minimum, rank;
+        Ratio ratio;
+        vectorPool<int>::vector conflicts;
+    };
+
+    struct Distance {
+        int clicks; // 余击。非精确时表示已排除的最大余击预算。
+        bool exact;
+    };
+    struct Case {
+        int id, minimum;
+        long double upper;
+        U128 observation;
+        bool exact;
+    };
+    struct Branch {
+        mss::size_t first;
+        int count;
+        long double upper;
+    };
+    struct Candidate {
+        ClickPlans::Plan plan;
+        bool combined, postpone;
+        vectorPool<int>::vector opens, flags;
+    };
+    vector<Candidate> candidates;
+    vectorPool<int> cells;
+    struct Action {
+        ClickPlans::Plan plan;
+        vectorPool<Case>::vector children;
+        long double upper, guaranteed;
+        long double singleEstimate, largestBranch;
+        int possible, pending;
+        bool preferred, combined;
+        bool operator<(const Action &b) const {
+            if (upper != b.upper) return upper < b.upper;
+            if (preferred != b.preferred) return b.preferred;
+            if ((pending < 0) != (b.pending < 0)) return pending >= 0;
+            if (singleEstimate != b.singleEstimate) return singleEstimate < b.singleEstimate;
+            if (largestBranch != b.largestBranch) return largestBranch > b.largestBranch;
+            return plan.move > b.plan.move;
+        }
+    };
+    struct Win {
+        int id, clicks;
+    };
+    struct Answer {
+        long double score;
+        vectorPool<Win>::vector wins;
+    };
+    // 每层动作共享观测池，子层回退时归还池尾。
+    struct Frame {
+        enum class Phase { Generate, Choose, Branch, Done };
+        Phase phase;
+        bool anySkipped, tiedWins;
+        vectorPool<Branch>::vector branches;
+        vectorPool<Case>::vector cases, children;
+        vectorPool<Action>::vector actions;
+        int cursor, maxWins, index;
+        long double upper, possible, slack, need, guaranteed;
+        Answer best, trial;
+        Move selected;
+        U128 key;
+    };
+    struct Change {
+        vectorPool<int>::vector opened;
+        std::uint8_t fresh;
+        U128 observation;
+    };
+    Grid<char> mines;
+    ClickPlans::Frontier frontier;
+    DynamicBitset requested, skip, common;
+    vector<int> masks;
+    vector<int> partner;
+    vector<int> wonAt;
+    JointFilter::Result filtered;
+};
+
+struct BruteForce::Pool::Search {
+    Config config;
+    Topology topology;
+    // 仅使用观测、开击数和已付旗位。实旗保持根局面，用于生成可直接回放的根招。
+    Position::State state;
+    DynamicBitset revealed;
+    vector<int> rootHidden;
+    int hiddenSafe;
+    vectorPool<signed char> digits;
+    vector<Workspace::Layout> layouts;
+    vector<int> order;
+    vectorPool<int> conflicts;
+    vector<ClickPlans::Plan> roots;
+    FlatHashTable<U128, Workspace::Distance, U128Hash> distance;
+    FlatHashTable<U128, Workspace::Answer, U128Hash> strategies;
+    vectorPool<Workspace::Win> traces;
+
+    vector<Workspace::Frame> stack;
+    vector<Workspace::Change> changes;
+    vectorPool<int> opened;
+    vectorPool<Workspace::Case> cases;
+    vectorPool<Workspace::Branch> branches;
+    vectorPool<Workspace::Action> actions;
+    vectorPool<Workspace::Win> wins;
+    Result published, batch;
+    int prefix, root, old, linked;
+    Move previousMove;
+    long double previousScore;
+    bool running, specified;
+
+    Search(const Position::State &position, const Config &config)
+        : config(config), state(position.board, position.config()), hiddenSafe(0), prefix(1), root(0), old(0), linked(0), previousScore(0),
+          running(false), specified(false) {
+        const Grid<probability::ObservedBoard::CellState> &cells = state.board.cells;
+        topology.reset(cells.rows(), cells.cols());
+        state.opens = position.opens;
+        state.flags = position.flags;
+        state.usedFlags = position.usedFlags;
+        revealed.resize(topology.cellCount());
+        for (int i = 0; i < topology.cellCount(); ++i)
+            if (probability::ObservedBoard().isNumber(cells[0][i])) revealed.set(i);
+            else rootHidden.push_back(i);
+        hiddenSafe = rootHidden.size - state.board.totalMines;
+    }
+};
+
+MSS_NOINLINE BruteForce::Workspace &BruteForce::getWorkspace() {
+    static thread_local Workspace workspace;
+    return workspace;
+}
+
+BruteForce::Pool::~Pool() { clear(); }
+void BruteForce::Pool::clear() {
+    delete search;
+    search = nullptr;
+}
+bool BruteForce::Pool::searching() const { return search && search->running; }
+
+void BruteForce::retain(Pool::Search &s, const Grid<char> &mines, int bv, int minimum) {
+    if (minimum < 0) {
+        ++s.published.rootDomCalls;
+        minimum = Dom().minimum(mines, s.state, Scoring().budget(bv, s.config.minThrP));
+    }
+    if (minimum < 0) return;
+    vectorPool<signed char>::vector digits = s.digits.push_back();
+    digits.count = s.topology.cellCount();
+    s.digits.data.resize(digits.offset + digits.count);
+    signed char *values = s.digits.data.data + digits.offset;
+    std::fill_n(values, digits.count, 0);
+    for (int cell = 0; cell < digits.count; ++cell)
+        if (mines[0][cell]) {
+            values[cell] = -9;
+            for (int next : s.topology.adjacent(cell))
+                ++values[next];
+        }
+    s.order.push_back(s.layouts.size);
+    s.layouts.push_back({digits, bv, minimum, 0, minimum ? Ratio(bv, minimum) : Ratio(1, 0), {}});
+}
+
+bool BruteForce::collect(Pool::Search &s, Position::State &position, Position::Pool &positions, bool individual) {
+    const Config &config = s.config;
+    Grid<char> &mines = getWorkspace().mines;
+    mines.resize(s.topology.rows(), s.topology.cols(), 0);
+    if (individual) {
+        const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
+        for (int i = 0; i < s.topology.cellCount(); ++i)
+            if (position.basic.marks[0][i] == probability::Basic::Mark::F) mines[0][i] = 1;
+        Position().mineCells(position, probability, positions.probabilities, [&](int cell) { mines[0][cell] = 1; });
+        return Position().enumerate(position, positions, std::numeric_limits<int>::max(), [&](const vector<int> &placed) {
+            for (int i = 0; i < placed.size; ++i)
+                mines[0][placed[i]] = 1;
+            retain(s, mines, ThreeBV().threeBV(mines), -1);
+            for (int i = 0; i < placed.size; ++i)
+                mines[0][placed[i]] = 0;
+        });
+    }
+    JointFilter::Result &filtered = getWorkspace().filtered;
+    if (!JointFilter().filter(position, positions, config.minThrP, config.jointMemoryBytes, filtered)) return false;
+    const Cancellation::Check check;
+    for (int i = 0; i < filtered.layouts.size; ++i) {
+        if (!(i & 15) && !check.running()) {
+            filtered.layouts.release();
+            filtered.mines.data.release();
+            return false;
+        }
+        const JointFilter::Result::Layout &layout = filtered.layouts[i];
+        for (int cell : filtered.mines.span(layout.mines))
+            mines[0][cell] = 1;
+        retain(s, mines, layout.threeBV, layout.clicks);
+        for (int cell : filtered.mines.span(layout.mines))
+            mines[0][cell] = 0;
+    }
+    filtered.layouts.release();
+    filtered.mines.data.release();
+    return true;
+}
+
+bool BruteForce::start(Position::State &position, Position::Pool &positions, const vector<int> &requested, const Config &config,
+                       Pool &pool, Result &result) {
+    pool.clear();
+    result = Result{};
+    long double ways = std::round(Position().countWays(position, positions));
+    const int count = position.board.cells.rows() * position.board.cells.cols();
+    assert_(config.minThrP.denominator > 0 && config.individualLimit >= 0 && config.jointLimit >= 0, "暴力筛选门槛或上限无效");
+    DynamicBitset &targets = getWorkspace().requested;
+    if (requested.size) {
+        targets.resize(count);
+        targets.clear();
+        for (int i = 0; i < requested.size; ++i) {
+            int cell = requested[i];
+            assert_(cell >= 0 && cell < count && !targets.test(cell), "指定格须在盘内且互异");
+            targets.set(cell);
+        }
+    }
+    if (!ways) return true;
+    const bool individual = !config.minThrP.numerator || ways <= config.individualLimit;
+    if (!individual && ways > config.jointLimit) return false;
+    pool.search = new Pool::Search(position, config);
+    Pool::Search &s = *pool.search;
+    if (!collect(s, position, positions, individual)) {
+        pool.clear();
+        return false;
+    }
+    s.published.totalLayouts = (unsigned long long)ways;
+    s.published.eligibleLayouts = s.layouts.size;
+    if (!s.layouts.size) {
+        result = s.published;
+        return true;
+    }
+    std::sort(s.order.data, s.order.data + s.order.size, [&](int a, int b) {
+        Ratio x = s.layouts[a].ratio, y = s.layouts[b].ratio;
+        return x == y ? a < b : x > y;
+    });
+    for (int i = 0; i < s.order.size; ++i)
+        s.layouts[s.order[i]].rank = i;
+    s.specified = requested.size != 0;
+    if (s.specified) generate<false>(nullptr, s);
+    s.running = true;
+    s.published.completion = Result::Completion::Partial;
+    result = s.published;
+    return true;
+}
+
+// 只有直接揭开的格全部安全，该图才会进入下一次决策。
+template <class Plan>
+bool BruteForce::survives(const Pool::Search &s, const Plan &plan, int id) {
+    const signed char *digits = s.digits.data.data + s.layouts[id].digits.offset;
+    if (plan.move.kind == Move::Kind::Open) return digits[plan.move.cell] >= 0;
+    int bit = 1;
+    for (int cell : s.topology.adjacent(plan.move.cell)) {
+        if ((plan.opened & bit) && digits[cell] < 0) return false;
+        bit <<= 1;
+    }
+    return true;
+}
+
+template <bool Cancellable>
+void BruteForce::generate(Cancellation *task, Pool::Search &s) {
+    using Action = Workspace::Action;
+    const bool specified = !s.stack.size;
+    ClickPlans::Frontier &frontier = getWorkspace().frontier;
+    ClickPlans().build(s.topology, s.state.board, frontier);
+    DynamicBitset &skip = getWorkspace().skip;
+    skip.resize(s.topology.cellCount());
+    skip.clear();
+    const DynamicBitset &targets = getWorkspace().requested;
+    vector<int> &masks = getWorkspace().masks;
+    const bool continuation = s.stack.size > 1;
+    vector<Workspace::Candidate> &moves = getWorkspace().candidates;
+    vectorPool<int> &cells = getWorkspace().cells;
+    moves.clear();
+    cells.data.clear();
+    auto add = [&](ClickPlans::Plan plan, bool combined) {
+        if (specified) {
+            s.roots.push_back(plan);
+            return;
+        }
+        Workspace::Candidate c{plan, combined, false, cells.push_back(), {}};
+        if (continuation) {
+            if (combined || plan.move.kind == Move::Kind::Open) cells.push_back(c.opens, plan.move.cell);
+            if (plan.move.kind == Move::Kind::Chord) {
+                int bit = 1;
+                for (int x : s.topology.adjacent(plan.move.cell)) {
+                    if (plan.opened & bit) {
+                        cells.push_back(c.opens, x);
+                        if (!combined && !plan.move.addFlags && !plan.move.removeFlags) skip.set(x);
+                    }
+                    bit <<= 1;
+                }
+                c.flags = cells.push_back();
+                bit = 1;
+                for (int x : s.topology.adjacent(plan.move.cell)) {
+                    if (plan.move.addFlags & bit) cells.push_back(c.flags, x);
+                    bit <<= 1;
+                }
+            }
+        }
+        moves.push_back(c);
+    };
+    if (specified) frontier.centers &= targets;
+    auto chords = [&](int center, int digit, bool combined) {
+        int hidden = 0, bit = 1;
+        for (int c : s.topology.adjacent(center)) {
+            if (frontier.hidden.test(c)) hidden |= bit;
+            bit <<= 1;
+        }
+        int opened = CountBits()(hidden) - digit;
+        if (opened <= 0 || (s.stack.size > 1 && opened == 1)) return;
+        masks.clear();
+        auto collectMask = [&](int id) {
+            const signed char *digits = s.digits.data.data + s.layouts[id].digits.offset;
+            int mask = 0, bit = 1;
+            for (int c : s.topology.adjacent(center)) {
+                if (digits[c] < 0) mask |= bit;
+                bit <<= 1;
+            }
+            for (int i = 0; i < masks.size; ++i)
+                if (masks[i] == mask) return;
+            masks.push_back(mask);
+        };
+        if (specified) {
+            for (int i = 0; i < s.layouts.size; ++i)
+                collectMask(i);
+        } else {
+            for (const Workspace::Case &entry : s.cases.span(s.stack[s.stack.size - 1].cases))
+                collectMask(entry.id);
+        }
+        for (int i = 0; i < masks.size; ++i)
+            add(ClickPlans().chord(s.topology, frontier, continuation ? s.state.usedFlags : s.state.flags, center, masks[i]),
+                combined);
+    };
+    frontier.centers.forEachSetBit([&](int c) { chords(c, (int)s.state.board.cells[0][c], false); });
+    frontier.hidden.forEachSetBit([&](int cell) {
+        if (specified) {
+            if (targets.test(cell)) add(ClickPlans().open(cell), false);
+            return;
+        }
+        if (skip.test(cell)) return;
+        int digit = -1;
+        for (const Workspace::Case &e : s.cases.span(s.stack[s.stack.size - 1].cases)) {
+            int x = s.digits.data[s.layouts[e.id].digits.offset + cell];
+            if (x < 0) continue;
+            digit = x;
+            break;
+        }
+        if (digit < 0) return;
+        // 数字固定的非零单开不能拆分观测，仅需考虑立即使用它作双击中心。
+        if (continuation && digit && same(s, cell, digit)) {
+            frontier.centers.set(cell);
+            chords(cell, digit, true);
+            return;
+        }
+        add(ClickPlans().open(cell), false);
+    });
+    if (specified) return;
+    if (continuation) reduce(s);
+    Workspace::Frame &f = s.stack[s.stack.size - 1];
+    for (int i = 0; i < moves.size; ++i) {
+        const Workspace::Candidate &c = moves[i];
+        if (c.plan.move.kind == Move::Kind::Open && skip.test(c.plan.move.cell)) continue;
+        Action a{};
+        a.plan = c.plan;
+        a.combined = c.combined;
+        a.preferred = !continuation && a.plan.move == s.previousMove;
+        s.actions.push_back(f.actions, a);
+        group<Cancellable>(task, s);
+        if (f.phase == Workspace::Frame::Phase::Generate) return;
+        if (!s.actions.span(f.actions)[f.index].possible) {
+            --s.actions.data.size;
+            --f.actions.count;
+        }
+    }
+    if (f.actions.count > 1) {
+        Action *first = s.actions.data.data + f.actions.offset;
+        std::make_heap(first, first + f.actions.count);
+    }
+}
+
+bool BruteForce::same(const Pool::Search &s, int cell, int digit) {
+    for (const Workspace::Case &e : s.cases.span(s.stack[s.stack.size - 1].cases))
+        if (s.digits.data[s.layouts[e.id].digits.offset + cell] != digit) return false;
+    return true;
+}
+
+void BruteForce::reduce(Pool::Search &s) {
+    using Candidate = Workspace::Candidate;
+    vector<Candidate> &moves = getWorkspace().candidates;
+    const vectorPool<int> &cells = getWorkspace().cells;
+    const Workspace::Frame &f = s.stack[s.stack.size - 1];
+    auto contains = [&](vectorPool<int>::vector part, int cell) {
+        for (int x : cells.span(part))
+            if (cell == x) return true;
+        return false;
+    };
+    auto dominated = [&](int i) {
+        const Candidate &a = moves[i];
+        for (int j = 0; j < moves.size; ++j) {
+            const Candidate &b = moves[j];
+            if (i == j || b.plan.move.cell < 0 || b.plan.move.kind != Move::Kind::Chord || b.combined > a.combined) continue;
+            int spare = int(a.combined) - int(b.combined);
+            if (b.opens.count + spare < a.opens.count || b.flags.count > a.flags.count + spare) continue;
+            if (i < j && a.combined == b.combined && a.opens.count == b.opens.count && a.flags.count == b.flags.count) continue;
+            // 换招节省的单开必须足够补齐漏开的格和额外旗费。
+            for (int x : cells.span(a.opens))
+                if (!contains(b.opens, x) && --spare < 0) break;
+            if (spare < 0) continue;
+            for (int x : cells.span(b.flags))
+                if (!contains(a.flags, x)) --spare;
+            if (spare < 0) continue;
+            bool safe = true;
+            if (a.combined != b.combined) {
+                for (const Workspace::Case &e : s.cases.span(f.cases))
+                    if (survives(s, a.plan, e.id) && !survives(s, b.plan, e.id)) {
+                        safe = false;
+                        break;
+                    }
+            }
+            if (safe) return true;
+        }
+        return false;
+    };
+    auto postpone = [&](const Candidate &a) {
+        const Move &m = a.plan.move;
+        if (a.combined || m.kind != Move::Kind::Chord || m.addFlags || m.removeFlags) return false;
+        int id = s.cases.span(f.cases)[0].id;
+        for (int x : cells.span(a.opens)) {
+            int digit = s.digits.data[s.layouts[id].digits.offset + x];
+            if (digit <= 0 || !same(s, x, digit)) return false;
+            // 新数字若能继续双击至少两格，推迟会失去后续中心。
+            int hidden = 0;
+            for (int y : s.topology.adjacent(x))
+                if (!s.revealed.test(y) && !contains(a.opens, y)) ++hidden;
+            if (hidden > digit + 1) return false;
+        }
+        return true;
+    };
+    int active = 0;
+    for (int i = 0; i < moves.size; ++i) {
+        if (dominated(i)) {
+            moves[i].plan.move.cell = -1;
+            continue;
+        }
+        moves[i].postpone = postpone(moves[i]);
+        if (!moves[i].postpone) ++active;
+    }
+    int kept = 0;
+    for (int i = 0; i < moves.size; ++i)
+        if (moves[i].plan.move.cell >= 0 && (!active || !moves[i].postpone)) moves[kept++] = moves[i];
+    moves.size = kept;
+}
+
+// 余击只取决于雷图、已揭集合及已付费的旗位。共享策略还依赖已付总击数和剩余雷图集合。
+U128 BruteForce::identity(const Pool::Search &s, int id) {
+    U128Hasher hash;
+    hash.mix(id);
+    for (int i = 0; i < s.revealed.wordCount(); ++i)
+        hash.mix(s.revealed.word(i), s.state.usedFlags.word(i));
+    return hash.finalize();
+}
+
+// 两图在所有共同安全格上数字相同，首次区分必炸掉其中一图。
+// 只为新加入批次的图追加互斥边，每条边只存一次，指向较早加入的图。
+template <bool Cancellable>
+void BruteForce::extend(Cancellation *task, Pool::Search &s) {
+    for (; s.linked < s.prefix; ++s.linked) {
+        if constexpr (Cancellable)
+            if (!task->running()) return;
+        const int i = s.linked;
+        Workspace::Layout &a = s.layouts[s.order[i]];
+        a.conflicts = s.conflicts.push_back();
+        const signed char *x = s.digits.data.data + a.digits.offset;
+        for (int j = 0; j < i; ++j) {
+            const signed char *y = s.digits.data.data + s.layouts[s.order[j]].digits.offset;
+            int k = 0;
+            for (; k < s.rootHidden.size; ++k) {
+                const int cell = s.rootHidden[k];
+                if (x[cell] != y[cell] && x[cell] >= 0 && y[cell] >= 0) break;
+            }
+            if (k == s.rootHidden.size) s.conflicts.push_back(a.conflicts, s.order[j]);
+        }
+    }
+}
+
+// 同一观测内贪心配对，每张图至多扣减一次。
+long double BruteForce::discount(Pool::Search &s, mss::size_t first, int count, int &wins) {
+    if (count < 2 || !s.conflicts.data.size) return 0;
+    vector<int> &partner = getWorkspace().partner;
+    if (partner.size < s.layouts.size) {
+        int old = partner.size;
+        partner.resize(s.layouts.size);
+        std::fill(partner.data + old, partner.data + partner.size, -1);
+    }
+    long double loss = 0;
+    const Workspace::Case *entries = s.cases.data.data + first;
+    for (int i = 0; i < count; ++i) {
+        int id = entries[i].id;
+        partner[id] = i;
+        for (int other : s.conflicts.span(s.layouts[id].conflicts)) {
+            if (partner[other] < 0) continue;
+            loss += std::min(entries[i].upper, entries[partner[other]].upper);
+            partner[id] = partner[other] = -1;
+            --wins;
+            break;
+        }
+    }
+    for (int i = 0; i < count; ++i)
+        partner[entries[i].id] = -1;
+    return loss;
+}
+
+template <bool Cancellable>
+void BruteForce::begin(Cancellation *task, Pool::Search &s, mss::size_t first, int count, long double need) {
+    using Frame = Workspace::Frame;
+    bool root = s.stack.size == 0;
+    Frame frame{};
+    frame.need = need;
+    frame.cases = {first, count};
+    frame.branches = s.branches.push_back();
+    frame.actions = s.actions.push_back();
+    frame.children = s.cases.push_back();
+    frame.best.wins = s.wins.push_back();
+    frame.phase = Frame::Phase::Choose;
+    U128Hasher hash;
+    if (!root) {
+        U128 key = identity(s, -1);
+        hash.mix(key.lo, key.hi, s.state.clicks());
+    }
+    int old = 0;
+    U128 older{};
+    long double extraUpper = 0;
+    for (const Workspace::Case &entry : s.cases.span(frame.cases)) {
+        frame.upper += entry.upper;
+        if (entry.upper <= 0) frame.tiedWins = true;
+        if (!root) {
+            frame.guaranteed = std::max(frame.guaranteed, entry.upper);
+            hash.mix(entry.id);
+            if (s.layouts[entry.id].rank < s.old) {
+                ++old;
+                older = hash.finalize();
+            } else
+                extraUpper += entry.upper;
+        }
+    }
+    if (root && !s.specified) frame.guaranteed = s.previousScore;
+    frame.maxWins = count;
+    frame.upper -= discount(s, first, count, frame.maxWins);
+    frame.slack = frame.upper * count * 64 * std::numeric_limits<long double>::epsilon();
+    if (!root) {
+        frame.key = hash.finalize();
+        if (old && old < count) {
+            if (const Workspace::Answer *cached = s.strategies.find(older)) {
+                if (cached->score + extraUpper < frame.upper) frame.tiedWins = true;
+                frame.upper = std::min(frame.upper, cached->score + extraUpper);
+                frame.guaranteed = std::max(frame.guaranteed, cached->score);
+            }
+        }
+        if (frame.upper + frame.slack < need) {
+            frame.anySkipped = true;
+            frame.phase = Frame::Phase::Done;
+        } else if (const Workspace::Answer *cached = s.strategies.find(frame.key)) {
+            frame.best.score = cached->score;
+            for (Workspace::Win win : s.traces.span(cached->wins))
+                s.wins.push_back(frame.best.wins, win);
+            frame.phase = Frame::Phase::Done;
+        } else if (count == 2 && frame.maxWins == 1) {
+            const Workspace::Case &a = s.cases.span(frame.cases)[0], &b = s.cases.span(frame.cases)[1];
+            const Workspace::Case &win = a.upper >= b.upper ? a : b;
+            frame.best.score = win.upper;
+            s.wins.push_back(frame.best.wins, {win.id, win.minimum});
+            frame.phase = Frame::Phase::Done;
+        }
+    }
+    s.stack.push_back(frame);
+    if (frame.phase != Frame::Phase::Choose) return;
+    prepareActions<Cancellable>(task, s);
+}
+
+template <bool Cancellable>
+void BruteForce::prepareActions(Cancellation *task, Pool::Search &s) {
+    if (s.stack.size == 1 && s.specified) {
+        Workspace::Action action{};
+        action.plan = s.roots[s.root];
+        s.actions.push_back(s.stack[0].actions, action);
+        group<Cancellable>(task, s);
+    } else
+        generate<Cancellable>(task, s);
+}
+
+void BruteForce::reveal(Pool::Search &s, int id) {
+    const Workspace::Frame &f = s.stack[s.stack.size - 1];
+    const ClickPlans::Plan &plan = s.actions.span(f.actions)[f.index].plan;
+    const signed char *digits = s.digits.data.data + s.layouts[id].digits.offset;
+    Workspace::Change change{s.opened.push_back(), 0, {}};
+    U128Hasher hash;
+    auto open = [&](int cell) {
+        if (s.revealed.test(cell)) return;
+        s.revealed.set(cell);
+        s.state.board.cells[0][cell] = (probability::ObservedBoard::CellState)digits[cell];
+        s.opened.push_back(change.opened, cell);
+        hash.mix(cell, digits[cell]);
+    };
+    ++s.state.opens;
+    if (s.actions.span(f.actions)[f.index].combined) {
+        open(plan.move.cell);
+        ++s.state.opens;
+    }
+    if (plan.move.kind == Move::Kind::Open)
+        open(plan.move.cell);
+    else {
+        int bit = 1;
+        for (int cell : s.topology.adjacent(plan.move.cell)) {
+            if (plan.opened & bit)
+                open(cell);
+            else if (!s.revealed.test(cell) && !s.state.usedFlags.test(cell)) {
+                change.fresh |= bit;
+                s.state.usedFlags.set(cell);
+            }
+            bit <<= 1;
+        }
+    }
+    // 按固定邻格顺序展开，观测相同的分支得到相同的格号和数字序列。
+    for (int i = 0; i < change.opened.count; ++i) {
+        int cell = s.opened.span(change.opened)[i];
+        if (!digits[cell])
+            for (int next : s.topology.adjacent(cell))
+                open(next);
+    }
+    s.hiddenSafe -= change.opened.count;
+    change.observation = hash.finalize();
+    s.changes.push_back(change);
+}
+
+void BruteForce::undo(Pool::Search &s) {
+    const Workspace::Change change = s.changes[--s.changes.size];
+    if (change.fresh) {
+        const Workspace::Frame &f = s.stack[s.stack.size - 1];
+        int center = s.actions.span(f.actions)[f.index].plan.move.cell;
+        int bit = 1;
+        for (int cell : s.topology.adjacent(center)) {
+            if (change.fresh & bit) s.state.usedFlags.reset(cell);
+            bit <<= 1;
+        }
+    }
+    for (int cell : s.opened.span(change.opened)) {
+        s.revealed.reset(cell);
+        s.state.board.cells[0][cell] = probability::ObservedBoard::CellState::Hidden;
+    }
+    const Workspace::Frame &parent = s.stack[s.stack.size - 1];
+    s.state.opens -= 1 + s.actions.span(parent.actions)[parent.index].combined;
+    s.hiddenSafe += change.opened.count;
+    s.opened.pop_back(change.opened);
+}
+
+long double BruteForce::score(const Pool::Search &s, int id, int clicks) {
+    Scoring::Board board{s.topology.rows(), s.topology.cols(), s.state.board.totalMines, s.layouts[id].threeBV};
+    return Scoring().score(s.config.scoring, board, clicks, s.config.minThrP);
+}
+
+// 只作观测与缓存查找。分组内保持根批次的排名，旧批次始终是前缀。
+template <bool Cancellable>
+void BruteForce::group(Cancellation *task, Pool::Search &s) {
+    using Case = Workspace::Case;
+    Workspace::Frame &f = s.stack[s.stack.size - 1];
+    f.index = f.actions.count - 1;
+    Workspace::Action &a = s.actions.span(f.actions)[f.index];
+    a.children = s.cases.push_back();
+    DynamicBitset &common = getWorkspace().common;
+    const int spent = s.state.clicks();
+    const bool single = a.plan.move.kind == Move::Kind::Open;
+    bool zero = single && !(s.specified && s.stack.size == 1);
+    const int cell = a.plan.move.cell;
+    for (int i = 0; i < f.cases.count; ++i) {
+        if constexpr (Cancellable) {
+            if (!(i & 255) && (i || !(f.index & 31)) && !task->running()) {
+                // 未完成分组时撤销本帧的临时切片，续搜时重建候选，保留父帧和已查余击。
+                s.cases.data.size = f.children.offset;
+                s.actions.data.size = f.actions.offset;
+                f.actions.count = 0;
+                f.phase = Workspace::Frame::Phase::Generate;
+                return;
+            }
+        }
+        Case entry = s.cases.span(f.cases)[i];
+        const Workspace::Layout &layout = s.layouts[entry.id];
+        const signed char *digits = s.digits.data.data + layout.digits.offset;
+        if (single ? digits[cell] < 0 : !survives(s, a.plan, entry.id)) {
+            zero = false;
+            continue;
+        }
+        int paid = spent + 1, remaining = s.hiddenSafe - 1;
+        // 非零单开只看数字。仅零区和双击需要实际展开观测。
+        const bool direct = single && digits[cell] > 0;
+        if (direct) {
+            entry.observation = {0, (unsigned)digits[cell]};
+            zero = false;
+        } else {
+            reveal(s, entry.id);
+            const Workspace::Change &change = s.changes[s.changes.size - 1];
+            entry.observation = change.observation;
+            if (zero) {
+                if (!i) {
+                    common.resize(s.topology.cellCount());
+                    common.clear();
+                    for (int x : s.opened.span(change.opened))
+                        if (!digits[x]) common.set(x);
+                } else {
+                    common &= s.revealed;
+                    common.forEachSetBit([&](int x) {
+                        if (digits[x]) common.reset(x);
+                    });
+                }
+            }
+            paid = s.state.clicks();
+            remaining = s.hiddenSafe;
+        }
+        int lower = std::max(entry.minimum, paid + (remaining != 0));
+        entry.exact = lower == paid + remaining;
+        if (!entry.exact) {
+            if (direct) s.revealed.set(cell);
+            const Workspace::Distance *cached = s.distance.find(identity(s, entry.id));
+            if (direct) s.revealed.reset(cell);
+            if (cached) {
+                lower = std::max(lower, paid + cached->clicks + !cached->exact);
+                entry.exact = cached->exact || lower == paid + remaining;
+            }
+        }
+        if (!direct) undo(s);
+        if (!s.config.minThrP.reached(layout.threeBV, lower)) continue;
+        if (lower != entry.minimum) entry.upper = score(s, entry.id, lower);
+        entry.minimum = lower;
+        s.cases.push_back(a.children, entry);
+    }
+    if (zero) getWorkspace().skip |= common;
+    if (a.children.count > 1) {
+        Case *first = s.cases.data.data + a.children.offset;
+        std::sort(first, first + a.children.count, [&](const Case &a, const Case &b) {
+            if (a.observation.lo != b.observation.lo) return a.observation.lo < b.observation.lo;
+            if (a.observation.hi != b.observation.hi) return a.observation.hi < b.observation.hi;
+            return s.layouts[a.id].rank < s.layouts[b.id].rank;
+        });
+    }
+    estimate(s);
+}
+
+// 各观测可独立选策略。每组至少能按其中一张已知精确余击的图走完。
+void BruteForce::estimate(Pool::Search &s) {
+    Workspace::Frame &f = s.stack[s.stack.size - 1];
+    Workspace::Action &a = s.actions.span(f.actions)[f.index];
+    a.upper = a.guaranteed = 0;
+    a.pending = -1;
+    a.singleEstimate = a.largestBranch = 0;
+    a.possible = a.children.count;
+    long double largest = -1;
+    int i = 0;
+    while (i < a.children.count) {
+        int first = i;
+        long double single = 0, upper = 0;
+        long double guaranteed = 0;
+        U128 observation = s.cases.span(a.children)[i].observation;
+        do {
+            const Workspace::Case &entry = s.cases.span(a.children)[i];
+            single = std::max(single, entry.upper);
+            upper += entry.upper;
+            if (entry.exact)
+                guaranteed = std::max(guaranteed, entry.upper);
+            else if (entry.upper > largest) {
+                largest = entry.upper;
+                a.pending = i;
+            }
+            ++i;
+        } while (i < a.children.count && s.cases.span(a.children)[i].observation == observation);
+        upper -= discount(s, a.children.offset + first, i - first, a.possible);
+        a.upper += upper;
+        a.singleEstimate += single;
+        a.largestBranch = std::max(a.largestBranch, upper);
+        a.guaranteed += guaranteed;
+    }
+    f.guaranteed = std::max(f.guaranteed, a.guaranteed);
+}
+
+// 只收紧堆顶的一张图。预算失败只排除当前及更小的余击预算。
+template <bool Cancellable>
+bool BruteForce::tighten(Cancellation *task, Pool::Search &s, Grid<char> &mines, unsigned long long &remaining) {
+    Workspace::Frame &f = s.stack[s.stack.size - 1];
+    Workspace::Action &a = s.actions.span(f.actions)[0];
+    Workspace::Case &entry = s.cases.span(a.children)[a.pending];
+    const Workspace::Layout &layout = s.layouts[entry.id];
+    reveal(s, entry.id);
+    int paid = s.state.clicks(), budget = Scoring().budget(layout.threeBV, s.config.minThrP);
+    U128 key = identity(s, entry.id);
+    Workspace::Distance *cached = s.distance.find(key);
+    int minimum = -1;
+    if (cached && cached->exact)
+        minimum = paid + cached->clicks;
+    else if (!cached || budget < 0 || budget - paid > cached->clicks) {
+        if (!remaining) {
+            undo(s);
+            return false;
+        }
+        --remaining;
+        ++s.published.queries;
+        const signed char *digits = s.digits.data.data + layout.digits.offset;
+        for (int i = 0; i < s.rootHidden.size; ++i) {
+            const int cell = s.rootHidden[i];
+            mines[0][cell] = digits[cell] < 0;
+        }
+        minimum = Dom().minimum(mines, s.state, budget);
+        if constexpr (Cancellable) {
+            if (task->cancelled()) {
+                undo(s);
+                --s.published.queries;
+                return false;
+            }
+        }
+        Workspace::Distance value{(minimum < 0 ? budget : minimum) - paid, minimum >= 0};
+        if (cached)
+            *cached = value;
+        else
+            s.distance.emplace(key, value);
+    }
+    undo(s);
+    if (minimum < 0) {
+        for (int i = a.pending + 1; i < a.children.count; ++i)
+            s.cases.span(a.children)[i - 1] = s.cases.span(a.children)[i];
+        --a.children.count;
+    } else {
+        if (minimum != entry.minimum) entry.upper = score(s, entry.id, minimum);
+        entry.minimum = minimum;
+        entry.exact = true;
+    }
+    Workspace::Action *first = s.actions.data.data + f.actions.offset;
+    std::pop_heap(first, first + f.actions.count);
+    f.index = f.actions.count - 1;
+    estimate(s);
+    std::push_heap(first, first + f.actions.count);
+    return true;
+}
+
+template <bool Cancellable>
+void BruteForce::branch(Cancellation *task, Pool::Search &s) {
+    using Frame = Workspace::Frame;
+    Frame &f = s.stack[s.stack.size - 1];
+    const long double target = std::max({f.need, f.guaranteed, f.best.score});
+    if (f.possible + f.slack < target) {
+        if (f.possible + f.slack < f.need) f.anySkipped = true;
+        s.wins.pop_back(f.trial.wins);
+        f.phase = Frame::Phase::Choose;
+        return;
+    }
+    while (f.cursor < f.branches.count) {
+        const Workspace::Branch &b = s.branches.span(f.branches)[f.cursor++];
+        const Workspace::Case &entry = s.cases.data[b.first];
+        if (b.count == 1) {
+            f.trial.score += entry.upper;
+            s.wins.push_back(f.trial.wins, {entry.id, entry.minimum});
+        } else {
+            reveal(s, entry.id);
+            f.possible -= b.upper;
+            begin<Cancellable>(task, s, b.first, b.count, std::max(0.L, target - f.possible - 2 * f.slack));
+            return;
+        }
+    }
+    long double tolerance =
+        std::max(f.trial.score, f.best.score) * f.cases.count * 32 * std::numeric_limits<long double>::epsilon();
+    if (f.selected.cell < 0 || f.trial.score > f.best.score + tolerance ||
+        (std::abs(f.trial.score - f.best.score) <= tolerance && f.trial.wins.count > f.best.wins.count)) {
+        f.selected = s.actions.span(f.actions)[f.index].plan.move;
+        f.best.score = f.trial.score;
+        f.best.wins.count = f.trial.wins.count;
+        for (int i = 0; i < f.best.wins.count; ++i)
+            s.wins.span(f.best.wins)[i] = s.wins.span(f.trial.wins)[i];
+    }
+    s.wins.data.size = f.best.wins.offset + f.best.wins.count;
+    f.phase = Frame::Phase::Choose;
+}
+
+void BruteForce::summarize(Pool::Search &s) {
+    const Workspace::Frame &f = s.stack[0];
+    Result &result = s.batch;
+    vector<int> &wonAt = getWorkspace().wonAt;
+    wonAt.resize(s.prefix);
+    std::fill_n(wonAt.data, s.prefix, -1);
+    for (Workspace::Win win : s.wins.span(f.best.wins))
+        wonAt[s.layouts[win.id].rank] = win.clicks;
+    vectorPool<Result::Distribution>::vector distribution = result.distributions.push_back();
+    for (int i = 0; i < s.order.size; ++i) {
+        const Workspace::Layout &layout = s.layouts[s.order[i]];
+        if (!distribution.count || result.distributions.data[result.distributions.data.size - 1].ratio != layout.ratio)
+            result.distributions.push_back(distribution, {layout.ratio, result.winsByExtraClicks.push_back(), 0, 0});
+        Result::Distribution &row = result.distributions.data[result.distributions.data.size - 1];
+        if (i >= s.prefix)
+            ++row.unsearched;
+        else if (wonAt[i] < 0)
+            ++row.discarded;
+        else {
+            int extra = wonAt[i] - layout.minimum;
+            assert_(extra >= 0, "策略总击数低于单图最少总击数");
+            while (row.won.count <= extra)
+                result.winsByExtraClicks.push_back(row.won, 0);
+            ++result.winsByExtraClicks.data[row.won.offset + extra];
+        }
+    }
+    Result::Move move{f.selected,
+                      f.best.score / s.published.totalLayouts,
+                      s.prefix,
+                      (int)f.best.wins.count,
+                      s.prefix == s.order.size && std::abs(f.best.score - f.upper) <= f.slack,
+                      distribution};
+    int best = result.recommended;
+    if (best < 0 || move.score > result.moves[best].score ||
+        (move.score == result.moves[best].score && move.won > result.moves[best].won))
+        result.recommended = result.moves.size;
+    result.moves.push_back(move);
+}
+
+void BruteForce::complete(Pool::Search &s) {
+    const Workspace::Frame &f = s.stack[s.stack.size - 1];
+    s.branches.pop_back(f.branches);
+    s.actions.pop_back(f.actions);
+    s.cases.pop_back(f.children);
+    if (s.stack.size > 1) {
+        // 达不到父层要求时，尚未搜索的动作仍可能改善本层结果。
+        const bool exact = !f.anySkipped || f.best.score + f.slack >= f.need;
+        if (exact && s.strategies.size() < (1 << 19) && !s.strategies.find(f.key)) {
+            Workspace::Answer answer{f.best.score, s.traces.push_back()};
+            for (Workspace::Win win : s.wins.span(f.best.wins))
+                s.traces.push_back(answer.wins, win);
+            s.strategies.emplace(f.key, answer);
+        }
+        const Workspace::Answer best = f.best;
+        --s.stack.size;
+        undo(s);
+        // 子层最佳胜局紧接父层当前试算的尾部，无需复制。
+        Workspace::Frame &parent = s.stack[s.stack.size - 1];
+        if (!exact) {
+            if (parent.need > std::max(parent.best.score, parent.guaranteed)) parent.anySkipped = true;
+            s.wins.pop_back(parent.trial.wins);
+            parent.phase = Workspace::Frame::Phase::Choose;
+            return;
+        }
+        parent.possible += best.score;
+        parent.trial.score += best.score;
+        parent.trial.wins.count += best.wins.count;
+        return;
+    }
+    if (f.selected.cell >= 0) summarize(s);
+    if (!s.specified) {
+        s.previousMove = f.selected;
+        s.previousScore = f.best.score;
+    }
+    s.stack.clear();
+    s.cases.data.clear();
+    s.wins.data.clear();
+    if (s.specified && ++s.root < s.roots.size) return;
+    s.root = 0;
+    s.running = s.prefix < s.order.size && s.batch.moves.size;
+    Result &out = s.published;
+    out.completion = s.running ? Result::Completion::Partial : Result::Completion::Finished;
+    out.recommended = s.batch.recommended;
+    out.moves.swap(s.batch.moves);
+    out.distributions.data.swap(s.batch.distributions.data);
+    out.winsByExtraClicks.data.swap(s.batch.winsByExtraClicks.data);
+    s.batch.moves.clear();
+    s.batch.distributions.data.clear();
+    s.batch.winsByExtraClicks.data.clear();
+    s.batch.recommended = -1;
+    // 仅完整前缀可发布。批次边界不依赖调用方怎样切分查询额度。
+    s.old = s.prefix;
+    s.prefix += std::min(s.prefix, (int)s.order.size - s.prefix);
+}
+
+void BruteForce::advance(unsigned long long queryBudget, Pool &pool, Result &result) {
+    if (!pool.search) return;
+    Pool::Search &s = *pool.search;
+    using Frame = Workspace::Frame;
+    Grid<char> &mines = getWorkspace().mines;
+    if (!queryBudget) {
+        result = s.published;
+        return;
+    }
+    // 根局面已揭格在本次续搜的所有雷图中均为空，只初始化一次。
+    mines.resize(s.topology.rows(), s.topology.cols(), 0);
+    Cancellation::Check().dispatch([&]<bool Cancellable>(Cancellation *task) {
+        unsigned steps = 0;
+        while (s.running) {
+            if constexpr (Cancellable)
+                if (!(steps++ & 15) && !task->running()) break;
+            if (!s.stack.size) {
+                if (!s.hiddenSafe || (s.specified && !s.roots.size)) {
+                    s.running = false;
+                    s.published.completion = Result::Completion::Finished;
+                    break;
+                }
+                if (!s.root) extend<Cancellable>(task, s);
+                if (s.linked != s.prefix) break;
+                for (int i = 0; i < s.prefix; ++i) {
+                    int id = s.order[i], minimum = s.layouts[id].minimum;
+                    s.cases.data.push_back({id, minimum, score(s, id, minimum), {}, true});
+                }
+                begin<Cancellable>(task, s, 0, s.prefix, 0);
+            }
+            Frame &f = s.stack[s.stack.size - 1];
+            if (f.phase == Frame::Phase::Generate) {
+                if constexpr (Cancellable)
+                    if (!task->running()) break;
+                f.phase = Frame::Phase::Choose;
+                prepareActions<Cancellable>(task, s);
+                continue;
+            }
+            if (f.phase == Frame::Phase::Choose) {
+                if (!f.actions.count ||
+                    (f.selected.cell >= 0 && f.best.score + f.slack >= f.upper && (!f.tiedWins || f.best.wins.count == f.maxWins))) {
+                    f.phase = Frame::Phase::Done;
+                    continue;
+                }
+                f.index = 0;
+                Workspace::Action *first = s.actions.data.data + f.actions.offset;
+                const Workspace::Action &top = *first;
+                if (top.upper + f.slack < std::max({f.best.score, f.need, f.guaranteed})) {
+                    if (top.upper + f.slack < f.need) f.anySkipped = true;
+                    f.phase = Frame::Phase::Done;
+                    continue;
+                }
+                bool skip = f.selected.cell >= 0 && top.upper <= f.best.score + f.slack && top.possible <= f.best.wins.count;
+                if (!skip && top.pending >= 0) {
+                    if (!tighten<Cancellable>(task, s, mines, queryBudget)) break;
+                    continue;
+                }
+                std::pop_heap(first, first + f.actions.count);
+                f.index = --f.actions.count;
+                if (skip) continue;
+                f.trial = {0, s.wins.push_back()};
+                f.cursor = 0;
+                const Workspace::Action &action = first[f.index];
+                f.possible = action.upper;
+                s.branches.pop_back(f.branches);
+                f.branches = s.branches.push_back();
+                int i = 0;
+                while (i < action.children.count) {
+                    int start = i;
+                    U128 key = s.cases.span(action.children)[i].observation;
+                    long double upper = 0;
+                    do {
+                        upper += s.cases.span(action.children)[i++].upper;
+                    } while (i < action.children.count && s.cases.span(action.children)[i].observation == key);
+                    int wins = i - start;
+                    upper -= discount(s, action.children.offset + start, i - start, wins);
+                    s.branches.push_back(f.branches, {action.children.offset + start, i - start, upper});
+                }
+                if (f.branches.count > 1) {
+                    Workspace::Branch *b = s.branches.data.data + f.branches.offset;
+                    std::sort(b, b + f.branches.count,
+                              [](const Workspace::Branch &x, const Workspace::Branch &y) { return x.upper > y.upper; });
+                }
+                f.phase = Frame::Phase::Branch;
+            } else if (f.phase == Frame::Phase::Branch)
+                branch<Cancellable>(task, s);
+            else
+                complete(s);
+        }
+    });
+    result = s.published;
+}
+
+bool BruteForce::solve(Position::State &position, Position::Pool &positions, const vector<int> &requested, const Config &config,
+                       Result &result) {
+    Pool pool;
+    if (!start(position, positions, requested, config, pool, result)) return false;
+    if (!pool.searching()) return true;
+    advance(config.queryLimit ? config.queryLimit : ~0ULL, pool, result);
+    return result.recommended >= 0;
+}
+
+} // namespace mss::thrp

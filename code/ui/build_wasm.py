@@ -15,52 +15,19 @@ def git(cwd, *args, env=None):
 
 
 def build(code, output):
-    web = code / "ui" / "web"
-    compiler = shutil.which("em++")
-    env = os.environ.copy()
-    if not compiler:
-        try:
-            sdk = Path(git(code.parent, "config", "--get", "mss.emsdk"))
-        except subprocess.CalledProcessError:
-            raise SystemExit("找不到 em++。请启用 Emscripten SDK，或配置 git config mss.emsdk <SDK 目录>。") from None
-        compiler = sdk / "upstream" / "emscripten" / ("em++.bat" if os.name == "nt" else "em++")
-        if not compiler.is_file():
-            raise SystemExit(f"mss.emsdk 指向的 SDK 不可用：{sdk}")
-        env["EM_CONFIG"] = str(sdk / ".emscripten")
+    ui = code / "ui"
+    compiler = shutil.which("em++") or "D:/codeenvset/emsdk/upstream/emscripten/em++.exe"
+    sources = [p for folder in ("core", "game", "algo") for p in sorted((code / folder).rglob("*.cpp"))]
+    sources.extend(ui / "internal" / name for name in ("json.cpp", "codec.cpp", "session.cpp"))
+    sources.append(ui / "wasm_entry.cpp")
     output.mkdir(parents=True, exist_ok=True)
-
-    sources = sorted(source for folder in ("algo", "core", "game") for source in (code / folder).rglob("*.cpp"))
-    sources += [code / "ui" / f"{name}.cpp" for name in ("session", "ui")]
-    subprocess.run(
-        [compiler, "-std=c++20", "-O3", "-msimd128", f"-ffile-prefix-map={code}=code", f"-I{code}",
-         *map(str, sources), "--bind",
-         "-sMODULARIZE=1", "-sEXPORT_NAME=createMssEngine", "-sENVIRONMENT=worker,node", "-sPRINTF_LONG_DOUBLE=1",
-         "-sALLOW_MEMORY_GROWTH=1", "-sMAXIMUM_MEMORY=4GB", "-sSTACK_SIZE=4194304", "-o", "mss_engine.js"],
-        cwd=output, env=env, check=True, timeout=240,
-    )
-
-    for source in web.iterdir():
-        if source.is_file():
-            shutil.copyfile(source, output / source.name)
-    subprocess.run(
-        ["node", "-e", r"""
-const fs = require("node:fs");
-const createMssEngine = require("./mss_engine.js");
-createMssEngine({ wasmBinary: fs.readFileSync("mss_engine.wasm") }).then((engine) => {
-    const session = new engine.Session();
-    const html = session.index(fs.readFileSync("index.html", "utf8"));
-    session.delete();
-    fs.writeFileSync("index.html", html.replace('<base href="/">', '<base href="./">').replace('<script src="state.js"', '<script src="wasm.js" defer></script>\n    <script src="state.js"'));
-}).catch((error) => { console.error(error); process.exitCode = 1; });
-"""],
-        cwd=output, check=True, timeout=30,
-    )
-    html = (output / "index.html").read_text(encoding="utf-8")
-    for name in ("efficiency", "winrate"):
-        (output / name).mkdir(exist_ok=True)
-        (output / name / "index.html").write_text(html.replace('<base href="./">', '<base href="../">'), encoding="utf-8")
-    (output / ".nojekyll").touch()
-    print(output)
+    subprocess.run([
+        compiler, "-std=c++20", "-O2", "-I", str(code), *map(str, sources), "--no-entry",
+        "-sMODULARIZE=1", "-sEXPORT_NAME=createMss", "-sALLOW_MEMORY_GROWTH=1",
+        "-sEXPORTED_FUNCTIONS=_malloc,_free,_session_handle,_session_load_model",
+        "-sEXPORTED_RUNTIME_METHODS=ccall,UTF8ToString,HEAPF32",
+        "-o", str(output / "mss.js")
+    ], check=True)
 
 
 def publish(repository, output, checkout):
@@ -77,11 +44,18 @@ def publish(repository, output, checkout):
     name, email = git(checkout, "log", "-1", "--format=%an%n%ae").splitlines()
     if not email.endswith("@users.noreply.github.com"):
         raise SystemExit("gh-pages 最新提交未使用 GitHub noreply 邮箱。")
+    for entry in checkout.iterdir():
+        if entry.name == ".git":
+            continue
+        if entry.is_dir():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
     for file in files:
         target = checkout / file.relative_to(output)
         target.parent.mkdir(exist_ok=True, parents=True)
         shutil.copyfile(file, target)
-    git(checkout, "add", "--", *(str(file.relative_to(output)) for file in files))
+    git(checkout, "add", "--all")
     if not git(checkout, "status", "--porcelain"):
         print("网页发布文件相同，gh-pages 已是最新版。")
         return
@@ -97,7 +71,7 @@ def main():
     parser.add_argument("output", type=Path, nargs="?")
     parser.add_argument("--publish", action="store_true")
     args = parser.parse_args()
-    if (args.output is not None) == args.publish:
+    if args.output is not None and args.publish:
         parser.error("请指定构建目录，或使用 --publish。")
     code = Path(__file__).resolve().parents[1]
     if args.publish:
@@ -105,9 +79,13 @@ def main():
             staging = Path(directory)
             output = staging / "site"
             build(code, output)
+            for file in (code / "ui/web").iterdir():
+                if file.is_file() and file.name not in ("mss.js", "mss.wasm"):
+                    shutil.copyfile(file, output / file.name)
+            (output / ".nojekyll").touch()
             publish(code.parent, output, staging / "gh-pages")
     else:
-        build(code, args.output.resolve())
+        build(code, args.output.resolve() if args.output else code / "ui/web")
 
 
 if __name__ == "__main__":

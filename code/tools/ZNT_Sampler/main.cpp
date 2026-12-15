@@ -1,4 +1,4 @@
-#include "algo/thrp_engine/effboard_finder/splitting/splitting.h"
+#include "splitting.h"
 #include "core/assert.h"
 
 #include <algorithm>

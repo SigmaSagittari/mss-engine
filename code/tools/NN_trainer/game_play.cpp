@@ -1,8 +1,9 @@
 #include "game_play.h"
 
-#include "algo/thrp_engine/bruteforce/strategy.h"
+#include "algo/thrp_engine/bruteforce/bruteforce.h"
 #include "algo/thrp_engine/dom/dom.h"
-#include "algo/thrp_engine/effboard_finder/eff_opening.h"
+#include "algo/thrp_engine/board_gen/eff_board_gen.h"
+#include "algo/thrp_engine/base/three_bv.h"
 #include "algo/thrp_engine/move_proof/move_proof.h"
 #include "core/assert.h"
 #include "core/compiler.h"
@@ -29,18 +30,17 @@ struct GamePlay::Workspace {
 struct GamePlay::Match::State {
     Game game;
     U128 seed;
-    int offset, limit;
+    int limit;
     OpeningMode mode;
 
     State() : game(16, 16, 40, {}, {{probability::ShapeSolver::Config::Order::Auto}}),
-              offset(0), limit(std::numeric_limits<int>::max()), mode(OpeningMode::Match) {}
+              limit(std::numeric_limits<int>::max()), mode(OpeningMode::Match) {}
 
-    int paid() const { return game.clicks() + offset; }
+    int paid() const { return game.clicks(); }
 
     void begin(const Grid<char> &layout, const ObservedBoard::Result &unopened, OpeningMode openingMode, U128 gameSeed) {
         game.reset(layout, unopened);
         seed = gameSeed;
-        offset = 0;
         limit = std::numeric_limits<int>::max();
         mode = openingMode;
         assert_(game.play(0, 0) >= 0, "首格不可打开");
@@ -51,65 +51,11 @@ struct GamePlay::Match::State {
         assert_(false, message);
     }
 
-    int threeBV(const Grid<char> &layout) const {
-        const thrp::Board board(16, 16, 40);
-        const vector<thrp::Board::Neighbors> &neighbors = board.neighbors();
-        unsigned char digits[256], seen[256]{}, covered[256]{};
-        for (int cell = 0; cell < 256; ++cell) {
-            if (layout[0][cell]) {
-                digits[cell] = 9;
-                continue;
-            }
-            int digit = 0;
-            const thrp::Board::Neighbors &near = neighbors[cell];
-            for (int i = 0; i < near.count; ++i) digit += layout[0][near.cells[i]];
-            digits[cell] = digit;
-        }
-        int bv = 0, queue[256];
-        for (int cell = 0; cell < 256; ++cell) {
-            if (digits[cell] || seen[cell]) continue;
-            ++bv;
-            int last = 1;
-            queue[0] = cell;
-            seen[cell] = 1;
-            for (int i = 0; i < last; ++i) {
-                const int zero = queue[i];
-                covered[zero] = 1;
-                const thrp::Board::Neighbors &near = neighbors[zero];
-                for (int j = 0; j < near.count; ++j) {
-                    const int at = near.cells[j];
-                    covered[at] = 1;
-                    if (!digits[at] && !seen[at]) {
-                        seen[at] = 1;
-                        queue[last++] = at;
-                    }
-                }
-            }
-        }
-        for (int cell = 0; cell < 256; ++cell) bv += !layout[0][cell] && !covered[cell];
-        return bv;
-    }
-
     void apply(const Move &move) {
-        if (paid() > limit) return;
-        if (move.kind == Move::Kind::Open) assert_(game.play(move.cell % 16, move.cell / 16) >= 0, "单开不可执行");
-        else if (move.kind == Move::Kind::Unflag) assert_(game.unflag(move.cell), "撤旗不可执行");
-        else {
-            assert_(move.kind == Move::Kind::Chord, "招法类型无效");
-            const thrp::Board board(16, 16, 40);
-            const thrp::Board::Neighbors &near = board.neighbors()[move.cell];
-            for (int i = 0; i < near.count && paid() <= limit; ++i) {
-                if (move.addFlags & (1 << i)) assert_(game.flag(near.cells[i]), "补旗不可执行");
-                if (move.removeFlags & (1 << i)) assert_(game.unflag(near.cells[i]), "撤旗不可执行");
-            }
-            if (paid() <= limit) assert_(game.chord(move.cell), "双击不可执行");
-        }
+        if (paid() <= limit) move.apply(game);
     }
 };
 
-struct GamePlay::Turn::State {
-    thrp::NetworkFeatures::State candidates;
-};
 
 MSS_NOINLINE GamePlay::Workspace &GamePlay::getWorkspace() {
     static thread_local Workspace workspace;
@@ -120,41 +66,38 @@ GamePlay::Match::Match() : state_(new State) {}
 GamePlay::Match::~Match() { delete state_; }
 Game::State GamePlay::Match::state() const { return state_->game.state(); }
 const ObservedBoard::Result &GamePlay::Match::board() const { return state_->game.position().board; }
+const Position::State &GamePlay::Match::position() const { return state_->game.position(); }
 const DynamicBitset &GamePlay::Match::flags() const { return state_->game.flags(); }
 int GamePlay::Match::paid() const { return state_->paid(); }
-GamePlay::Turn::Turn() : state(new State) {}
-GamePlay::Turn::~Turn() { delete state; }
 
 GamePlay::Opening GamePlay::open(Match &match, OpeningMode mode) {
-    Workspace &workspace = getWorkspace();
-    Grid<char> &layout = workspace.layout;
-    const ObservedBoard::Result &unopened = workspace.unopened;
-    std::random_device &random = workspace.random;
+    Grid<char> &layout = getWorkspace().layout;
+    const ObservedBoard::Result &unopened = getWorkspace().unopened;
+    std::random_device &random = getWorkspace().random;
     for (;;) {
         const U128 seed{(unsigned long long)random() << 32 | random(), (unsigned long long)random() << 32 | random()};
         layout.fill(0);
         Random generation(seed.lo, seed.hi);
         Minefield().generate(layout, 40, generation);
         if (layout[0][0]) continue;
-        const EffOpening::Estimate estimate = EffOpening().estimate(layout, 160);
+        const thrp::EffBoardGen::Estimate estimate = thrp::EffBoardGen().estimate(layout, {160, 100});
         const int bv = estimate.threeBV;
         const int budget = (100 * bv - 1) / 160;
-        if (estimate.clicks > budget && !ThrPDom().minimum(layout, budget).found()) continue;
+        if (estimate.clicks > budget && thrp::Dom().minimum(layout, budget) < 0) continue;
         match.state_->begin(layout, unopened, mode, seed);
         return {seed, bv};
     }
 }
 
 GamePlay::Opening GamePlay::open(Match &match, U128 seed) {
-    Workspace &workspace = getWorkspace();
-    Grid<char> &layout = workspace.layout;
-    const ObservedBoard::Result &unopened = workspace.unopened;
+    Grid<char> &layout = getWorkspace().layout;
+    const ObservedBoard::Result &unopened = getWorkspace().unopened;
     layout.fill(0);
     Random generation(seed.lo, seed.hi);
     Minefield().generate(layout, 40, generation);
     assert_(!layout[0][0], "回放种子的首格有雷");
     match.state_->begin(layout, unopened, OpeningMode::Match, seed);
-    return {seed, match.state_->threeBV(layout)};
+    return {seed, thrp::ThreeBV().threeBV(layout)};
 }
 
 int GamePlay::open(Match &match, const Grid<char> &layout) {
@@ -167,7 +110,7 @@ int GamePlay::open(Match &match, const Grid<char> &layout) {
     }
     assert_(mines == 40 && !layout[0][0], "回放雷图须为 40 雷，且首格安全");
     match.state_->begin(layout, getWorkspace().unopened, OpeningMode::Match, {});
-    return match.state_->threeBV(layout);
+    return thrp::ThreeBV().threeBV(layout);
 }
 
 void GamePlay::startRollout(Match &rollout, const Match &root, const bitMask<4> &mines, int worldBv, const Move &first) {
@@ -175,10 +118,8 @@ void GamePlay::startRollout(Match &rollout, const Match &root, const bitMask<4> 
     layout.fill(0);
     mines.forEachSetBit([&](int cell) { layout[0][cell] = 1; });
     Match::State &state = *rollout.state_;
-    state.game.reset(layout, root.board());
+    state.game.reset(layout, root.board(), root.flags(), root.position().usedFlags, root.position().opens);
     state.seed = root.state_->seed;
-    root.flags().forEachSetBit([&](int cell) { assert_(state.game.flag(cell), "采样根实旗不可重放"); });
-    state.offset = root.paid() - state.game.clicks();
     state.limit = worldBv;
     state.mode = OpeningMode::Match;
     state.apply(first);
@@ -198,7 +139,7 @@ bool GamePlay::advance(Match &match, Turn &turn, InferReservoir::Input &input,
                        const std::function<void(const Move &, AutomaticSource)> *observe) {
     Match::State &state = *match.state_;
     Game &game = state.game;
-    const bool exact = state.limit == std::numeric_limits<int>::max();
+
     auto apply = [&](const Move &move, AutomaticSource source) {
         state.apply(move);
         if constexpr (Observe) (*observe)(move, source);
@@ -207,29 +148,29 @@ bool GamePlay::advance(Match &match, Turn &turn, InferReservoir::Input &input,
         Position::State &position = game.position();
         Position::Pool &positions = game.positions();
         const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
-        Move move = thrp::MoveProof().prove(position, positions, probability, game.flags());
-        if (move.kind != Move::Kind::None) {
-            apply(move, AutomaticSource::ProvedOptimal);
+        thrp::MoveProof::Result proof;
+        if (thrp::MoveProof().analyze(position, probability, positions.probabilities, proof)) {
+            apply(proof.move, AutomaticSource::ProvedOptimal);
             continue;
         }
         if (state.mode == OpeningMode::Sample && position.remainingSafe() <= 20 && probability.totalWays <= 8) {
-            const thrp::Strategy::Config config{{100, 0}, thrp::Scoring::Config::Mode::Exponential, 500};
-            move = thrp::Strategy().solve(position, game.flags(), state.paid(), config).move();
-            if (move.kind != Move::Kind::None) {
-                apply(move, AutomaticSource::Endgame);
+            const thrp::BruteForce::Config config{{thrp::Scoring::Config::Mode::ThrP}, {1, 1}, 8, 8, 0, 500};
+            thrp::BruteForce::Result result;
+            if (thrp::BruteForce().solve(position, positions, {}, config, result) && result.recommended >= 0) {
+                apply(result.moves[result.recommended].move, AutomaticSource::Endgame);
                 continue;
             }
         }
-        const int survivors = thrp::NetworkFeatures().build(position, positions, game.flags(), state.paid(), probability, exact,
-            turn.candidates, input, turn.state->candidates);
-        if (survivors <= 0) state.fail("需要模型决策时没有存活候选");
-        if (survivors > 1 || !exact) return true;
-        for (int i = 0; i < (int)turn.candidates.size; ++i) {
-            if (input.alive[i]) {
-                apply(turn.candidates[i], AutomaticSource::ProvedOptimal);
-                break;
-            }
+        Move unique;
+        const int count = thrp::Network().prepare(position, positions, probability, {16, 16}, unique, input);
+        if (!count) state.fail("没有存活候选");
+        if (count == 1) {
+            apply(unique, AutomaticSource::ProvedOptimal);
+            continue;
         }
+        turn.candidates.resize(count);
+        for (int i = 0; i < count; ++i) turn.candidates[i] = input.moves[i].move;
+        return true;
     }
     return false;
 }
@@ -237,19 +178,14 @@ bool GamePlay::advance(Match &match, Turn &turn, InferReservoir::Input &input,
 int GamePlay::play(Match &match, Turn &scored) {
     assert_(scored.logits.size == scored.candidates.size, "模型输出招法数不符");
     Match::State &state = *match.state_;
-    const thrp::Board board(16, 16, 40);
-    for (;;) {
-        int best = -1;
-        for (int i = 0; i < (int)scored.candidates.size; ++i) {
-            if (!std::isfinite(scored.logits[i])) state.fail("模型输出非有限值");
-            if (scored.state->candidates.alive[i] && (best < 0 || scored.logits[i] > scored.logits[best])) best = i;
-        }
-        if (best < 0) state.fail("没有可执行的存活候选");
-        const Move &move = scored.candidates[best];
-        if (!thrp::NetworkFeatures().validate(state.game.position(), state.game.positions(), move, best, board, scored.state->candidates)) continue;
-        state.apply(move);
-        return best;
+    int best = -1;
+    for (int i = 0; i < (int)scored.candidates.size; ++i) {
+        if (!std::isfinite(scored.logits[i])) state.fail("模型输出非有限值");
+        if (best < 0 || scored.logits[i] > scored.logits[best]) best = i;
     }
+    if (best < 0) state.fail("没有存活候选");
+    state.apply(scored.candidates[best]);
+    return best;
 }
 
 void GamePlay::play(Match &match, const Move &move) { match.state_->apply(move); }

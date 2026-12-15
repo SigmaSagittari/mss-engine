@@ -1,10 +1,7 @@
 #include "algo/probability_engine/shape_solver/shape_solver.h"
 
-#include <algorithm>
-
 #include "algo/probability_engine/shape_solver/graph_solver/graph_solver.h"
 #include "core/assert.h"
-#include "core/compiler.h"
 
 namespace mss::probability {
 
@@ -12,20 +9,11 @@ void ShapeSolverConfig::hash(U128Hasher &hasher) const {
     hasher.mix((int) order);
 }
 
-struct ShapeSolver::Workspace {
-    vector<DistributionId> factors;
-};
-
-MSS_NOINLINE ShapeSolver::Workspace &ShapeSolver::getWorkspace() {
-    static thread_local Workspace workspace;
-    return workspace;
-}
-
 void ShapeSolver::DistributionPool::clear() {
-    values.data.resize(0);
-    list.resize(0);
+    values.data.clear();
+    list.clear();
     byShape.clear();
-    byComponent.clear();
+    byFreeCount.clear();
 }
 
 const ShapeSolver::Assignments &ShapeSolver::AssignmentPool::cached(Structure::ShapeId shape) const {
@@ -35,12 +23,12 @@ const ShapeSolver::Assignments &ShapeSolver::AssignmentPool::cached(Structure::S
 }
 
 void ShapeSolver::AssignmentPool::clear() {
-    storage.boxMines.data.resize(0);
-    storage.entries.data.resize(0);
-    storage.order.data.resize(0);
-    storage.groupStart.data.resize(0);
-    storage.ways.data.resize(0);
-    list.resize(0);
+    storage.boxMines.data.clear();
+    storage.entries.data.clear();
+    storage.order.data.clear();
+    storage.groupStart.data.clear();
+    storage.ways.data.clear();
+    list.clear();
     index.clear();
 }
 
@@ -59,75 +47,14 @@ ShapeSolver::DistributionId ShapeSolver::analyze(const Structure::Instance &inst
     return id;
 }
 
-ShapeSolver::DistributionId ShapeSolver::analyzeComponent(const LogicComponent::Result::Component &component, const LogicComponent::Pool &components,
-                                                         const Config &config, DistributionPool &pool) {
-    Workspace &workspace = getWorkspace();
-    vector<DistributionId> &factors = workspace.factors;
-    factors.resize(0);
-    for (Structure::InstanceId instance : components.instanceIds.span(component.instanceIds))
-        factors.push_back(analyze(pool.shapes.instances.list.data[instance], config, pool));
-
-    // 排序让同一组因子共享缓存；重复 ID 对应不同实例，每次都参与卷积。
-    if (factors.size > 1)
-        std::sort(factors.data, factors.data + factors.size);
-    return combine(factors, (int)component.tCells.count, pool);
-}
-
 ShapeSolver::DistributionId ShapeSolver::analyzeFreeCells(int tCount, DistributionPool &pool) {
-    Workspace &workspace = getWorkspace();
-    vector<DistributionId> &factors = workspace.factors;
-    factors.resize(0);
-    return combine(factors, tCount, pool);
-}
-
-ShapeSolver::DistributionId ShapeSolver::combine(const vector<DistributionId> &factors, int tCount, DistributionPool &pool) {
-    U128Hasher hasher;
-    hasher.mix(tCount);
-    hasher.mix(factors.size);
-    for (int i = 0; i < (int)factors.size; ++i)
-        hasher.mix(factors[i]);
-    const U128 key = hasher.finalize();
-    if (const DistributionId *cached = pool.byComponent.find(key))
-        return *cached;
-
-    vector<long double> &values = pool.values.data;
-    vectorPool<long double>::vector ways{values.size, 1};
-    int start = 0;
-    for (int i = 0; i < (int)factors.size; ++i) {
-        const Distribution &dist = pool.list[factors[i]];
-        if (dist.ways.count == 0) {
-            ways.count = 0;
-            start = 0;
-            break;
-        }
-        ways.count += dist.ways.count - 1;
-        start += dist.start;
-    }
-
-    values.resize(ways.offset + ways.count);
-    if (ways.count != 0) {
-        // 危险：新切片未初始化。每轮从高次向低次写，只读取上一轮已写入且次数不超过当前项的系数。
-        values.data[ways.offset] = 1.0L;
-        int count = 1;
-        for (int factor = 0; factor < (int)factors.size; ++factor) {
-            const vectorPool<long double>::vector terms = pool.list[factors[factor]].ways;
-            const int termCount = terms.count;
-            const int nextCount = count + termCount - 1;
-            for (int remaining = nextCount; remaining > 0; --remaining) {
-                const int degree = remaining - 1;
-                const int begin = degree >= termCount ? degree - termCount + 1 : 0;
-                const int end = std::min(count, remaining);
-                long double total = 0.0L;
-                for (int i = begin; i < end; ++i)
-                    total += values.data[ways.offset + i] * values.data[terms.offset + degree - i];
-                values.data[ways.offset + degree] = total;
-            }
-            count = nextCount;
-        }
-    }
-    const DistributionId id = (DistributionId)pool.list.size;
-    pool.list.push_back({ways, pool.values.push_back(), start, 0, tCount});
-    pool.byComponent.emplace(key, id);
+    if (const DistributionId *cached = pool.byFreeCount.find(tCount)) return *cached;
+    // 自由格组合数由全局计算处理，前沿多项式为常数 1。
+    const DistributionId id = pool.list.size;
+    vectorPool<long double>::vector ways = pool.values.push_back();
+    pool.values.push_back(ways, 1.0L);
+    pool.list.push_back({ways, pool.values.push_back(), 0, 0, tCount});
+    pool.byFreeCount.emplace(tCount, id);
     return id;
 }
 
@@ -171,7 +98,7 @@ span<const char> ShapeSolver::sampleAssignment(const AssignmentPool &pool, const
     int low = begin;
     int high = end;
     while (low < high) {
-        const int middle = (low + high) / 2;
+        const int middle = low + (high - low) / 2;
         if (entries[order[middle]].cumulative <= threshold)
             low = middle + 1;
         else

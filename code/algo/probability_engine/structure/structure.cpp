@@ -37,17 +37,15 @@ int Structure::neighborDirection(int deltaRow, int deltaCol) {
 }
 
 void Structure::Pool::clear() {
-    shapes.constraints.data.resize(0);
-    shapes.boxIds.data.resize(0);
-    shapes.list.resize(0);
+    shapes.constraints.data.clear();
+    shapes.boxIds.data.clear();
+    shapes.list.clear();
     shapes.index.clear();
-    instances.cells.data.resize(0);
-    instances.boxes.data.resize(0);
-    instances.constraintCells.data.resize(0);
-    instances.list.resize(0);
+    instances.cells.data.clear();
+    instances.boxes.data.clear();
+    instances.constraintCells.data.clear();
+    instances.list.clear();
     instances.index.clear();
-    deltas.removed.data.resize(0);
-    deltas.added.data.resize(0);
 }
 
 Structure::ShapeId Structure::Pool::Shapes::intern(Shape shape, const BoxPool &boxPool, BoxPool::vector boxes) {
@@ -208,7 +206,7 @@ Structure::InstanceId Structure::buildInstance(CellId start, Result &result, con
         shapes.constraints.push_back(shape.constraints, {sum, constraintBoxes});
         instances.constraintCells.push_back(constraintCells, digit);
     }
-    digits.resize(0);
+    digits.clear();
     const ShapeId shapeId = shapes.intern(shape, instances.boxes, instanceBoxes);
     return instances.intern({shapeId, instanceBoxes, constraintCells});
 }
@@ -260,7 +258,7 @@ void Structure::analyze(Result &result, const ObservedBoard::Result &board, cons
     const int rows = board.cells.rows();
     const int cols = board.cells.cols();
     const int cellCount = rows * cols;
-    result.instanceIds.resize(0);
+    result.instanceIds.clear();
     result.cellLoc.resize(cellCount);
     std::fill_n(result.cellLoc.data, cellCount, Result::CellLocation{});
     result.adjacentH.resize(rows, cols, 0);
@@ -274,9 +272,9 @@ void Structure::analyze(Result &result, const ObservedBoard::Result &board, cons
         }
 }
 
-Structure::Delta Structure::update(Result &result, const ObservedBoard::Result &board, const Basic::Result &basic, Pool &pool,
+Structure::Delta Structure::update(Result &result, const ObservedBoard::Result &board, const Basic::Result &basic, Pool &pool, Pool::Deltas &deltas,
                                    const ObservedBoard::Delta &observed, const Basic::Delta &marks, const Basic::Pool &basicPool) {
-    Delta delta{pool.deltas.removed.push_back(), pool.deltas.added.push_back()};
+    Delta delta{deltas.removed.push_back(), deltas.added.push_back()};
     if (observed.changes.count == 0 && marks.changes.count == 0)
         return delta;
 
@@ -295,7 +293,7 @@ Structure::Delta Structure::update(Result &result, const ObservedBoard::Result &
         if (selected.data[index])
             return;
         selected.data[index] = 1;
-        pool.deltas.removed.push_back(delta.removed, {index, result.instanceIds.data[index]});
+        deltas.removed.push_back(delta.removed, {index, result.instanceIds.data[index]});
     };
 
     // 每格取首次记录的旧标记，与最终标记比较。
@@ -332,21 +330,21 @@ Structure::Delta Structure::update(Result &result, const ObservedBoard::Result &
     }
 
     if (delta.removed.count > 1) {
-        Delta::Change *removed = pool.deltas.removed.data.data + delta.removed.offset;
+        Delta::Change *removed = deltas.removed.data.data + delta.removed.offset;
         std::sort(removed, removed + delta.removed.count,
                   [](const Delta::Change &a, const Delta::Change &b) { return a.instanceIndex > b.instanceIndex; });
     }
-    applyDelta(result, delta, pool);
+    applyDelta(result, delta, pool, deltas);
 
     auto rebuild = [&](CellId cell) {
         if (finalMarks[cell] != Basic::Mark::H || locations.data[cell].instanceIndex >= 0)
             return;
         const InstanceId id = buildInstance(cell, result, board, basic, pool);
         result.instanceIds.push_back(id);
-        pool.deltas.added.push_back(delta.added, id);
+        deltas.added.push_back(delta.added, id);
     };
     // 旧块的存活 H 和本批新 H 覆盖所有待建块。建图可能扩池，跨调用只保留下标和切片。
-    for (const Delta::Change &change : pool.deltas.removed.span(delta.removed)) {
+    for (const Delta::Change &change : deltas.removed.span(delta.removed)) {
         selected.data[change.instanceIndex] = 0;
         const Instance previous = pool.instances.list.data[change.previous];
         for (int i = 0; i < (int)previous.boxes.count; ++i) {
@@ -364,12 +362,12 @@ Structure::Delta Structure::update(Result &result, const ObservedBoard::Result &
 
 // 删除用尾元素补空位，块的下标会跟着变：removed 按 instanceIndex 降序记录，删除时下标更小的块
 // 还没被交换碰过；撤回按升序走，把当初换进来的尾元素换回末尾，下标就复原。
-void Structure::applyDelta(Result &result, const Delta &delta, const Pool &pool, bool reverse) {
+void Structure::applyDelta(Result &result, const Delta &delta, const Pool &pool, const Pool::Deltas &deltas, bool reverse) {
     vector<InstanceId> &instanceIds = result.instanceIds;
     if (reverse) {
         for (int i = 0; i < (int)delta.added.count; ++i)
             setLocations(result, pool, instanceIds.data[--instanceIds.size], -1);
-        for (const Delta::Change &change : pool.deltas.removed.reverseSpan(delta.removed)) {
+        for (const Delta::Change &change : deltas.removed.reverseSpan(delta.removed)) {
             const int tail = (int) instanceIds.size;
             if (change.instanceIndex != tail) {
                 const InstanceId moved = instanceIds.data[change.instanceIndex];
@@ -384,7 +382,7 @@ void Structure::applyDelta(Result &result, const Delta &delta, const Pool &pool,
         return;
     }
 
-    for (const Delta::Change &change : pool.deltas.removed.span(delta.removed)) {
+    for (const Delta::Change &change : deltas.removed.span(delta.removed)) {
         const int instanceIndex = change.instanceIndex;
         setLocations(result, pool, instanceIds.data[instanceIndex], -1);
         const int tail = (int) --instanceIds.size;
@@ -393,7 +391,7 @@ void Structure::applyDelta(Result &result, const Delta &delta, const Pool &pool,
             setLocations(result, pool, instanceIds.data[instanceIndex], instanceIndex);
         }
     }
-    for (InstanceId id : pool.deltas.added.span(delta.added)) {
+    for (InstanceId id : deltas.added.span(delta.added)) {
         setLocations(result, pool, id, (int) instanceIds.size);
         setInstanceMasks(result, pool, id);
         instanceIds.push_back(id);
