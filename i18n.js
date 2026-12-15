@@ -2,6 +2,13 @@ const messages = {
     domOpen: ["单开","Open","Mở"],
     domChord: ["双击","Chord","Bấm đúp"],
     domFlag: ["插旗","Flag","Cắm cờ"],
+    unflag: ["拔旗","Unflag","Gỡ cờ"],
+    queryCount: [n => "查询 "+n+" 次", n => n+" queries", n => n+" lượt truy vấn"],
+    eligibleLayouts: [
+        (n,total) => total+" 种摆法中 "+n+" 种达标",
+        (n,total) => n+" of "+total+" layouts meet the target",
+        (n,total) => n+" trong "+total+" cách bố trí đạt mục tiêu"
+    ],
     history: ["操作进度", "Actions", "Thao tác"],
     editor: ["布雷编辑器", "Board Editor", "Chỉnh sửa bàn"],
     toEditor: ["转到布雷编辑器", "Open in Board Editor", "Mở trình chỉnh sửa"],
@@ -315,9 +322,9 @@ const messages = {
     noEffLimit: ["留空不限", "Leave blank for no minimum", "Để trống nếu không đặt mức tối thiểu"],
     invalidEffInput: ["请输入正数或留空。", "Enter a positive number or leave blank.", "Nhập số dương hoặc để trống."],
     effProgress: [
-        (attempts, dom) => "已尝试 " + numberText(attempts) + " 局 · DOM " + numberText(dom) + " 次",
-        (attempts, dom) => numberText(attempts) + " tried · " + numberText(dom) + " DOM calls",
-        (attempts, dom) => "Đã thử " + numberText(attempts) + " ván · " + numberText(dom) + " lần gọi DOM"
+        (attempts, dom) => "已尝试 " + numberText(attempts) + " 局" + (dom == null ? "" : " · DOM " + numberText(dom) + " 次"),
+        (attempts, dom) => numberText(attempts) + " tried" + (dom == null ? "" : " · " + numberText(dom) + " DOM calls"),
+        (attempts, dom) => "Đã thử " + numberText(attempts) + " ván" + (dom == null ? "" : " · " + numberText(dom) + " lần gọi DOM")
     ],
     currentVisibleBoard: ["当前可见盘面", "Current visible board", "Bàn chơi đang hiển thị"],
     pasteableDraft: ["分析草稿（可粘贴 JSON 或 davidNhill 盘面）", "Analysis draft (paste JSON or a davidNhill board)", "Bản nháp phân tích (dán bàn chơi dạng JSON hoặc davidNhill)"],

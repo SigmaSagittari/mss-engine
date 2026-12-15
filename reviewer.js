@@ -1,5 +1,5 @@
 import {byId,textElement} from "./view.js";
-import {request} from "./api.js";
+import {request,interrupt} from "./api.js";
 import {tr} from "./i18n.js";
 import {thrConfig,winConfig} from "./config.js";
 import {isEfficiency} from "./settings.js";
@@ -15,7 +15,7 @@ const title = grade => ["Opening","Unknown","Pending"].includes(grade) ? tr("rev
 export function initReviewer(host) {
     bookmark();
     let epoch = 0, view = 0, index = 0, target = 0, frame, game, fragment, timer;
-    let ratings = [], counts = {}, origin, dirty, running;
+    let ratings = [], counts = {}, origin, dirty, running, paused;
     const safe = item => item?.hasSafe && item.playedSafe;
     const first = i => ratings[i]?.start ?? i;
     const after = i => ratings[first(i)]?.end ?? i+1;
@@ -29,6 +29,8 @@ export function initReviewer(host) {
         get("play").textContent = "▶";
     }
     function leave() {
+        paused = true;
+        if (running === epoch) interrupt();
         ++view;
         stop();
         get("error").hidden = true;
@@ -91,12 +93,12 @@ export function initReviewer(host) {
         if (!game || i < 0 || i > game.length) return;
         const id = ++view;
         target = i = first(i);
-        const data = await request("reviewer/frame",{index:i});
+        const data = ratings[i] ?? await request("reviewer/frame",{index:i});
         if (view !== id) return;
         if (first(i) !== i) return go(first(i));
         track.children[index]?.removeAttribute("aria-current");
         index = i;
-        frame = {...data,...data.board,playerFlags:new Set(data.board.flags)};
+        frame = {...data.board,move:data.move,clicks:data.clicks,playerFlags:new Set(data.board.flags)};
         track.children[index]?.setAttribute("aria-current","true");
         if (index === game.length) stop();
         resetSelection();
@@ -106,10 +108,11 @@ export function initReviewer(host) {
     async function score(id) {
         const efficiency = isEfficiency();
         const input = {mode:efficiency ? "Efficiency" : "WinRate",config:efficiency ? thrConfig(game,host.info) : winConfig()};
-        while (host.mode === "review" && id === epoch && ratings.length < game.length) {
+        while (!paused && host.mode === "review" && id === epoch && ratings.length < game.length) {
+            const i = ratings.length;
             const item = await request("reviewer/next",input);
             if (id !== epoch || item.done) return;
-            const i = ratings.length;
+            if (item.cancelled) continue;
             ratings.push(item);
             counts.Pending--;
             const merged = safe(item) && safe(ratings[i-1]);
@@ -119,11 +122,6 @@ export function initReviewer(host) {
             else counts[item.grade] = (counts[item.grade] ?? 0)+1;
             gradeBar(i,item.grade);
             const end = safe(item) ? i+1 : i;
-            if ((!safe(item) || end === game.length) && safe(ratings[end-1]) && safe(ratings[end-2])) {
-                const boundary = await request("reviewer/frame",{index:end});
-                if (id !== epoch) return;
-                ratings[end-1].endClicks = boundary.clicks;
-            }
             if (host.mode !== "review") return;
             if (merged && index === i) await go(first(i));
             else if (first(i) === index || first(end-1) === index) draw();
@@ -131,6 +129,7 @@ export function initReviewer(host) {
         }
     }
     function resume() {
+        paused = false;
         if (running === epoch) return;
         const id = running = epoch;
         score(id).catch(error=>{ if (id===epoch) host.fail(error); }).finally(()=>{

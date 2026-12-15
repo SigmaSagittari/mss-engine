@@ -1,8 +1,9 @@
 import {byId, textElement} from "./view.js";
 import {cellCoordinate} from "./board.js";
+import {tr} from "./i18n.js";
 
 const types = {
-    open:["L","#a6d94c"], chord:["C","#5ea6f2"], flag:["F","#d84a48"], unflag:["U","#8f9baa"]
+    open:["domOpen","#a6d94c"], chord:["domChord","#5ea6f2"], flag:["domFlag","#d84a48"], unflag:["unflag","#8f9baa"]
 };
 
 export function follow(track, index) {
@@ -63,7 +64,7 @@ export function initTrack(seek) {
             if (action) counts[action.kind]++;
             const [key,color] = action ? types[action.kind] : ["0","#c8cfda"];
             bar.style.setProperty("--grade",color);
-            bar.title = action ? i + " · " + key + "-" + cellCoordinate(action.cell,play) : "0";
+            bar.title = action ? i + " · " + tr(key) + " " + cellCoordinate(action.cell,play) : "0";
             bar.setAttribute("aria-current", String(i === play.cursor));
             bar.classList.toggle("future",i > play.cursor);
         }
@@ -71,7 +72,7 @@ export function initTrack(seek) {
         legend.replaceChildren();
         for (const [kind,[key,color]] of Object.entries(types)) {
             if (kind === "unflag" && !counts[kind]) continue;
-            const item = textElement("span",key + " " + counts[kind]);
+            const item = textElement("span",tr(key) + " " + counts[kind]);
             item.style.setProperty("--grade",color);
             legend.append(item);
         }

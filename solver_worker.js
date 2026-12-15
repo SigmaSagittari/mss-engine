@@ -16,6 +16,7 @@ async function load() {
 const ready = load();
 self.onmessage = async ({data}) => {
     const module = await ready;
+    module.control = data.control;
     const reply = module.ccall("session_handle", "string", ["string", "string"], [data.path, data.body]);
     postMessage(JSON.parse(reply));
 };

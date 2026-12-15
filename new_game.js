@@ -2,7 +2,7 @@ import {byId} from "./view.js";
 import {tr} from "./i18n.js";
 import {isEfficiency} from "./settings.js";
 import {showZntDistribution} from "./znt.js";
-import {request} from "./api.js";
+import {request,interruptible} from "./api.js";
 
 const dialog = byId("new-dialog");
 const form = byId("new-form");
@@ -54,7 +54,7 @@ export function initNewGame(start, getSeed, fail) {
     reuse.onclick = () => seed.value = getSeed();
     difficulty.onchange = () => {
         threshold.value = "";
-        exact.checked = difficulty.value === "beginner";
+        exact.checked = difficulty.value !== "custom";
         updateForm();
     };
     form.oninput = updateForm;
@@ -94,9 +94,11 @@ export function initNewGame(start, getSeed, fail) {
             if (target) {
                 await request("play/eff/start", {...board, seed: initial || randomSeed(), target, extraClicks});
                 while (active === job) {
-                    const p = await request("play/eff/advance", {attemptBudget: 128});
+                    const p = await request("play/eff/advance", interruptible ? {} : {attemptBudget:512}, data => {
+                        progress.textContent = tr("effProgress",data.attempts,extraClicks ? data.domCalls : null);
+                    });
                     if (active !== job) return;
-                    progress.textContent = tr("effProgress", p.attempts, p.domCalls);
+                    progress.textContent = tr("effProgress", p.attempts, extraClicks ? p.domCalls : null);
                     if (p.status === "Found") break;
                 }
             }

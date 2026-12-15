@@ -37,15 +37,23 @@ function normalize(m, index) {
     return {move,preview,key,index,value,title,text,detail,raw:m};
 }
 
+export function activeMove() {
+    const key = hovered ?? chosen;
+    return key ? entries.find(e => e.key === key)?.index ?? -1 : -1;
+}
+
 function paintPreview() {
     if (!board) return;
-    const item = entries.find(e => e.key === hovered) ?? entries.find(e => e.key === chosen) ??
+    const index = activeMove();
+    const item = entries.find(e => e.index === index) ??
         entries.find(e => e.index === result?.recommended[0]);
     board.preview = item?.preview;
     board.best = result?.engine === "Safe" && !chosen && !hovered ? new Set(entries.map(e=>e.move.cell)) : null;
     const details = byId("thrp-result-details");
-    details.hidden = !item?.raw.distribution;
-    if (!details.hidden) distribution(result,item.raw,result.minimum);
+    if (item?.raw.distribution) {
+        details.hidden = false;
+        distribution(result,item.raw,result.minimum);
+    } else if (!result?.searching || !item) details.hidden = true;
     drawViewport(true);
 }
 
@@ -56,6 +64,12 @@ function list() {
     rows.classList.toggle("winrate",!!result?.win);
     const heading = rows.firstElementChild.firstElementChild;
     updateText(heading,tr(result?.engine === "LowRisk" ? "safeChance" : result?.engine === "Network" ? "networkScore" : "score"));
+    // 一批候选只读取一次选区，避免逐行更新时反复触发布局。
+    const {anchorNode,focusNode} = getSelection();
+    function write(element,text) {
+        if (element.contains(anchorNode) || element.contains(focusNode)) updateText(element,text);
+        else if (element.textContent !== text) element.textContent = text;
+    }
     visible.forEach((item, i) => {
         let button = rows.children[i+1];
         if (!button) {
@@ -65,10 +79,10 @@ function list() {
         }
         button.dataset.key = item.key;
         button.setAttribute("aria-pressed",String(chosen === item.key));
-        updateText(button.children[0],item.title);
-        updateText(button.children[1],item.key);
+        write(button.children[0],item.title);
+        write(button.children[1],item.key);
         button.children[2].hidden = !result.win;
-        updateText(button.children[2],item.detail);
+        write(button.children[2],item.detail);
     });
     while (rows.children.length > visible.length+1) rows.lastChild.remove();
 }

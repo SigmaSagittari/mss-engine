@@ -1,10 +1,10 @@
 import {byId, updateText} from "./view.js";
 import {tr, formatCount} from "./i18n.js";
-import {request} from "./api.js";
+import {request,interrupt,interruptible} from "./api.js";
 import {riskSettings, winConfig, thrConfig} from "./config.js";
 import {isEfficiency} from "./settings.js";
 import {cellButton, hoveredCell, drawViewport} from "./board.js";
-import {candidates, filterAt, resetSelection} from "./candidates.js";
+import {activeMove, candidates, filterAt, resetSelection} from "./candidates.js";
 import {renderDetail} from "./results.js";
 
 const button = byId("analysis-button");
@@ -17,7 +17,10 @@ export function initAnalysis(host) {
     const tasks = {};
     const type = () => isEfficiency() ? "thrp" : "winrate";
     function cancel(all = true) {
-        if (all || job?.path === "thrp") job = null;
+        if (job && (all || job.path === "thrp")) {
+            interrupt();
+            job = null;
+        }
         delete tasks.thrp;
         if (all) delete tasks.winrate;
         resetSelection();
@@ -50,10 +53,10 @@ export function initAnalysis(host) {
             updateText(byId("search-status"),[engine,kind,result.source,status && tr(status)].filter(Boolean).join(" · "));
             const count = nodes ?? queries;
             updateText(byId("search-count"),nodes != null ? tr("nodeCount",formatCount(nodes)) :
-                queries != null ? "Q "+formatCount(queries) : "");
+                queries != null ? tr("queryCount",queries) : "");
             updateText(byId("search-speed"), job && count && current.ms ? formatCount(Math.round(count*1000/current.ms))+"/s" : "");
             updateText(byId("search-depth"),completedDepth != null ? tr("completedDepth",completedDepth) :
-                totalLayouts != null ? eligibleLayouts+" / "+totalLayouts : "");
+                totalLayouts != null ? tr("eligibleLayouts",eligibleLayouts,totalLayouts) : "");
         }
         candidates(board,result);
         renderDetail(board,editing ? detail : null,tasks.winrate?.result);
@@ -70,29 +73,43 @@ export function initAnalysis(host) {
     }
     async function run(task) {
         const win = task.path === "winrate";
+        const selected = () => host.mode === "analysis" ? state?.selected ?? -1 : -1;
         while (job === task) {
             const start = performance.now();
-            const amount = Math.min(win ? 500 : 256,task.left);
+            const amount = Math.min(interruptible ? Number.MAX_SAFE_INTEGER : win ? 500 : 256,task.left);
+            const previous = task.result;
+            const elapsed = task.ms;
+            const publish = (data, sampled = performance.now()) => {
+                if (tasks[task.path] !== task) return;
+                task.ms = elapsed + sampled-start;
+                task.result = {...data,win,minimum:task.input.config.exact?.minThrP?.numerator};
+                draw(host.current());
+            };
             const next = task.result ? await request("analysis/"+task.path+"/advance",
-                win ? {nodeBudget:amount} : {queryBudget:amount}) :
+                win ? {nodeBudget:amount} : {queryBudget:amount},publish,
+                win ? selected : activeMove) :
                 await request("analysis/"+task.path+"/start",task.input);
             if (tasks[task.path] !== task) return;
-            task.ms += performance.now()-start;
-            if (task.result) {
-                const counter = win ? "nodes" : "queries";
-                task.left -= Number(next[counter]) - Number(task.result[counter]);
+            if (next.cancelled) {
+                task.more = true;
+                if (job !== task) draw(host.current());
+                continue;
             }
-            task.result = {...next,win,minimum:task.input.config.exact?.minThrP?.numerator};
+            if (previous) {
+                const counter = win ? "nodes" : "queries";
+                task.left -= Number(next[counter]) - Number(previous[counter]);
+            }
             task.more = next.searching && task.left > 0;
             if (!task.more && job === task) job = null;
-            draw(host.current());
+            publish(next);
             if (!task.more || job !== task) return;
-            await new Promise(resolve => setTimeout(resolve, 0));
         }
     }
     async function search(proof) {
         const path = type();
         if (job) {
+            interrupt();
+            job.more = true;
             job = null;
             draw(host.current());
             return;
@@ -124,10 +141,12 @@ export function initAnalysis(host) {
 
     async function select(cell) {
         state.selected = cell;
-        detail = null;
         drawViewport(true);
-        renderDetail(state,null);
-        if (cell < 0 || /[0-8]/.test(state.cells[cell]) || state.probability?.checkError) return;
+        if (cell < 0 || /[0-8]/.test(state.cells[cell]) || state.probability?.checkError) {
+            detail = null;
+            renderDetail(state,null);
+            return;
+        }
         const id = revision;
         const response = await request("analysis/cell",{cell,risk:riskSettings()});
         if (revision !== id || state.selected !== cell) return;
@@ -197,6 +216,7 @@ export function initAnalysis(host) {
     });
     return {load,draw,leave,activate,get state(){return state;},settings(changed){
         if (changed === "environment" || changed === "shape") {
+            if (job) interrupt();
             job = null;
             resetSelection();
             if (!isEfficiency() && brush === "flag") {
