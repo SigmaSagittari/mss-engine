@@ -9,7 +9,7 @@
 | 1. 采样 (`sample`) | 单网 `.onnx` | `THRPNN1` 分片目录 | C++ (`nn_trainer`) |
 | 2. 训练 (`train`) | `THRPNN1` 数据（+ 可选初始 `.pt`） | 单网 `.pt` + `.onnx` | Python (`train/train.py`) |
 | 3. 合成 (`compose`) | 主网 `.onnx` + 可选副网 `.onnx` + 合成参数 | 合成策略 `.json` | C++ (`nn_trainer`) |
-| 4. 评分 (`evaluate`) | 任意策略（`.onnx` 或 `.json`） | 闭环评测报告 `.json` | C++ (`nn_trainer`) |
+| 4. 评分 (`evaluate`) | `.onnx`、`.json` 或单策略 `.f32` | 闭环评测报告 `.json` | C++ (`nn_trainer`) |
 | 5. 蒸馏 (`distill`) | 任意教师策略（`.onnx` 或 `.json`） | 单网 `.pt` + `.onnx` | C++ 自对弈 + Python 训练 (`distill.sh`) |
 
 典型的一代迭代链路：
@@ -139,7 +139,7 @@ bin_source/NN_trainer/nn_trainer compose \
 
 ### 4. 评分 (`evaluate`)
 
-`--policy` 和 `--against` 均接受单网 `.onnx` 或合成策略 `.json`。新盘模式现场用系统真随机生成高潜盘；回放模式按报告内保存的真实 `gameSeed` 原序重打：
+`--policy` 和 `--against` 均接受单网 `.onnx` 或合成策略 `.json`。单策略评分还可用 `--policy w64.f32`，按文件扩展名自动选择 CPU，参数 `--backend` 只接受 `cuda` 或 `trt`，传入 `cpu` 会报错。原生程序仍须链接 ONNX Runtime、CUDA 运行库和 zlib。新盘模式现场用系统真随机生成高潜盘；回放模式按报告内保存的真实 `gameSeed` 原序重打：
 
 ```bash
 # 同盘配对闭环评测（10,000 盘新盘）
@@ -178,3 +178,11 @@ bash code/tools/NN_trainer/distill.sh \
 - **采样细节**：主轨迹每步固定 10% 概率抽样（`MoveProof`、唯一可存活招及 `MicroThrP` 已解残局直接执行，不抽样也不进 CRN）；相容摆法数 `< 8192` 时全量枚举洗牌并按需筛 160%，否则拒采；40,000 次 CRN 续打完成后乱序凑满 64 条压缩落盘，调度派发 GPU 时优先推进最老在途根控内存。
 - **防脏读产物发布**：`train.py` 与 `distill.py` 仅在本次验证集产出有限最佳 epoch 权重且配套 FP16 分头 ONNX 图与数值校验通过后，以同一时间戳原子发布 `<name>_<YYYYMMDD_HHMMSS>.pt` 与 `<name>_<YYYYMMDD_HHMMSS>.onnx`，绝不覆写旧文件；校验失败或无有效权重时不写盘并返回非零退出码。
 - **资产存放**：所有 `.pt`、`.onnx`、`.bin`、`.json`、可执行文件等二进制与数据资产统一放在 `.gitignore` 忽略的 `bin_source/NN_trainer/`，不放进 `code/`。
+
+## 导出桌面与 WebAssembly 共用的 W64 权重
+
+先确保输出目录 `bin_source/NN_trainer/` 已存在。在仓库根目录使用 PyTorch 和 NumPy 导出 W64-B2 检查点。导出器折叠批归一化参数，写入 357,314 个小端 FP32，无文件头。
+
+```sh
+python code/tools/NN_trainer/train/export_cpp.py checkpoint.pt bin_source/NN_trainer/w64.f32
+```
