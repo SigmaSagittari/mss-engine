@@ -83,7 +83,6 @@ export async function initSettings(info, refresh) {
     endgameMaxThreads.value = Math.min(5, info.maxThreads);
     endgameMultithread.checked = info.maxThreads > 1;
     endgameMultithread.closest("label").hidden = info.maxThreads === 1;
-    language.value = "zh-CN";
     for (const input of settingsDialog.querySelectorAll("input:not([type=radio]), select")) {
         const separate = input.closest("#settings-winrate");
         const key = () => storagePrefix + (separate ? environment.value + "." : "") + input.id;
