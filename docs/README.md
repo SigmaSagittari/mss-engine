@@ -1,30 +1,38 @@
 # 文档索引
 
-仓库总入口是 `AGENTS.md`，作用域、优先级、读取清单与授权规则均在该文件中维护。本页仅说明各文档的职责归属。
+## 使用与部署
 
-| 主题 | 归属文档 |
+[中文使用说明](../README_zh.md) · [English](../README.md) · [MIT 许可证](../LICENSE)
+
+## 开发规范
+
+| 文件 | 职责 |
 | --- | --- |
-| 作用域、优先级、读取清单、授权、分支与提交 | [`AGENTS.md`](../AGENTS.md) |
-| 工作方法、审查流程、可靠性判断、重构交付审计 | [`prompts/review.md`](prompts/review.md) |
-| C++ 硬规则：语法、初始化、内存与视图、回调、模块存储机制 | [`prompts/style.md`](prompts/style.md) |
-| C++ 软规则：最小接口、调用边界、头文件组织、命名空间、可读性与注释 | [`prompts/design.md`](prompts/design.md) |
-| 实现中的诊断终止、性能、领域职责、UI / JS 边界 | [`prompts/implementation.md`](prompts/implementation.md) |
-| 测试数据源、正确性判定、回归组织与真实盘面定义 | [`prompts/test.md`](prompts/test.md) |
-| 构建入口、临时目录、运行、硬超时、benchmark、下载与代理 | [`prompts/operations.md`](prompts/operations.md) |
-| 回复表达、表格规范与面向读者的注释写法 | [`prompts/writing.md`](prompts/writing.md) |
-| 待办事项 | [`TODO.md`](TODO.md) |
-| 外部工具链与环境踩坑日志 | [`log/README.md`](log/README.md) |
+| [AGENTS.md](../AGENTS.md) | 范围、优先级、冲突处理、读取清单与授权 |
+| [review.md](prompts/review.md) | 开发、审查、调查疑点与交付核验 |
+| [style.md](prompts/style.md) | C++ 语法、声明和诊断的硬规则 |
+| [design.md](prompts/design.md) | 接口、职责、错误语义和可读性的软规则 |
+| [storage.md](prompts/storage.md) | 初始化、所有权、模块存储与生命周期 |
+| [performance.md](prompts/performance.md) | 数据结构、热路径、协作取消与性能比较 |
+| [ui.md](prompts/ui.md) | 浏览器交互、零闪屏、请求链路与长任务 |
+| [test.md](prompts/test.md) | 真实盘面、正确性依据、回归与测试组织 |
+| [operations.md](prompts/operations.md) | 构建、运行、超时、临时目录与下载 |
+| [writing.md](prompts/writing.md) | 回复、数据表格与代码注释 |
 
-## 工具与研究报告
+## 工具说明
 
-- [ThrP 训练工具使用说明](../code/tools/NN_trainer/README.md)
-- [ThrP 历代模型与 v5 定版报告](report/2026-12-09-thrp-model-training-and-evaluation.md)
-- [DOMSampler 分裂采样与自然概率估计](report/DOMSampler-Splitting.md)
-- [DOMSampler 逐行前缀的 ZNT 分布与训练方案](report/DOMSampler-PrefixSplitting.md)
-- [扫雷研究备忘 · DOM 打法输入与已放弃的方案](memory.md)
+- [NN_trainer](../code/tools/NN_trainer/README.md) · 策略采样、训练、合成、评估、蒸馏和导出
+- [DOMSampler](../code/tools/DOMSampler/README.md) · 公开根局面、条件分布、回放和训练
+- [ZNT_Sampler](../code/tools/ZNT_Sampler/README.md) · 中级与高级空盘的分裂采样、权重和输出格式
 
-## 维护约定
+## 研究报告
 
-- 每条规则只写在归属文档中，其他文档只作引用；若引用与归属文档冲突，以归属文档为准并同步修正引用。
-- 规则文档不记录模块当前的落地进度，模块状态以源码目录为准。
-- 调整规则或文件名后，同步核对本页归属表及各文档内的交叉引用。
+- [ThrP 历代模型与 v5 定版](report/2026-12-09-thrp-model-training-and-evaluation.md) · 训练与独立评测记录
+- [DOMSampler 分裂采样与自然概率估计](report/DOMSampler-Splitting.md) · 四分裂推导和历史实验
+- [逐行前缀的 ZNT 分布与训练方案](report/DOMSampler-PrefixSplitting.md) · 研究方案及待验证问题
+
+## 研究备忘、日志与待办
+
+- [研究备忘](memory.md) · DOM 打法输入和已放弃的路线
+- [工具链日志](log/README.md) · 编译器与平台问题
+- [待办](TODO.md) · 后续目标

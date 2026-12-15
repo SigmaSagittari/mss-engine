@@ -2,9 +2,13 @@
 
 从真实驾驶员对局采集公开根，再用独立自然采样标注相容雷图。固定中级 16×16、40 雷、首格 `(0,0)` 安全。
 
-## 构建和运行
+## 环境与构建
 
 在仓库根目录执行。完整构建与 NN_trainer 共用 ONNX Runtime GPU 和 CUDA 运行库。默认输出到 `bin_source/DOMSampler/dom_sampler`，Windows 附加 `.exe`。
+
+已有根局面时可直接使用下方 `--cpu` 构建，跳过神经网络采集。
+
+## 快速开始
 
 ```bash
 ORT_DIR=/path/to/onnxruntime-gpu CUDART_LIB=/path/to/libcudart.so.12 bash code/tools/DOMSampler/build.sh
@@ -15,6 +19,8 @@ bash code/tools/DOMSampler/build.sh --cpu
 bin_source/DOMSampler/dom_sampler sample-dom --roots bin_source/DOMSampler/roots.bin \
   --out-dir bin_source/DOMSampler/corpus --workers 15
 ```
+
+## 采样参数与续跑
 
 `sample-roots` 在严格 `3BV/DOM > 160%` 的新盘上用单网走棋。驾驶员正常打完每局，保留模型决策点中原始相容图数至少 8192 的局面。每次遇到合格局面时，以合格局面累计数的倒数更新该局保留项，保证最终等概率选中其中一个。没有合格局面的对局跳过。选中后用驾驶员所处的自然高潜母图给前缀赋值，从加完后相容图数仍至少 8192 的长度里等概率抽取 k，包含 k=0。可用 `--backend cuda|trt`、`--device N`、`--batch-size N`、`--reservoir N` 和 `--trt-cache DIR` 配置 GPU。续跑使用原模型，`--target-roots` 是累计目标。
 
@@ -57,7 +63,7 @@ bin_source/DOMSampler/dom_sampler sample-dom --roots bin_source/DOMSampler/roots
 
 第一代采集全部使用驾驶员的自然高潜母图。生成的雷图、模型概率和生成权重不作为训练标签。Train 从已有分片复原雷位并直接使用已有 DOM / 3BV 标签。实际生成评估的产物单独保存。
 
-## Train 和独立测试
+## 训练和独立测试
 
 解压采样归档，使目录下含有 roots.bin、roots.bin.games 和 corpus。先用同版 CPU 采样器构建软标签缓存，再用 PyTorch 训练。以下命令从仓库根目录运行，DATA、RUN 分别为输入和输出目录。
 
