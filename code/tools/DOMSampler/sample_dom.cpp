@@ -3,7 +3,8 @@
 
 #include "tools/NN_trainer/compatible_layouts.h"
 #include "algo/thrp_engine/dom/dom.h"
-#include "algo/thrp_engine/effboard_finder/eff_opening.h"
+#include "algo/thrp_engine/board_gen/eff_board_gen.h"
+#include "algo/thrp_engine/base/three_bv.h"
 #include "core/compiler.h"
 
 #include <algorithm>
@@ -155,14 +156,14 @@ struct DomSamples {
                       (unsigned int)enumLimit, (unsigned int)draws};
         std::random_device &random = workspace.random;
         header.seed = {(unsigned long long)random() << 32 | random(), (unsigned long long)random() << 32 | random()};
-        labels.resize(0);
-        const thrp::Board board(16, 16, 40);
-        const thrp::BoardState<4> unopened{};
-        generate(root, header, [&](const Grid<char> &layout, const bitMask<4> &mines) {
-            const int bv = EffOpening().estimate(layout, 1).threeBV;
-            const ThrPDom::Result dom = ThrPDom().minimum(board, mines, unopened, bv);
-            assert_(dom.found() && dom.clicks > 0 && dom.clicks <= bv && bv < 256, "空盘 DOM 或 3BV 超出中级取值范围");
-            labels.push_back(dom.clicks);
+        labels.clear();
+    
+    
+        generate(root, header, [&](const Grid<char> &layout, const bitMask<4> &) {
+            const int bv = thrp::ThreeBV().threeBV(layout);
+            const int dom = thrp::Dom().minimum(layout, bv);
+            assert_(dom > 0 && dom <= bv && bv < 256, "空盘 DOM 或 3BV 超出中级取值范围");
+            labels.push_back(dom);
             labels.push_back(bv);
         });
         U128Hasher digest;

@@ -1,47 +1,341 @@
 #include "algo/thrp_engine/move_proof/move_proof.h"
 
-#include "algo/thrp_engine/board.h"
-#include "algo/thrp_engine/move_proof/isolated_island.h"
-#include "algo/thrp_engine/move_proof/local_check.h"
+#include <algorithm>
+#include <bit>
+
+#include "algo/thrp_engine/base/click_plans.h"
+#include "algo/thrp_engine/dom/dom.h"
+#include "core/assert.h"
+#include "core/compiler.h"
+#include "core/datastructure/bit_mask.h"
 
 namespace mss::thrp {
 
-Move MoveProof::prove(const Position::State &position, const Position::Pool &positions,
-        const Position::ProbabilityResult &probability, const DynamicBitset &flags) {
-    const int cells = position.board.cells.rows() * position.board.cells.cols();
-    if (cells <= 128) return proveSized<2>(position, positions, probability, flags);
-    if (cells <= 256) return proveSized<4>(position, positions, probability, flags);
-    if (cells <= Board::maxCells) return proveSized<8>(position, positions, probability, flags);
-    return {};
+struct MoveProof::Workspace {
+    // 每个目标占一位，记录原策略可能为哪些目标付过同一次单开或双击。
+    // 只在需要抵消一面新旗时使用，按当前候选中心区分记录。
+    struct Payment {
+        int center;
+        std::uint8_t opens, chords;
+        Payment() : center(-1), opens(0), chords(0) {}
+    };
+
+    struct Graph {
+        Topology topology;
+        ClickPlans::Frontier frontier;
+        DynamicBitset safe, mines, hidden, zeros, eligible;
+        vector<Payment> payments;
+    } graph;
+    DynamicBitset island;
+    vector<int> queue, visited;
+    vector<Move> moves;
+};
+
+MSS_NOINLINE MoveProof::Workspace &MoveProof::getWorkspace() {
+    static thread_local Workspace workspace;
+    return workspace;
 }
 
-template <int Words>
-Move MoveProof::proveSized(const Position::State &position, const Position::Pool &positions,
-        const Position::ProbabilityResult &probability, const DynamicBitset &flags) {
+template <class Graph>
+bool MoveProof::prepare(Graph &graph, const Position::State &position, const Position::ProbabilityResult &probability,
+                        const probability::Probability::Pool &probabilities) {
+    Topology &topology = graph.topology;
+    ClickPlans::Frontier &frontier = graph.frontier;
+    DynamicBitset &safe = graph.safe;
+    DynamicBitset &mines = graph.mines;
+    DynamicBitset &hidden = graph.hidden;
+    DynamicBitset &zeros = graph.zeros;
+    DynamicBitset &eligible = graph.eligible;
+    vector<Workspace::Payment> &payments = graph.payments;
     const probability::ObservedBoard::Result &board = position.board;
-    const Board::Geometry<Words> geometry(board.cells.rows(), board.cells.cols(), board.totalMines);
-    const int cells = geometry.board.cells;
-    BoardState<Words> state{};
-    flags.forEachSetBit([&](int cell) { state.flags.set(cell); });
-    Cells<Words> mines, safe;
-    // 危险：只填已揭格的数字，单招证优也只访问这些格。
-    std::uint8_t digits[Words * 64];
-    probability::ObservedBoard observed;
-    probability::Probability solver;
-    for (int cell = 0; cell < cells; ++cell) {
-        const probability::ObservedBoard::CellState value = board.cells[0][cell];
-        if (observed.isNumber(value)) {
-            state.revealed.set(cell);
-            digits[cell] = observed.numberValue(value);
-        } else {
-            const long double mine = solver.mineProbability(probability.boxes, positions.probabilities, cell, board, position.basic, position.structure);
-            if (mine == 1.0L) mines.set(cell);
-            else if (mine == 0.0L) safe.set(cell);
+    topology.reset(board.cells.rows(), board.cells.cols());
+    const int cells = topology.cellCount();
+    safe.resize(cells);
+    safe.clear();
+    mines.resize(cells);
+    mines.clear();
+    position.basic.safeCells([&](int cell) { safe.set(cell); });
+    // Basic 的未揭 S、F，加上概率投影里的 H、T，恰好覆盖全部未揭格。
+    hidden = safe;
+    probability.boxes.frontierCells(probabilities, position.structure, [&](int cell, long double mine) {
+        hidden.set(cell);
+        if (mine == 0.0L) safe.set(cell);
+        if (mine == 1.0L) mines.set(cell);
+    });
+    if (position.basic.unknownSum) {
+        const long double t = probability.boxes.tCellProbability;
+        if (t != 0.0L && !safe.any()) return false;
+        position.basic.tCells([&](int cell) {
+            hidden.set(cell);
+            if (t == 0.0L) safe.set(cell);
+            if (t == 1.0L) mines.set(cell);
+        });
+    } else if (!safe.any())
+        return false;
+
+    const probability::Basic::Mark *marks = position.basic.marks[0];
+    for (int cell = 0; cell < cells; ++cell)
+        if (marks[cell] == probability::Basic::Mark::F) mines.set(cell);
+    hidden.andNot(mines);
+    frontier.hidden = hidden;
+    frontier.hidden |= mines;
+    // 只有自身及邻格都不可能为零的必安格才能单独证明一击。
+    // 双击也必须至少含一个这样的目标，只收集它们邻接的已揭中心。
+    zeros = hidden;
+    mines.forEachSetBit([&](int mine) {
+        for (int n : topology.adjacent(mine))
+            zeros.reset(n);
+    });
+    frontier.centers.resize(cells);
+    frontier.centers.clear();
+    eligible.resize(cells);
+    eligible.clear();
+    safe.forEachSetBit([&](int cell) {
+        if (zeros.test(cell)) return;
+        const span<const int> near = topology.adjacent(cell);
+        for (int n : near)
+            if (zeros.test(n)) return;
+        eligible.set(cell);
+        for (int n : near)
+            frontier.centers.set(n);
+    });
+    frontier.centers.andNot(frontier.hidden);
+    payments.clear();
+    return true;
+}
+
+// 检查双击时，hidden 临时移除了这次双击的直接目标，只剩可能在目标外揭开的格。
+template <class Graph>
+bool MoveProof::hasOutside(Graph &graph, int center) {
+    Topology &topology = graph.topology;
+    DynamicBitset &hidden = graph.hidden;
+    for (int n : topology.adjacent(center))
+        if (hidden.test(n)) return true;
+    return false;
+}
+
+// 两个目标若可能由同一次双击揭开，原策略还须支付一面可抵扣的旗。
+// 除本次新增的旗外，能被目标外的操作复用的旗不能抵扣。
+template <class Graph>
+bool MoveProof::pays(Graph &graph, int center, int added, const DynamicBitset &used) {
+    Topology &topology = graph.topology;
+    DynamicBitset &mines = graph.mines;
+    for (int mine : topology.adjacent(center)) {
+        if (mine == added) return true;
+        if (!mines.test(mine) || used.test(mine)) continue;
+        bool shared = false;
+        for (int other : topology.adjacent(mine))
+            if (!mines.test(other) && hasOutside(graph, other)) {
+                shared = true;
+                break;
+            }
+        if (!shared) return true;
+    }
+    return false;
+}
+
+template <class Graph>
+bool MoveProof::witness(Graph &graph, int target, int center, int added, const DynamicBitset &used, unsigned bit, unsigned &prior) {
+    Topology &topology = graph.topology;
+    ClickPlans::Frontier &frontier = graph.frontier;
+    DynamicBitset &mines = graph.mines;
+    DynamicBitset &hidden = graph.hidden;
+    DynamicBitset &zeros = graph.zeros;
+    vector<Workspace::Payment> &payments = graph.payments;
+    unsigned separate = prior;
+    auto record = [&](int cell, bool chord) {
+        if (added < 0) return;
+        Workspace::Payment &payment = payments[cell];
+        if (payment.center != center) {
+            payment = {};
+            payment.center = center;
+        }
+        std::uint8_t &seen = chord ? payment.chords : payment.opens;
+        if ((seen & separate) && (!chord || !pays(graph, cell, added, used))) separate &= ~seen;
+        seen |= (std::uint8_t)bit;
+    };
+    record(target, false);
+    for (int c : topology.adjacent(target)) {
+        if (mines.test(c)) continue;
+        record(c, true);
+        if (!hasOutside(graph, c)) continue;
+        // c 同时揭开目标外的格时，要保留这次双击，改为省掉揭开 c 的一击。
+        // c 自身必须是目标，且其原来的揭开方式不能再承担额外的外部覆盖。
+        if (!frontier.hidden.test(c) || hidden.test(c)) return false;
+        record(c, false);
+        const span<const int> near = topology.adjacent(c);
+        for (int other : near) {
+            if (mines.test(other)) continue;
+            const span<const int> covered = topology.adjacent(other);
+            bool covers = true;
+            for (int n : near)
+                if (hidden.test(n) && n != other && std::find(covered.begin(), covered.end(), n) == covered.end()) {
+                    covers = false;
+                    break;
+                }
+            if (covers) continue;
+            if (zeros.test(other) || hasOutside(graph, other)) return false;
+            record(other, true);
         }
     }
-    const Move local = LocalCheck().prove(geometry, state, digits, mines, safe, Cells<Words>(cells));
-    if (local.kind != Move::Kind::None) return local;
-    return IsolatedIsland().prove(geometry, state, mines, safe);
+    prior |= bit;
+    return added < 0 || separate != 0;
+}
+
+template <class Graph>
+bool MoveProof::chord(Graph &graph, int center, const Position::State &position, Move &move) {
+    Topology &topology = graph.topology;
+    ClickPlans::Frontier &frontier = graph.frontier;
+    DynamicBitset &mines = graph.mines;
+    DynamicBitset &hidden = graph.hidden;
+    DynamicBitset &zeros = graph.zeros;
+    DynamicBitset &eligible = graph.eligible;
+    vector<Workspace::Payment> &payments = graph.payments;
+    // 插拔实旗免费，只有第一次用于双击的雷位计击。
+    const int digit = probability::ObservedBoard().numberValue(position.board.cells[0][center]);
+    if (!digit) return false;
+    const span<const int> near = topology.adjacent(center);
+    int added = -1;
+    unsigned flags = 0, targets = 0, witnesses = 0;
+    for (int i = 0; i < near.size; ++i) {
+        const int n = near[i];
+        if (mines.test(n)) {
+            flags |= 1u << i;
+            if (position.usedFlags.test(n)) continue;
+            if (added >= 0) return false;
+            added = n;
+        } else if (hidden.test(n)) {
+            if (zeros.test(n)) return false;
+            targets |= 1u << i;
+            if (eligible.test(n)) witnesses |= 1u << i;
+        }
+    }
+    if (CountBits()(flags) != digit || CountBits()(witnesses) < 1 + (added >= 0)) return false;
+    if (added >= 0 && !payments.size) {
+        payments.resize(topology.cellCount());
+        std::fill_n(payments.data, payments.size, Workspace::Payment{});
+    }
+
+    for (unsigned bits = targets; bits; bits &= bits - 1)
+        hidden.reset(near[std::countr_zero(bits)]);
+    unsigned prior = 0;
+    for (unsigned bits = witnesses; bits; bits &= bits - 1) {
+        const int i = std::countr_zero(bits);
+        if (!witness(graph, near[i], center, added, position.usedFlags, 1u << i, prior)) continue;
+        move = ClickPlans().chord(topology, frontier, position.flags, center, (std::uint8_t)flags).move;
+        return true;
+    }
+    for (unsigned bits = targets; bits; bits &= bits - 1)
+        hidden.set(near[std::countr_zero(bits)]);
+    return false;
+}
+
+template <class Graph>
+bool MoveProof::single(Graph &graph, int cell) {
+    Topology &topology = graph.topology;
+    DynamicBitset &mines = graph.mines;
+    DynamicBitset &hidden = graph.hidden;
+    for (int center : topology.adjacent(cell)) {
+        if (mines.test(center)) continue;
+        for (int n : topology.adjacent(center))
+            if (n != cell && hidden.test(n)) return false;
+    }
+    return true;
+}
+
+template <class Graph>
+bool MoveProof::localCheck(Graph &graph, const Position::State &position, Move &move) {
+    ClickPlans::Frontier &frontier = graph.frontier;
+    DynamicBitset &eligible = graph.eligible;
+    if (firstMatch(frontier.centers, [&](int c) { return chord(graph, c, position, move); })) return true;
+    return firstMatch(eligible, [&](int cell) {
+        if (!single(graph, cell)) return false;
+        move = ClickPlans().open(cell).move;
+        return true;
+    });
+}
+
+// 共用已揭中心的未揭块也要合并。以起点格号区分搜索，碰到未定格后，
+// 本次访问过的点都已连通到未定格。后续从其他起点碰到它们时可直接排除。
+template <class Graph>
+bool MoveProof::closed(Graph &graph, int start, vector<int> &queue, vector<int> &visited) {
+    Topology &topology = graph.topology;
+    ClickPlans::Frontier &frontier = graph.frontier;
+    DynamicBitset &safe = graph.safe;
+    DynamicBitset &mines = graph.mines;
+    if (visited[start] >= 0) return false;
+    queue.clear();
+    queue.push_back(start);
+    visited[start] = start;
+    auto visit = [&](int cell) {
+        if (visited[cell] == start || !frontier.hidden.test(cell)) return true;
+        if (visited[cell] >= 0 || (!safe.test(cell) && !mines.test(cell))) return false;
+        visited[cell] = start;
+        queue.push_back(cell);
+        return true;
+    };
+    for (int i = 0; i < queue.size; ++i) {
+        for (int n : topology.adjacent(queue[i])) {
+            if (visited[n] == start) continue;
+            if (visited[n] >= 0) return false;
+            if (frontier.hidden.test(n)) {
+                if (!visit(n)) return false;
+            } else {
+                visited[n] = start;
+                for (int other : topology.adjacent(n))
+                    if (!visit(other)) return false;
+            }
+        }
+    }
+    return true;
+}
+
+template <class Graph>
+bool MoveProof::isolatedIsland(Graph &graph, const Position::State &position, Move &move) {
+    Topology &topology = graph.topology;
+    DynamicBitset &safe = graph.safe;
+    DynamicBitset &mines = graph.mines;
+    DynamicBitset &island = getWorkspace().island;
+    vector<int> &queue = getWorkspace().queue;
+    vector<int> &visited = getWorkspace().visited;
+    vector<Move> &moves = getWorkspace().moves;
+    visited.resize(topology.cellCount());
+    std::fill_n(visited.data, visited.size, -1);
+    if (!firstMatch(safe, [&](int cell) { return closed(graph, cell, queue, visited); })) return false;
+
+    island.resize(topology.cellCount());
+    island.clear();
+    for (int i = 0; i < queue.size; ++i)
+        island.set(queue[i]);
+    Dom().plan(position, island, mines, moves);
+    if (!Cancellation::Check().running()) return false;
+    assert_(moves.size > 0, "含必安格的确定孤岛必须有解");
+    move = moves[0];
+    moves.clear();
+    return true;
+}
+
+// 按格号升序检查，首个证明成立即停止。
+template <class Test>
+bool MoveProof::firstMatch(const DynamicBitset &cells, Test test) {
+    for (int w = 0; w < cells.wordCount(); ++w)
+        for (unsigned long long bits = cells.word(w); bits; bits &= bits - 1)
+            if (test(w * 64 + std::countr_zero(bits))) return true;
+    return false;
+}
+
+bool MoveProof::analyze(const Position::State &position, const Position::ProbabilityResult &probability,
+                        const probability::Probability::Pool &probabilities, Result &result) {
+    Workspace::Graph &graph = getWorkspace().graph;
+    if (!prepare(graph, position, probability, probabilities)) return false;
+    Move move;
+    if (localCheck(graph, position, move))
+        result = {Result::Kind::LocalCheck, move};
+    else if (isolatedIsland(graph, position, move))
+        result = {Result::Kind::IsolatedIsland, move};
+    else
+        return false;
+    return true;
 }
 
 } // 命名空间 mss::thrp

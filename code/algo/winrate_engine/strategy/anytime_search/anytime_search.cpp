@@ -1,6 +1,7 @@
 #include "algo/winrate_engine/strategy/anytime_search/anytime_search.h"
 
 #include <algorithm>
+#include <limits>
 
 #include "algo/winrate_engine/long_term_risk/fifty_fifty/fifty_fifty.h"
 #include "algo/winrate_engine/long_term_risk/long_term_risk.h"
@@ -9,33 +10,30 @@
 
 namespace mss::winrate {
 
-AnytimeSearch::Pool::Pool()
-    : deltaStart({}, {}, {}), firstLayerDepth(0), rootCount(0), resumeBranch(-1), secondWidth(0), deeperWidth(0), active(false) {}
+void AnytimeSearch::Config::hash(U128Hasher &hasher) const {
+    hasher.mix(rootWidth, secondWidth, deeperWidth, templatePrefix, risk.hasValue(), recommendationBudget.hasValue());
+    if (risk.hasValue()) hasher.mix(risk->coarsePrefix, risk->eventLimit);
+    if (recommendationBudget.hasValue()) hasher.mix(*recommendationBudget);
+}
 
-void AnytimeSearch::Pool::clear(Position::Pool &positions) {
-    layers.clear();
-    if (active) positions.popDelta(deltaStart);
-    active = false;
-    moves.data.resize(0);
-    branches.data.resize(0);
-    rootRisk.resize(0);
-    firstLayerDepth = 0;
-    rootCount = 0;
-    resumeBranch = -1;
+void AnytimeSearch::Pool::clear() {
+    tree.clear();
+    roots = {};
+    resume.clear();
+    rootRisk.clear();
+    completedDepth = targetDepth = nextDepth = 0;
+    nodes = 0;
 }
 
 struct AnytimeSearch::Workspace {
     Pool single;
-    WinRateResult singleResult;
     FiftyFifty::Result fiftyFifty;
     Selection::Candidates candidates;
-    Selection::Evaluation evaluation;
+    LiteEval::Result evaluation;
     LongTermRisk::Pool riskPool;
-    Grid<long double> coarse, risk;
+    Grid<long double> risk;
     vector<probability::ObservedBoard::CellId> selectedCells;
-    vector<probability::ObservedBoard::Delta::Change> changes;
     vectorPool<int> order;
-    vector<int> path;
 };
 
 MSS_NOINLINE AnytimeSearch::Workspace &AnytimeSearch::getWorkspace() {
@@ -43,50 +41,34 @@ MSS_NOINLINE AnytimeSearch::Workspace &AnytimeSearch::getWorkspace() {
     return workspace;
 }
 
-vectorPool<AnytimeSearch::Pool::Move>::vector AnytimeSearch::append(const vector<Selection::Evaluation::Move> &selected,
-    const vectorPool<Selection::Evaluation::Outcome> &outcomes, int parent, int depth, Pool &pool, Pool::ProbabilityLayer &layer) {
-    vectorPool<Pool::Move>::vector moves = pool.moves.push_back();
-    for (int i = 0; i < (int)selected.size; ++i) {
-        const Selection::Evaluation::Move &evaluated = selected[i];
-        const int index = pool.moves.data.size;
-        vectorPool<Pool::Branch>::vector branches = pool.branches.push_back();
-        for (const Selection::Evaluation::Outcome &outcome : outcomes.span(evaluated.outcomes)) {
-            const int probabilityIndex = layer.results.size;
-            layer.results.push_back(outcome.probability);
-            ++layer.pending;
-            pool.branches.push_back(branches, {outcome.delta, outcome.chance, outcome.value, index, outcome.digit,
-                                               outcome.knownSafe, depth, probabilityIndex, {0, 0}, false});
-        }
-        pool.moves.push_back(moves, {evaluated.value, evaluated.progressMultiplier, evaluated.cell, depth, parent, depth,
-                                     branches, branches.count == 0});
-    }
-    return moves;
-}
-
-int AnytimeSearch::bestRoot(const Pool &pool) {
-    if (pool.rootCount == 0) return -1;
-    int best = 0;
-    for (int i = 1; i < pool.rootCount; ++i) {
-        const Pool::Move &move = pool.moves.data[i], &current = pool.moves.data[best];
-        if (move.expandedDepth > current.expandedDepth ||
-            (move.expandedDepth == current.expandedDepth && move.value + pool.rootRisk[i] > current.value + pool.rootRisk[best]))
-            best = i;
+int AnytimeSearch::bestRoot(const vector<AnytimeTree::Move> &moves, int count, const vector<long double> &risk) {
+    // 已求完的分数在任意深度都有效，历史只记录实际完成的层。
+    int deepest = 0;
+    for (int i = 0; i < count; ++i) deepest = std::max(deepest, moves[i].expandedDepth);
+    int best = -1;
+    for (int i = 0; i < count; ++i) {
+        const AnytimeTree::Move &move = moves[i];
+        if (move.slot < 0 || (!move.finished && move.expandedDepth < deepest)) continue;
+        if (best < 0 || move.value + risk[i] > moves[best].value + risk[best]) best = i;
     }
     return best;
 }
 
-void AnytimeSearch::record(const Pool &pool, int root, WinRateResult &result) {
-    const Pool::Move &move = pool.moves.data[root];
-    WinRateResult::Move &published = result.moves[root];
+void AnytimeSearch::record(const Pool &pool, int root, Result &result) {
+    const AnytimeTree::Move &move = pool.tree.moves.data[root];
+    Result::Move &published = result.moves[root];
     published.value = move.value + pool.rootRisk[root];
     published.depth = move.expandedDepth;
     if (published.firstLayer == -1) {
         published.outcomes = result.outcomes.push_back();
-        for (const Pool::Branch &branch : pool.branches.span(move.children))
-            result.outcomes.push_back(published.outcomes, {branch.value, branch.digit});
+        if (move.terminalDigit >= 0) result.outcomes.push_back(published.outcomes, {1.0L, move.terminalDigit});
+        if (move.outcomes.count)
+            for (const AnytimeTree::Branch &branch : pool.tree.slots[move.slot].branches.span(move.outcomes))
+                result.outcomes.push_back(published.outcomes, {branch.value, branch.digit});
     } else {
-        for (int i = 0; i < (int)move.children.count; ++i)
-            result.outcomes.data[published.outcomes.offset + i].value = pool.branches.data[move.children.offset + i].value;
+        const vector<AnytimeTree::Branch> &branches = pool.tree.slots[move.slot].branches.data;
+        for (int i = 0; i < move.outcomes.count; ++i)
+            result.outcomes.data[published.outcomes.offset + i].value = branches[move.outcomes.offset + i].value;
     }
     const int layer = result.history.size;
     result.history.push_back({published.value, published.depth, -1});
@@ -95,148 +77,105 @@ void AnytimeSearch::record(const Pool &pool, int root, WinRateResult &result) {
     published.lastLayer = layer;
 }
 
-template <bool Publish>
-void AnytimeSearch::buildRoot(Position::State &position, Position::Pool &positions, const Config &config,
-                              const vector<probability::ObservedBoard::CellId> &requested, Pool &pool, WinRateResult &result) {
-    using Cell = probability::ObservedBoard::CellState;
+int AnytimeSearch::buildRoot(Position::State &position, Position::Pool &positions, const Config &config,
+                             const vector<probability::ObservedBoard::CellId> &requested, Pool &pool, Result *result, bool keep) {
     using CellId = probability::ObservedBoard::CellId;
     using Kind = FiftyFifty::Result::Kind;
     Workspace &workspace = getWorkspace();
     FiftyFifty::Result &fiftyFifty = workspace.fiftyFifty;
     Selection::Candidates &candidates = workspace.candidates;
-    Selection::Evaluation &evaluation = workspace.evaluation;
+    LiteEval::Result &evaluation = workspace.evaluation;
     LongTermRisk::Pool &riskPool = workspace.riskPool;
-    Grid<long double> &coarse = workspace.coarse, &risk = workspace.risk;
-    probability::Probability::Pool &probabilities = positions.probabilities;
-    Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
-    fiftyFifty.kind = Kind::None;
-    fiftyFifty.cells.resize(0);
-    if (requested.size == 0)
-        FiftyFifty().detect(position, probability, probabilities, config.templatePrefix, fiftyFifty);
-
-    const bool compensate = config.risk.hasValue() && fiftyFifty.kind == Kind::None;
+    Grid<long double> &risk = workspace.risk;
+    const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
     riskPool.clear();
+    Kind kind = Kind::None;
+    if (!requested.size) {
+        const vector<long double> &mines = riskPool.mineProbabilities(position, probability, positions.probabilities);
+        FiftyFifty().detect(position, mines, config.templatePrefix, fiftyFifty);
+        kind = fiftyFifty.kind;
+    }
+    const bool compensate = config.risk.hasValue() && kind == Kind::None;
     Selection select;
-    vector<CellId> &selected = workspace.selectedCells;
-    if (requested.size != 0) select.requested(position, positions, probability, requested, candidates);
-    else {
-        if (compensate) LongTermRisk().coarse(position, positions, config.risk->coarsePrefix, riskPool, coarse);
-        const Grid<long double> emptyCoarse;
-        select.root(position, positions, probability, fiftyFifty.cells, compensate ? coarse : emptyCoarse, candidates);
-        if (compensate) {
-            selected.resize(candidates.cells.size);
-            for (int i = 0; i < (int)selected.size; ++i) selected[i] = candidates.cells[i].cell;
-        }
+    if (requested.size) select.requested(position, positions, probability, requested, candidates);
+    else select.root(position, positions, probability, fiftyFifty.cells, compensate ? config.risk->coarsePrefix : 0, riskPool, candidates);
+    pool.nodes = candidates.nodes;
+    if (!candidates.cells.size || (!requested.size && !position.remainingSafe())) {
+        if (result) result->nodes = pool.nodes;
+        return -1;
     }
-    result.nodes = candidates.nodes;
-    if (candidates.cells.size == 0 || position.remainingSafe() == 0) return;
     if (compensate) {
-        const LongTermRisk::Config riskConfig{config.templatePrefix, config.risk->eventLimit};
-        LongTermRisk().score(position, positions, riskConfig, requested.size ? requested : selected, riskPool, risk);
-    }
+        vector<CellId> &selected = workspace.selectedCells;
+        selected.clear();
+        for (int i = 0; i < candidates.cells.size; ++i)
+            if (candidates.cells[i].observation.probability[9] != 1.0L) selected.push_back(candidates.cells[i].cell);
+        LongTermRisk().score(position, positions, {config.templatePrefix, config.risk->eventLimit}, selected, riskPool, risk);
+    } else risk.resize(0, 0, 0.0L);
 
-    vector<probability::ObservedBoard::Delta::Change> &changes = workspace.changes;
-    changes.resize(0);
-    auto markMine = [&](CellId cell) { changes.push_back({cell, Cell::Hidden, Cell::ForcedMine}); };
-    probability.boxes.frontierCells(probabilities, position.structure, [&](CellId cell, long double mine) {
-        if (mine == 1.0L) markMine(cell);
-    });
-    if (probability.boxes.tCellProbability == 1.0L) position.basic.tCells(markMine);
-    if (changes.size != 0) {
-        Position().update(position, changes, positions);
-        probability = Position().analyzeProbability(position, positions);
+    select.evaluateRoot(position, positions, probability, candidates, keep ? &pool.tree : nullptr,
+                        requested.size ? 0 : config.rootWidth, risk, evaluation);
+    const vector<AnytimeTree::Move> &moves = evaluation.moves;
+    pool.nodes += evaluation.nodes;
+    pool.rootRisk.resize(moves.size);
+    for (int i = 0; i < moves.size; ++i) {
+        pool.rootRisk[i] = moves[i].finished || !compensate ? 0.0L : risk[0][moves[i].cell];
+        if (!moves[i].finished) pool.targetDepth = 1;
     }
-
-    pool.deltaStart = {{positions.board.changes.push_back()}, {positions.basic.changes.push_back()},
-                       {positions.structure.deltas.removed.push_back(), positions.structure.deltas.added.push_back()}};
-    pool.active = true;
+    if (!keep) {
+        const int best = bestRoot(moves, moves.size, pool.rootRisk);
+        return best < 0 ? -1 : moves[best].cell;
+    }
     pool.secondWidth = config.secondWidth;
     pool.deeperWidth = config.deeperWidth;
-    Pool::ProbabilityLayer &initial = pool.layers.emplace_back(positions.distributions);
-    select.evaluateRoot(position, positions, probability, candidates, initial.probabilities, evaluation);
-
-    auto compensation = [&](CellId cell) { return compensate ? risk[0][cell] : 0.0L; };
-    if (requested.size == 0 && evaluation.moves.size > 1) {
-        const int keep = std::min((int)evaluation.moves.size, config.rootWidth);
-        std::partial_sort(evaluation.moves.data, evaluation.moves.data + keep, evaluation.moves.data + evaluation.moves.size,
-                          [&](const Selection::Evaluation::Move &left, const Selection::Evaluation::Move &right) {
-            const long double a = left.value * left.progressMultiplier + compensation(left.cell);
-            const long double b = right.value * right.progressMultiplier + compensation(right.cell);
-            return a != b ? a > b : left.cell < right.cell;
-        });
-        evaluation.moves.resize(keep);
-    }
-    const vectorPool<Pool::Move>::vector roots = append(evaluation.moves, evaluation.outcomes,
-                                                       -1, 0, pool, initial);
-    pool.rootCount = roots.count;
-    pool.rootRisk.resize(roots.count);
-    bool finished = true;
-    for (int i = 0; i < pool.rootCount; ++i) {
-        const Pool::Move &move = pool.moves.data[i];
-        pool.rootRisk[i] = move.finished ? 0.0L : compensation(move.cell);
-        finished = finished && move.finished;
-    }
-    result.nodes += evaluation.nodes;
-    result.engine = WinRateResult::Engine::Anytime;
-    result.reason = fiftyFifty.kind == Kind::Forced ? WinRateResult::Reason::Forced :
-                    fiftyFifty.kind == Kind::Semi ? WinRateResult::Reason::Semi : WinRateResult::Reason::ScoreWins;
-    result.completion = finished ? WinRateResult::Completion::Finished : WinRateResult::Completion::Searching;
-    if constexpr (Publish) {
-        for (int i = 0; i < pool.rootCount; ++i) {
-            const Pool::Move &move = pool.moves.data[i];
-            result.moves.push_back({move.cell, move.value + pool.rootRisk[i], move.expandedDepth});
-            record(pool, i, result);
+    pool.roots = pool.tree.append(moves, 0);
+    if (result) {
+        result->nodes = pool.nodes;
+        result->reason = kind == Kind::Forced ? Result::Reason::Forced :
+                         kind == Kind::Semi ? Result::Reason::Semi : Result::Reason::ScoreWins;
+        result->completion = pool.searching() ? Result::Completion::Searching : Result::Completion::Finished;
+        for (int i = 0; i < moves.size; ++i) {
+            result->moves.push_back({moves[i].cell, 0.0L, 0});
+            record(pool, i, *result);
         }
-        result.recommendedFirst = bestRoot(pool);
-        result.recommendedCount = 1;
+        result->recommended = bestRoot(moves, moves.size, pool.rootRisk);
     }
+    return -1;
 }
 
-void AnytimeSearch::preparePosition(Position::State &position, Position::Pool &positions, int index, Pool &pool,
-                                    Selection::Evaluation &evaluation, long long &budget) {
-    const Pool::Branch &branch = pool.branches.data[index];
-    const int depth = pool.moves.data[branch.parent].depth + 1;
-    const int layerIndex = depth - pool.firstLayerDepth;
-    Pool::ProbabilityLayer &parent = pool.layers[layerIndex - 1];
-    const Position::ProbabilityResult probability = parent.results[branch.probabilityIndex];
-    if ((int)pool.layers.size() == layerIndex) pool.layers.emplace_back(positions.distributions);
-    Pool::ProbabilityLayer &layer = pool.layers[layerIndex];
-    Selection().deep(position, positions, probability, parent.probabilities, layer.probabilities,
-                     depth == 1 ? pool.secondWidth : pool.deeperWidth, evaluation);
-    budget -= evaluation.nodes;
-    const vectorPool<Pool::Move>::vector moves = append(evaluation.moves,
-                                                       evaluation.outcomes, index, depth, pool, layer);
-    if (--parent.pending == 0) {
-        parent.probabilities.clear();
-        parent.results.resize(0);
-    }
-    Pool::Branch &prepared = pool.branches.data[index];
-    prepared.children = moves;
-    prepared.probabilityIndex = -1;
-    prepared.expandedDepth = depth;
-    prepared.value = 0.0L;
-    prepared.finished = true;
-    for (const Pool::Move &move : pool.moves.span(moves)) {
-        prepared.value = std::max(prepared.value, move.value);
-        prepared.finished = prepared.finished && move.finished;
-    }
+void AnytimeSearch::preparePosition(Position::State &position, Position::Pool &positions, int index, int outcome, int level,
+                                    Pool &pool, LiteEval::Result &evaluation, long long &budget) {
+    AnytimeTree &tree = pool.tree;
+    const AnytimeTree::Move &move = tree.moves.data[index];
+    AnytimeTree::Slot &slot = tree.slots[move.slot];
+    const int branchIndex = move.outcomes.offset + outcome;
+    // 延后多轮才展开的分支只依赖增量。旧层已回收时补算一次，按实际分析次数扣费。
+    const bool expired = tree.generation - move.generation > 1;
+    AnytimeTree::Layer &layer = slot.layer(move.generation);
+    probability::Probability::Pool &probabilities = expired ? positions.probabilities : layer.probabilities;
+    const Position::ProbabilityResult probability = expired ? Position().analyzeProbability(position, positions, probabilities)
+                                                            : layer.results[move.firstProbability + outcome];
+    Selection().deep(position, positions, probability, probabilities, &tree, level == 1 ? pool.secondWidth : pool.deeperWidth, evaluation);
+    if (expired) probability.release(probabilities);
+    budget -= evaluation.nodes + expired;
+    AnytimeTree::Branch &branch = slot.branches.data[branchIndex];
+    branch.children = tree.append(evaluation.moves, level);
 }
 
-vectorPool<int>::vector AnytimeSearch::orderMoves(vectorPool<Pool::Move>::vector children, int depth, int resumeMove,
+vectorPool<int>::vector AnytimeSearch::orderMoves(vectorPool<AnytimeTree::Move>::vector children, int level,
                                                   const Pool &pool, vectorPool<int> &order) {
-    using Move = Pool::Move;
+    const int resume = level < pool.resume.size ? pool.resume[level].move : -1;
     vectorPool<int>::vector moves = order.push_back();
-    if (resumeMove != -1) order.push_back(moves, resumeMove);
-    for (int i = 0; i < (int)children.count; ++i) {
-        const int index = (int)children.offset + i;
-        const Move &move = pool.moves.data[index];
-        if (index != resumeMove && !move.finished && move.expandedDepth < depth) order.push_back(moves, index);
+    if (resume >= 0) order.push_back(moves, resume);
+    for (int i = 0; i < children.count; ++i) {
+        const int index = children.offset + i;
+        const AnytimeTree::Move &move = pool.tree.moves.data[index];
+        if (index != resume && !move.finished && move.expandedDepth < pool.targetDepth) order.push_back(moves, index);
     }
-    const int first = resumeMove != -1 ? 1 : 0;
-    if ((int)moves.count > first + 1) {
+    const int first = resume >= 0 ? 1 : 0;
+    if (moves.count > first + 1) {
         auto priority = [&](int index) {
-            const Move &move = pool.moves.data[index];
-            return move.value * move.progressMultiplier + (move.parent == -1 ? pool.rootRisk[index] : 0.0L);
+            const AnytimeTree::Move &move = pool.tree.moves.data[index];
+            return move.value * move.progressMultiplier + (level == 0 ? pool.rootRisk[index] : 0.0L);
         };
         std::sort(order.data.data + moves.offset + first, order.data.data + moves.offset + moves.count, [&](int left, int right) {
             const long double a = priority(left), b = priority(right);
@@ -246,163 +185,138 @@ vectorPool<int>::vector AnytimeSearch::orderMoves(vectorPool<Pool::Move>::vector
     return moves;
 }
 
-template <bool Publish>
-void AnytimeSearch::expand(Position::State &position, Position::Pool &positions, long long nodeBudget,
-                           Pool &pool, WinRateResult &result) {
-    if (nodeBudget == 0 || result.completion != WinRateResult::Completion::Searching) return;
+void AnytimeSearch::expand(Position::State &position, Position::Pool &positions, long long nodeBudget, Pool &pool, Result *result) {
+    if (!nodeBudget || !pool.searching()) return;
     Workspace &workspace = getWorkspace();
-    Selection::Evaluation &evaluation = workspace.evaluation;
-    vector<int> &path = workspace.path;
+    LiteEval::Result &evaluation = workspace.evaluation;
     vectorPool<int> &order = workspace.order;
-    path.resize(0);
-    for (int branch = pool.resumeBranch; branch != -1;) {
-        const int move = pool.branches.data[branch].parent;
-        path.push_back(branch);
-        path.push_back(move);
-        branch = pool.moves.data[move].parent;
-    }
-
+    AnytimeTree &tree = pool.tree;
     long long budget = nodeBudget;
-    // 返回暂停的分支下标，-1 表示当前子树已推进到本轮目标深度或终止。
-    auto extendMove = [&]<typename ExtendPosition>(const ExtendPosition &extendPosition, int index, int depth,
-                                                    int resumeCount) -> int {
-        const Pool::Move &move = pool.moves.data[index];
-        const int moveDepth = move.depth;
-        const vectorPool<Pool::Branch>::vector children = move.children;
-        const int horizon = depth - moveDepth;
-        const int resumeBranch = resumeCount != 0 ? path[--resumeCount] : -1;
-        const bool terminal = position.remainingSafe() <= 1 || position.board.totalMines == position.basic.mineSum;
-        long double contributions[9]{};
-        bool finished = true;
-        for (int i = 0; i < (int)children.count; ++i) {
-            const int branchIndex = (int)children.offset + i;
-            Pool::Branch &branch = pool.branches.data[branchIndex];
-            if (terminal) {
-                if (branch.probabilityIndex != -1) {
-                    Pool::ProbabilityLayer &layer = pool.layers[moveDepth - pool.firstLayerDepth];
-                    if (--layer.pending == 0) {
-                        layer.probabilities.clear();
-                        layer.results.resize(0);
-                    }
-                    branch.probabilityIndex = -1;
-                }
-                branch.value = 1.0L;
-                branch.finished = true;
-            } else if (branch.knownSafe >= horizon + 2) {
-                branch.value = 1.0L;
-            } else if (branchIndex >= resumeBranch && !branch.finished && branch.expandedDepth < depth) {
-                if (branch.probabilityIndex != -1 && budget <= 0) return branchIndex;
-                const Position::Delta delta = branch.delta;
-                Position().applyDelta(position, delta, positions);
-                const int next = extendPosition(extendPosition, branchIndex, depth,
-                                                branchIndex == resumeBranch ? resumeCount : 0);
-                Position().applyDelta(position, delta, positions, true);
-                if (next != -1) return next;
-            }
-            const Pool::Branch &expanded = pool.branches.data[branchIndex];
-            contributions[expanded.digit] = expanded.probability * expanded.value;
-            finished = finished && expanded.finished;
-        }
-        Pool::Move &expanded = pool.moves.data[index];
-        expanded.value = 0.0L;
-        for (long double contribution : contributions) expanded.value += contribution;
-        expanded.finished = finished;
-        expanded.expandedDepth = depth;
-        return -1;
-    };
-    auto extendPosition = [&]<typename Extend>(const Extend &self, int index, int depth, int resumeCount) -> int {
-        if (pool.branches.data[index].probabilityIndex != -1)
-            preparePosition(position, positions, index, pool, evaluation, budget);
-        const Pool::Branch &branch = pool.branches.data[index];
-        if (branch.finished || branch.expandedDepth >= depth) return -1;
-        const vectorPool<Pool::Move>::vector children = branch.children;
-        const int resumeMove = resumeCount != 0 ? path[--resumeCount] : -1;
-        const vectorPool<int>::vector moves = orderMoves(children, depth, resumeMove, pool, order);
-        int next = -1;
-        for (int i = 0; i < (int)moves.count; ++i) {
-            const int move = order.data[moves.offset + i];
-            next = extendMove(self, move, depth, move == resumeMove ? resumeCount : 0);
-            if (next != -1) break;
-        }
-        order.pop_back(moves);
-        if (next != -1) return next;
-        Pool::Branch &expanded = pool.branches.data[index];
-        expanded.value = 0.0L;
-        expanded.finished = true;
-        for (const Pool::Move &move : pool.moves.span(children)) {
-            expanded.value = std::max(expanded.value, move.value);
-            expanded.finished = expanded.finished && move.finished;
-        }
-        expanded.expandedDepth = depth;
-        return -1;
-    };
+    constexpr int finished = std::numeric_limits<int>::max();
 
-    int next = -1;
-    vectorPool<Pool::Move>::vector roots;
-    roots.offset = 0;
-    roots.count = pool.rootCount;
-    while (result.completion == WinRateResult::Completion::Searching) {
-        const int depth = result.completedDepth + 1;
-        int resumeCount = path.size;
-        const int resumeMove = resumeCount != 0 ? path[--resumeCount] : -1;
-        if (resumeMove == -1) {
-            for (int i = 0; i < pool.rootCount; ++i) {
-                Pool::Move &move = pool.moves.data[i];
-                if (!move.finished) continue;
-                move.expandedDepth = depth;
-                if constexpr (Publish) record(pool, i, result);
+    // 同一次遍历用于根招和子招。暂停时逐层留下未完成的招法及数字下标。
+    Cancellation::Check().dispatch([&]<bool Cancellable>(Cancellation *task) {
+        auto visit = [&]<typename Visit>(const Visit &self, vectorPool<AnytimeTree::Move>::vector children, int level) -> bool {
+            const int depth = pool.targetDepth;
+            const vectorPool<int>::vector moves = orderMoves(children, level, pool, order);
+            for (int i = 0; i < moves.count; ++i) {
+                const int index = order.data[moves.offset + i];
+                const AnytimeTree::Move &move = tree.moves.data[index];
+                const vectorPool<AnytimeTree::Branch>::vector outcomes = move.outcomes;
+                AnytimeTree::Slot &slot = tree.slots[move.slot];
+                const int first = level < pool.resume.size ? pool.resume[level].outcome : 0;
+                long double contributions[9]{};
+                bool complete = true;
+                for (int j = 0; j < outcomes.count; ++j) {
+                    const int id = outcomes.offset + j;
+                    AnytimeTree::Branch &branch = slot.branches.data[id];
+                    if (j >= first && !branch.finished) {
+                        const int due = level + branch.knownSafe - 1;
+                        if (depth < due) {
+                            branch.value = 1.0L;
+                            pool.nextDepth = std::min(pool.nextDepth, due);
+                        } else {
+                            const bool unexpanded = !branch.children.count;
+                            bool pause = budget <= 0;
+                            if constexpr (Cancellable)
+                                if (unexpanded && !pause) pause = !task->running();
+                            if (unexpanded && pause) {
+                                pool.resume.resize(level + 1);
+                                pool.resume[level] = {index, j};
+                                order.pop_back(moves);
+                                return false;
+                            }
+                            // 追加子招可扩容本槽，跨递归只保留切片与下标。
+                            const Position::Delta delta = branch.delta;
+                            Position().applyDelta(position, delta, slot.deltas, positions.structure);
+                            if (unexpanded) {
+                                pool.resume.clear();
+                                preparePosition(position, positions, index, j, level + 1, pool, evaluation, budget);
+                            }
+                            const vectorPool<AnytimeTree::Move>::vector next = slot.branches.data[id].children;
+                            const bool descend = level + 1 < depth;
+                            const bool advanced = !descend || self(self, next, level + 1);
+                            Position().applyDelta(position, delta, slot.deltas, positions.structure, true);
+                            if (!advanced) {
+                                pool.resume[level] = {index, j};
+                                order.pop_back(moves);
+                                return false;
+                            }
+                            AnytimeTree::Branch &expanded = slot.branches.data[id];
+                            expanded.value = 0.0L;
+                            expanded.finished = true;
+                            for (const AnytimeTree::Move &child : tree.moves.span(next)) {
+                                expanded.value = std::max(expanded.value, child.value);
+                                expanded.finished = expanded.finished && child.finished;
+                            }
+                            if (!descend && !expanded.finished) pool.nextDepth = std::min(pool.nextDepth, depth + 1);
+                        }
+                    }
+                    const AnytimeTree::Branch &expanded = slot.branches.data[id];
+                    contributions[expanded.digit] = expanded.chance * expanded.value;
+                    complete = complete && expanded.finished;
+                }
+                AnytimeTree::Move &expanded = tree.moves.data[index];
+                expanded.value = 0.0L;
+                for (long double contribution : contributions) expanded.value += contribution;
+                expanded.finished = complete;
+                expanded.expandedDepth = depth;
+                if (!level) {
+                    if (complete) pool.rootRisk[index] = 0.0L;
+                    if (result) record(pool, index, *result);
+                }
             }
+            order.pop_back(moves);
+            return true;
+        };
+
+        while (pool.searching()) {
+            if (!pool.resume.size) {
+                tree.nextLayer();
+                pool.nextDepth = finished;
+            }
+            if (!visit(visit, pool.roots, 0)) break;
+            pool.completedDepth = pool.targetDepth;
+            // 只余延后分支时直接跳至最近一次需要展开的深度。
+            pool.targetDepth = pool.nextDepth == finished ? 0 : pool.nextDepth;
         }
-        const vectorPool<int>::vector moves = orderMoves(roots, depth, resumeMove, pool, order);
-        for (int i = 0; i < (int)moves.count; ++i) {
-            const int index = order.data[moves.offset + i];
-            next = extendMove(extendPosition, index, depth, index == resumeMove ? resumeCount : 0);
-            if (next != -1) break;
-            if (pool.moves.data[index].finished) pool.rootRisk[index] = 0.0L;
-            if constexpr (Publish) record(pool, index, result);
+        pool.nodes += nodeBudget - budget;
+        if (result) {
+            result->completedDepth = pool.completedDepth;
+            result->nodes = pool.nodes;
+            result->completion = pool.searching() ? Result::Completion::Searching : Result::Completion::Finished;
+            result->recommended = bestRoot(tree.moves.data, pool.roots.count, pool.rootRisk);
         }
-        order.pop_back(moves);
-        path.resize(0);
-        while (!pool.layers.empty() && pool.layers.front().pending == 0) {
-            pool.layers.pop_front();
-            ++pool.firstLayerDepth;
-        }
-        if (next != -1) break;
-        result.completedDepth = depth;
-        bool finished = true;
-        for (const Pool::Move &move : pool.moves.span(roots)) finished = finished && move.finished;
-        if (finished) result.completion = WinRateResult::Completion::Finished;
-    }
-    pool.resumeBranch = next;
-    result.nodes += nodeBudget - budget;
-    if constexpr (Publish) result.recommendedFirst = bestRoot(pool);
+    });
 }
 
 void AnytimeSearch::start(Position::State &position, Position::Pool &positions, const Config &config,
-                          const vector<probability::ObservedBoard::CellId> &requested, Pool &pool, WinRateResult &result) {
-    buildRoot<true>(position, positions, config, requested, pool, result);
-    if (result.completion == WinRateResult::Completion::Finished) pool.clear(positions);
+                          const vector<probability::ObservedBoard::CellId> &requested, Pool &pool, Result &result) {
+    pool.clear();
+    result = Result();
+    buildRoot(position, positions, config, requested, pool, &result, true);
+    if (!pool.searching()) pool.clear();
 }
 
-void AnytimeSearch::advance(Position::State &position, Position::Pool &positions, long long nodeBudget, Pool &pool, WinRateResult &result) {
-    expand<true>(position, positions, nodeBudget, pool, result);
-    if (result.completion == WinRateResult::Completion::Finished) pool.clear(positions);
+void AnytimeSearch::advance(Position::State &position, Position::Pool &positions, long long nodeBudget, Pool &pool, Result &result) {
+    expand(position, positions, nodeBudget, pool, &result);
+    if (!pool.searching()) pool.clear();
 }
 
 void AnytimeSearch::recommend(Position::State &position, Position::Pool &positions, const Config &config,
                               vector<probability::ObservedBoard::CellId> &recommendations) {
     assert_(config.recommendationBudget.hasValue(), "Anytime 单次推荐需要设置节点预算");
-    Workspace &workspace = getWorkspace();
-    Pool &pool = workspace.single;
-    WinRateResult &result = workspace.singleResult;
-    result.nodes = 0;
-    result.completedDepth = 0;
-    result.completion = WinRateResult::Completion::Finished;
-    buildRoot<false>(position, positions, config, {}, pool, result);
-    expand<false>(position, positions, *config.recommendationBudget, pool, result);
-    const int best = bestRoot(pool);
-    if (best != -1) recommendations.push_back(pool.moves.data[best].cell);
-    pool.clear(positions);
+    Pool &pool = getWorkspace().single;
+    recommendations.clear();
+    const long long budget = *config.recommendationBudget;
+    int cell = buildRoot(position, positions, config, {}, pool, nullptr, budget != 0);
+    if (budget) {
+        expand(position, positions, budget, pool, nullptr);
+        const int best = bestRoot(pool.tree.moves.data, pool.roots.count, pool.rootRisk);
+        if (best >= 0) cell = pool.tree.moves.data[best].cell;
+    }
+    if (cell >= 0) recommendations.push_back(cell);
+    pool.clear();
 }
 
 } // 命名空间 mss::winrate

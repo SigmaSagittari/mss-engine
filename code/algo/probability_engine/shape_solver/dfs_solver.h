@@ -15,7 +15,7 @@ struct ShapeSolverDfs {
     struct Assignment {
         long double cumulative;
         // 相对于 Assignments::boxMines 切片起点，从这里连续读 Assignments::boxCount 项即各 Box 的雷数。
-        int boxMinesOffset;
+        mss::size_t boxMinesOffset;
         int mineCount;
     };
 
@@ -55,7 +55,7 @@ struct ShapeSolverDfs {
     struct Workspace;
     Workspace &getWorkspace();
     // 枚举循环只在 .cpp 内定义，回调借用 workspace.assignment。
-    template <typename Callback> void enumerateAssignments(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes, ShapeSolverType::Boxes boxes, Callback &&callback);
+    template <bool interruptible, typename Callback> void enumerateAssignments(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes, ShapeSolverType::Boxes boxes, Callback &&callback);
 };
 
 } // 命名空间 mss::probability

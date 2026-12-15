@@ -1,173 +1,120 @@
 #pragma once
 
-#include <functional>
-#include <memory>
-#include <ostream>
 #include <string>
-#include <vector>
-#ifndef __EMSCRIPTEN__
-#include <condition_variable>
-#include <mutex>
-#include <thread>
-#endif
 
-#include "algo/thrp_engine/strategy/nn/network.h"
-#include "game/game.h"
-#include "ui/ui.h"
+#include "core/datastructure/span.h"
 
-namespace mss::UI {
+namespace mss::ui {
 
+// 一个本地客户端或一个 Worker 独占一个会话，串行调用。会话持有各模式局面、搜索池、进度及网络模型。
 struct Session {
-    // 接口失败响应中的 errorCode，与 code/ui/web/i18n.js 的 ApiError 使用同一编号。
-    // 编号 34 由浏览器求解线程单独返回。
     enum class Error {
-        None = 0, // 行数、列数和雷数均通过校验时的内部返回值。
-        TemplatePrefix = 1, // 模板数量须为整数，范围是 1 到目录中的模板总数。
-        LtrEventLimit = 2, // 启用长期风险时，参与计算的事件数上限须为正整数。
-        BruteLimit = 3, // 暴力接管的可行摆法数阈值须为非负整数，填 0 关闭暴力接管。
-        ThreadLimit = 4, // 原生版暴力接管启用多线程时，线程上限须为正整数。
-        NodeLimit = 5, // Anytime 自动停止的节点数须为正整数，或填 -1 表示不限。
-        SearchWidth = 6, // Anytime 第一步、第二步和后续每步的候选格数量上限均须为正整数。
-        BoardParameters = 7, // 行数、列数或雷数缺失或读不成整数。Eff Board 也用此码报告这三项越界。
-        BoardRange = 8, // 行列数各须为 1 到 100，雷数须为 0 到格数减 1。Eff Board 用此码报告安全格不足以开出角落零格。
-        BoardCells = 9, // 盘面每格须对应一个字符，只允许 0 至 8、?（未揭开）、M（已知雷）、S（已知安全）、G（搜索目标）。
-        SolverOrder = 10, // 概率求解器的计算顺序只接受 auto 或 autoSA。
-        AnalysisExpired = 11, // 分析编号格式有误，或与 Session 保存的最近一次分析的编号不符。
-        CellIndex = 12, // 开局首点或查询详情的格子编号须为 0 到格数减 1 的整数。
-        ThrPClicks = 14, // ThrP 的累计点击数须为非负整数，包含插旗和拔旗。
-        ThrPMissingClicks = 15, // 盘面已有揭开的格子，累计点击数却为 0。
-        PlayerFlags = 16, // 旗位串须与盘面串等长，每格用 0（无旗）或 1（有旗）表示。
-        ThrPCandidateLimit = 17, // 若传入根筛候选摆法上限，须为正整数。
-        ThrPDomLimit = 18, // 若传入后续搜索的首次查询上限，须为正整数。
-        ThrPFlagOnOpen = 19, // 玩家旗落在已揭开的格子上。
-        ThrPUnsolvable = 20, // 不存在同时满足已揭数字、已知雷格、安全格和总雷数的摆法。
-        EffThreshold = 21, // Eff Board 的最低 ZNT 须为有限的正数。
-        Seed = 22, // 普通开局和 Eff Board 接收的种子须恰好 32 个十六进制字符，高 64 位在前。
-        Minefield = 23, // 自动开格接收的实际雷位须每格一个字符，用 0（安全）或 1（雷）表示。
-        MineCount = 24, // 自动开格收到的实际雷位所含雷数与盘面填写的总雷数不符。
-        BoardMismatch = 25, // 自动开格时，已揭数字与实际雷位不符，或盘面含人工指定的雷格、安全格。
-        SearchTargetMine = 26, // 盘面没有可开的确定安全格，且指定的搜索目标中有确定雷。
-        SearchAction = 27, // 搜索控制请求只接受暂停（1）或继续（2）。
-        UnknownEndpoint = 28, // 请求的路径没有对应的接口。
-        BoardLogicConflict = 29, // 基础推理得出的格子状态、邻雷数或可行总雷数与给定盘面冲突。
-        BoardMineCountConflict = 30, // 各连通块单独有解，计入块外未知格后仍拼不出指定的总雷数。
-        BoardComponentConflict = 31, // 至少一个连通块找不到满足该块所有数字约束的摆法。
-        HttpMethod = 32, // 原生 HTTP 接口收到 POST 以外的请求方法。
-        RequestOrigin = 33, // 请求来源与原生服务地址不符，或会话令牌有误。
-        ThrPRootMemoryLimit = 35, // 若传入根筛前沿表内存上限（MiB），须为正整数。
-        ThrPMinPercent = 36, // 最低 ThrP 须为整数，初级至少为 1，CUS 至少为 0。
-        ThrPScoreTable = 37, // ThrP 评分表选项无效。
-        NetworkWeights = 38, // 无法读取中局策略权重。
-        ThrPStrategy = 39 // 中局策略选项无效。
+        InvalidJson, InvalidRequest, UnknownEndpoint, // 文本、字段、路径
+        InvalidState, IllegalAction, InvalidFragment, // 局面、操作、分享片段
+        ModelMismatch, NoTask, BudgetExceeded         // 模型缺失或不匹配、任务不存在、资源超限
     };
 
     Session();
     ~Session();
-    std::string index(std::string content) const;
-    const std::string &token() const;
-    bool stopped() const;
-    std::string handle(const std::string &path, const std::string &body);
-    std::string analyzeThrP(const std::string &body, const std::function<void(const std::string &)> &publish = {});
-    bool startSearch(const std::string &body, std::string &response);
-    std::string searchUpdate() const;
-    void stopAnalysis();
-    // 返回失败响应的 JSON 字符串，调用方按 errorCode 查找提示。
-    std::string error(Error code) const;
+    Session(const Session &) = delete;
+    Session &operator=(const Session &) = delete;
+
+    // 仅这两个入口可与 handle 并发。编号对应调用方的 task，过期信号不会取消新请求。
+    void stop(int task);
+    // task/progress {task,detail?}。找盘返回计数，搜索消费上一份快照并预约下一份。
+    // detail 为胜率格号或效率招法下标，-1 省略胜率明细或取效率推荐招。终态始终完整。
+    std::string progress(int task, int detail) const;
+
+    // 原生文件与 Worker 直接传递 W64 的 357314 个 float32，成功后会话独占副本。
+    bool loadModel(int rows, int cols, span<const float> weights);
+
+    // 长任务可传正整数 task。task/stop 与 task/progress 由原生传输层直接处理。
+    // 中止首层或复盘时返回 {cancelled:true}，可原样重试；中止续搜时返回可恢复的当前快照。
+    // 找盘 advance 省略 attemptBudget 时持续到命中或停止。
+    // HTTP POST 与 Worker 消息共用 path 和 UTF-8 JSON 对象。以下路径统一加 /api/ 前缀。
+    // 成功 {ok:true,data:输出}，失败 {ok:false,error:Error 枚举名}。空输入或输出为 {}。
+    // 每次 advance 仅推进给定额度，返回后由调用方决定继续或停止。stop 释放任务并保留已发布快照。
+    //
+    // 通用字段
+    //   Spec = {rows,cols,mines}，各边 1..100，格号从 0 行优先。seed 为高位在前的 32 位十六进制串。
+    //   Ratio = {numerator,denominator}。超出 JS 安全范围的计数和预算统一用十进制串。
+    //   Action = {kind:open|chord|flag|unflag,cell}；Move = {kind:open|chord,cell,addFlags,removeFlags}，
+    //   掩码位序同 Topology。flags、requested、opening 均为互异格号数组。
+    //   Board = {rows,cols,mines,cells,flags,opens}，cells 为行优先字符串，字符 ?012345678MSG。分析中默认全部旗已使用。
+    //   G 是指定分析的隐藏格，M/S 为强制雷/安全。Layout = {rows,cols,mines,layout}，layout 为行优先 01 串。
+    //   Replay = {rows,cols,mines,source,actions,cursor}，source 为 {seed,firstCell} 或 {layout}，
+    //   未布雷 firstCell 为 null。actions 为 Action 数组，cursor 为已执行的原始操作数。
+    //   Play = {board:Board,state:Running|Won|Lost,generated,cursor,length,clicks,actions:Action[]}，length 与 actions 均包含未来操作，按原始顺序记录 {kind,cell}。
+    //
+    // 种子局布雷后附 seed，终局附 layout,threeBV,solvedThreeBV，Lost 另附 exploded 格号。
+    // session/info {} -> {version,buildTime,templateCount,maxThreads,modelLoaded,modelRows,modelCols,shapeAlgo}。
+    // 未加载模型时行列为 0。WASM 线程上限为 1。
+    // Play
+    // play/probability {} 仅用于进行中的对局，返回 {totalWays,mineProbability}，已揭格为 null。
+    // play/new、play/action、play/seek、play/eff/accept、editor/play 可传 probability 布尔值，默认关闭。
+    // 开启时进行中的至多 1024 格对局随 Play 返回 probability；更大盘面单独请求。
+    // 找盘采纳后 cursor 为零时附 opening 最大零区格号，普通开局和分享码不保存。
+    //   play/new {rows,cols,mines,seed?} -> Play，标准难度也传 Spec。省略种子时由会话生成。
+    //   play/action Action 或 {kind:playUntilNoSafe} -> Play，自动操作逐次记入原始流。
+    //   play/seek {cursor} -> Play，向后逐次 Game::undo，向前重放。保留已生成雷图和失败前历史；
+    //   拖动不截断，只有新有效操作覆盖未来。play/analysis {} -> Board，play/editor {} -> Layout（未布雷时按当前规格独立随机布雷，保留原局）。
+    //   短边超过 16 格时，终局 zini 与找盘命中的 dom 均返回 -1，表示未计算精确最少击数。
+    //   play/result {} -> {zini}，仅终局可查询。
+    //   play/reviewer {} -> {length,rows,cols,mines}（须终局，载入复盘并定位到起点）。
+    //   play/eff/start {rows,cols,mines,seed,target:Ratio,extraClicks} -> Progress，续搜时以 nextSeed 启动。
+    //   play/eff/advance {attemptBudget}、play/eff/progress {}、play/eff/stop {} -> Progress。
+    //   Progress = {status:Searching|Found|Stopped,attempts,domCalls,nextSeed}，命中另带 {seed,opening,board:Layout,threeBV,dom}。
+    //   每次拒绝后通过 EffBoardGen 回调检查本批额度。play/eff/accept {} -> Play，采用命中雷图。
+    //
+    // Analysis
+    //   analysis/set Board -> Board，analysis/edit {changes?:[{cell,value}],flags?,opens?} -> Board。
+    //   仅实旗或 opens 改变时保留概率与胜率缓存，仅失效 ThrP。观测改变时结束旧搜索。
+    //   analysis/probability {} -> {totalWays,mineProbability}，概率数组按格号排列，已揭格为 null。
+    // 无解时附 checkError:None|BasicConflict|MineCountConflict|ComponentConflict。
+    //   settings {shapeAlgo:auto|autoSA} -> {templateCount}
+    //   analysis/cell {cell,risk?:{prefix,eventLimit}} -> {cell,mineProbability,outcomes,risk?:{body,compensation,restrictions}}，未揭格的 outcomes 对应数字 0..8 和爆炸。
+    //   analysis/winrate/start {config:WinConfig,requested?}、analysis/winrate/advance {nodeBudget}、
+    //   analysis/winrate/stop {} -> WinResult。analysis/thrp/start {config:ThrConfig,requested?}、
+    //   analysis/thrp/advance {queryBudget}、analysis/thrp/stop {} -> ThrResult。
+    //   省略 requested 时取 G 格，无 G 或显式 [] 时自动选招。指定 ThrP 格同时匹配单开格和双击中心。
+    //   WinConfig = {exact?:{layoutLimit,threads,rootMode,cacheMemoryLimit},
+    //     anytime?:{rootWidth,secondWidth,deeperWidth,templatePrefix,risk?:{coarsePrefix,eventLimit},recommendationBudget?}}。
+    //   ThrConfig = {exact?:{scoring:ThrP|Eff|Ceff,minThrP:Ratio,individualLimit,jointLimit,jointMemoryBytes,queryLimit},
+    //     fallback:None|JavaSafeEff|Network,winRate?:WinConfig}，JavaSafeEff 使用 winRate，Network 使用会话模型。
+    //   两种搜索输出均含 {engine,searching,moves,recommended}，recommended 为 moves 下标数组，无推荐为 []。
+    //   WinResult.engine = None|Safe|LowRisk|Anytime|BruteForce，moves 每项含 cell；LowRisk 附 safety，
+    //   BruteForce 附 wins 和顶层 layouts,nodes；Anytime 附 value,depth,outcomes:[{digit,value}],
+    //   history:[{depth,value}] 和顶层 completion,reason,nodes,completedDepth。
+    //   ThrResult.engine = None|MoveProof|BruteForce|JavaSafeEff|Network，moves 每项含 move:Move。
+    //   MoveProof 返回顶层 kind，JavaSafeEff 返回顶层 source，Network 每招附 score,safe。
+    //   BruteForce 顶层含 completion,totalLayouts,eligibleLayouts,queries,rootDomCalls，每招附
+    //   score,completed,won,reachedUpperBound,distribution:[{ratio:Ratio,won,discarded,unsearched}]，
+    //   won 数组下标为额外击数，零击比值为 1/0。零达标与尚无完整批次通过 eligibleLayouts 和 completion 区分。
+    //
+    // Board Editor
+    //   editor/inspect {board:Layout,showDom:bool,budget?} -> {numbers,threeBV}，numbers 行优先，雷为 9。
+    //   showDom 为 false 时跳过 DOM；为 true 时调用 Dom::plan 并附 {clicks,moves:Move[]}。
+    //   budget 为总击数上限，省略或 -1 不限，超限 clicks=-1 且 moves=[]。全雷图仅供编辑。
+    //   editor/play {} -> Play，从当前自摆雷图开局。editor/analysis {} -> Board，全隐藏，实旗和计击清零。
+    //
+    // Reviewer
+    //   旧回放 legacy:true 可包含 playUntilNoSafe 和 idle，返回 ends 对应每个原始决策结束后的帧下标。
+    //   reviewer/load Replay | {fragment} -> {length,rows,cols,mines}，length 为决策手数。reviewer/frame {index} -> {board:Board,clicks,move?}，
+    // 0..length 为决策前帧，length 为末帧，浏览独立于评分进度。reviewer/next {mode:Efficiency|WinRate,config}
+    //   -> {done,first,decision,board,clicks,endClicks,move,grade,loss?,candidates:[{move,score?}],engine}，结束时仅 {done:true}。
+    //   config 分别为 ThrConfig 或 WinConfig。每次 Review::next 和 analyze 只处理一手，停止请求即可取消。
+    //   效率附 proved,island:{kind,before?,spent?,after?}，胜率附 hasSafe,playedSafe。
+    //   reviewer/analysis {index} -> Board，复制当前帧决策前的可见局面、实旗和 opens。
+    //
+    // 分享与模型
+    //   url/encode {mode:Play|Analysis|Editor|Reviewer} -> {fragment}，取对应当前状态，分别为 #p、#a、#e。
+    //   url/decode {fragment} -> {mode,state}，校验成功再恢复对应模式，state 分别为 Play、Board、Layout。
+    //   model/load {rows,cols,weights} -> {rows,cols}，weights 为 357314 个有限 W64 浮点数，失败保留旧模型。
+    std::string handle(const std::string &path, const std::string &jsonBody);
 
   private:
-    enum class SearchAction { Pause = 1, Resume = 2 };
-    struct FormField;
-    struct SplitJob;
-    std::unique_ptr<SplitJob> splitJob_, replayJob_;
-    std::string splitBoard(const std::vector<FormField> &fields, U128 seed, double threshold);
-    struct Analysis;
-    struct SearchTask;
-    struct Workspace;
-    Workspace &getWorkspace();
-#ifdef __EMSCRIPTEN__
-    // 浏览器轮询时分批推进搜索并返回进度。暂停或搜完时返回现有进度。
-    std::string advanceSearch();
-#endif
-
-    // 解码 application/x-www-form-urlencoded 请求正文，按出现顺序保留字段。
-    std::vector<FormField> parseForm(const std::string &requestBody) const;
-    // 返回第一个同名字段解码后的文本。缺少该字段时返回空串。
-    std::string formFieldText(const std::vector<FormField> &fields, const std::string &fieldName) const;
-    // 整段文本须是 int 范围内的十进制整数。返回 true 后才使用 number。
-    bool parseInteger(const std::string &decimalText, int &number) const;
-    // 读取恰好 32 个十六进制字符，高 64 位在前。返回 true 后才使用 seed。
-    bool parseSeed(const std::string &hexText, U128 &seed) const;
-
-    // 创建原生会话时生成一次。令牌随首页发给浏览器，用于核对 API 请求头 X-Mss-Token。
-    std::string generateSessionToken() const;
-    // 从上到下、每行从左到右生成 cells 字段的内容。0 至 8 是已揭数字，
-    // M 是已知雷，S 是已知安全，? 是未揭开的格子。
-    std::string encodeBoardCells(const probability::ObservedBoard::Result &board) const;
-    // 加上双引号，并转义文本中的引号、反斜杠和控制字符，返回可放入 JSON 的字符串值。
-    std::string quoteJsonString(const std::string &text) const;
-    // 将已算出的可行摆法数按科学计数法格式化为 JSON 字符串，小数点后保留 6 位。
-    std::string candidateCountJson(long double layoutCount) const;
-    // 向调用方的响应 JSON 流写入带引号的种子字符串，共 32 个十六进制字符，高 64 位在前。字段名由调用方写。
-    void writeSeedJson(std::ostream &responseJson, U128 seed) const;
-    // 向响应 JSON 流写入带引号的实际雷位，按行排列，0 表示安全，1 表示雷。字段名由调用方写。
-    void writeMinefieldJson(std::ostream &responseJson, const Grid<char> &layout) const;
-    // 向响应 JSON 对象追加 probabilities 字段，数组按行排列，每格一个雷率。
-    void writeProbabilitiesJson(std::ostream &responseJson, const Position::State &position, const probability::Probability::BoxResult &boxes, const probability::Probability::Pool &probabilities) const;
-    // 生成搜索进度 JSON，写到 moves 数组结束。发布时再补 paused 字段和最后的右花括号。
-    std::string searchUpdateJsonPrefix(const SearchTask &task) const;
-    // 向该招法的 JSON 对象追加各数字结局的估值（branches）和各搜索深度的估值（history）。
-    void writeMoveDetailsJson(std::ostream &responseJson, const WinRate::Result &result, int moveIndex) const;
-
-    // 读取概率求解器的计算顺序。algo 字段接受 auto 或 autoSA。
-    bool parsePositionConfig(const std::vector<FormField> &fields, Position::Config &config);
-    // 读取从模板目录开头取多少个模板，以及启用长期风险时计入多少个事件。失败时把错误 JSON 写入 response。
-    bool parseRisk(const std::vector<FormField> &fields, int &prefix, int &eventLimit, std::string &response);
-    // 从表单读取暴力接管、Anytime 和 50-50 设置。失败时把错误 JSON 写入 response。
-    bool parseConfig(const std::vector<FormField> &fields, Config &config, std::string &response);
-    // 读取行数、列数和总雷数，区分整数格式错误和数值超范围。
-    Error parseBoardParameters(const std::vector<FormField> &fields, int &rows, int &cols, int &mines) const;
-    // 输出校验后的尺寸、总雷数和格子字符。失败时把错误 JSON 写入 response。
-    bool parseBoard(const std::vector<FormField> &fields, int &rows, int &cols, int &mines, std::string &cells, std::string &response);
-    bool parseCandidates(const std::vector<FormField> &fields, const std::string &cells, vector<int> &candidates) const;
-    // 用已校验的盘面字符构造已知盘面。? 和 G 都表示未揭开的格子，搜索目标由搜索入口另行读取。
-    probability::ObservedBoard::Result decodeBoardCells(int rows, int cols, int mines, const std::string &encodedCells) const;
-    // 为表单中的固定盘面创建带编号的分析，并检查是否存在可行摆法。失败时把错误 JSON 写入 response。
-    bool createAnalysis(const std::vector<FormField> &fields, std::unique_ptr<Analysis> &analysis, std::string &response, bool reuseThrP = false);
-
-    // 分析新盘面，或用 analysisId 查本会话最近一次分析。返回摆法数和请求的雷率、分组或格子详情。
-    std::string analyze(const std::vector<FormField> &fields);
-    // 从种子生成首点安全的盘面。返回实际雷位、本局采用的种子和下次生成用的种子。
-    std::string generateBoard(const std::vector<FormField> &fields);
-    // 每次请求筛一批 Eff Board。返回筛选盘数和下批用的种子，命中时附上实际雷位和开局格子。
-    std::string generateEffBoard(const std::vector<FormField> &fields);
-    // 用本局实际雷位继续自动开确定安全格，直到没有确定安全格或对局结束。返回更新后的盘面。
-    std::string playUntilNoSafe(const std::vector<FormField> &fields);
-    // 校验实际雷位的字符和雷数，按盘面顺序写入 grid。
-    Error decodeMinefield(const std::string &mines, int rows, int cols, int totalMines, Grid<char> &grid) const;
-    // 返回已知整盘雷位时的最少点击数。超过 DOM 支持的格数时返回 null。
-    std::string zini(const std::vector<FormField> &fields);
-    // 按 action 暂停或继续当前搜索。暂停时保留搜索进度。
-    std::string controlSearch(const std::vector<FormField> &fields);
-
-    // 普通分析由请求串行访问，前端引用最近一次普通分析的 id。
-    std::unique_ptr<Analysis> analysis_;
-    std::unique_ptr<Analysis> thrpAnalysis_; // ThrP 先算的盘面，随后可由同盘的普通分析接管。
-    thrp::Network::Weights networkWeights_;
-    std::string readNetworkWeights() const;
-    int nextAnalysis_;
-    bool stopped_;
-    std::string token_;
-    const Config config_;
-    bool searchRunning_;
-#ifdef __EMSCRIPTEN__
-    std::unique_ptr<SearchTask> searchTask_;
-#else
-    // 后台任务独占自己的 Analysis；线程先销毁，发布缓存与互斥锁后销毁。
-    mutable std::mutex searchMutex_;
-    std::condition_variable_any searchWake_;
-    std::string searchUpdate_;
-    std::jthread searchWorker_;
-#endif
+    struct State;
+    State *state; // 会话独占，随会话构造和销毁。
 };
 
-} // 命名空间 mss::UI
+} // 命名空间 mss::ui

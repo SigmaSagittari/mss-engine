@@ -8,12 +8,12 @@
 namespace mss {
 
 // 池：vector<T> 负责存储，池按尾部切片分配；切片只记下标，池扩容后仍然有效。
-// 只能在尾部增删切片，否则会破坏后续切片的存储区。
+// 切片只从尾部追加和回收。
 template <typename T> struct vectorPool {
     // 池内切片，必须配合同一个池读取。
     struct vector {
-        std::size_t offset;
-        std::size_t count;
+        mss::size_t offset;
+        mss::size_t count;
     };
 
   private:
@@ -27,7 +27,7 @@ template <typename T> struct vectorPool {
         Span &operator=(const Span &) = delete;
 
         // index 必须在切片范围内。
-        std::iter_reference_t<Iterator> operator[](std::size_t index) const { return first[index]; }
+        std::iter_reference_t<Iterator> operator[](mss::size_t index) const { return first[index]; }
         Iterator begin() const { return first; }
         Iterator end() const { return last; }
     };
@@ -52,7 +52,7 @@ template <typename T> struct vectorPool {
     }
 
     // 在池尾开一个空切片。
-    vector push_back() { return {data.size, 0}; }
+    vector push_back() const { return {data.size, 0}; }
 
     // 向尾部切片追加一个元素。
     void push_back(vector &part, T value) {

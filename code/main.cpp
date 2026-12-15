@@ -1,6 +1,5 @@
 #include "ui/ui.h"
 
 int main() {
-    mss::UI::run(true);
-    return 0;
+    mss::ui::Ui().run(true);
 }

@@ -40,7 +40,7 @@ MSS_NOINLINE Observe::Workspace &Observe::getWorkspace() {
 
 // 两个多项式卷积到调用方缓冲区；输出不与输入重叠。
 void Observe::multiplyPoly(const vector<long double> &left, const Poly &right, vector<long double> &output) {
-    output.resize(0);
+    output.clear();
     if (left.size == 0 || right.size() == 0)
         return;
     const int size = (int)left.size + right.size() - 1;
@@ -52,19 +52,12 @@ void Observe::multiplyPoly(const vector<long double> &left, const Poly &right, v
             output[i + j] += left[i] * rightData[j];
 }
 
-// 交换两个系数数组的存储，避免整份复制。
-void Observe::swapValues(vector<long double> &left, vector<long double> &right) {
-    std::swap(left.data, right.data);
-    std::swap(left.size, right.size);
-    std::swap(left.capacity, right.capacity);
-}
-
 void Observe::observe(const ObservedBoard::Result &board, const Basic::Result &basic, const Structure::Result &structure,
                       const Probability::BoxResult &boxes, long double totalWays, const Probability::Pool &probabilities,
                       const ShapeSolver::Config &config, ObservedBoard::CellId cell, Result &result) {
     Workspace &workspace = getWorkspace();
     const Structure::Pool &pool = probabilities.distributions.shapes;
-    ShapeSolver::DistributionPool &distributions = probabilities.distributions;
+    const ShapeSolver::DistributionPool &distributions = probabilities.distributions;
     Workspace::Components &components = workspace.components;
     Workspace::Convolution &convolution = workspace.convolution;
     Workspace::Rest &rest = workspace.rest;
@@ -74,7 +67,7 @@ void Observe::observe(const ObservedBoard::Result &board, const Basic::Result &b
     const Basic::Mark mark = basic.marks[row][col];
     const int totalMines = board.totalMines - basic.mineSum;
     result = Result();
-    result.probability[9] = Probability().mineProbability(boxes, probabilities, cell, board, basic, structure);
+    result.probability[9] = Probability().mineProbability(boxes, probabilities, cell, basic, structure);
     if (mark == Basic::Mark::F)
         return;
 
@@ -86,7 +79,7 @@ void Observe::observe(const ObservedBoard::Result &board, const Basic::Result &b
 
     int fixedMines = 0;
     int tNeighbors = 0;
-    components.captured.resize(0);
+    components.captured.clear();
     components.seen.resize(componentCount);
     std::fill(components.seen.data, components.seen.data + componentCount, 0);
     // 固定雷只平移数字下标；只捕获邻接组件，所有 T 邻格稍后按组合数合并。
@@ -187,17 +180,17 @@ void Observe::observe(const ObservedBoard::Result &board, const Basic::Result &b
         if (components.seen.data[component])
             continue;
         const Structure::Instance &instance = pool.instances.list.data[structure.instanceIds.data[component]];
-        const ShapeSolver::DistributionId id = ShapeSolver().analyze(instance, config, distributions);
+        const ShapeSolver::DistributionId id = *distributions.byShape.find(instance.shape);
         const ShapeSolver::Distribution &distribution = distributions.list.data[id];
         const Poly right{distribution.start, span<const long double>(distributions.values.data.data + distribution.ways.offset, (int)distribution.ways.count)};
         const int nextStart = restStart + distribution.start;
         multiplyPoly(rest.coefficients, right, rest.scratch);
-        swapValues(rest.coefficients, rest.scratch);
+        rest.coefficients.swap(rest.scratch);
         restStart = nextStart;
     }
 
     if (rest.coefficients.size == 0) {
-        rest.ways.resize(0);
+        rest.ways.clear();
     } else {
         rest.ways.resize(std::min(totalMines + 1, restStart + tPool + (int)rest.coefficients.size));
         std::fill(rest.ways.data, rest.ways.data + rest.ways.size, 0.0L);

@@ -30,10 +30,9 @@ struct RootDecisions {
         bitMask<4> revealed, flags;
         board.cells.fill(Cell::Hidden);
         for (int cell = 0; cell < 256; ++cell) {
-            const int row = cell / 16, col = cell % 16;
-            if (decision.input.planes[10][row][col]) flags.set(cell);
+            if (decision.input.boardFeatures[10 * 256 + cell]) flags.set(cell);
             for (int digit = 0; digit <= 8; ++digit) {
-                if (!decision.input.planes[digit][row][col]) continue;
+                if (!decision.input.boardFeatures[digit * 256 + cell]) continue;
                 revealed.set(cell);
                 board.cells[0][cell] = (Cell)digit;
                 break;

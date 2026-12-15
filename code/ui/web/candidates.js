@@ -1,145 +1,116 @@
-const candidateList = byId("candidate-list");
-const candidateRows = byId("candidate-rows");
-// 用户指定的筛选、选中与悬停跨搜索更新按招法匹配，显示内容只引用本次结果。
-const candidateSelection = { cell: -1, chosen: null, hovered: null };
-let candidateView;
+import {byId, textElement, updateText} from "./view.js";
+import {tr} from "./i18n.js";
+import {cellCoordinate, neighbors, drawViewport} from "./board.js";
+import {formatPercent, formatWeightedScore, distribution} from "./results.js";
 
-function candidateKey(entry) {
-    if (!entry.move) return `w/${entry.cell}`;
-    const { kind, cell, addFlags, removeFlags } = entry.move;
-    return `${kind}/${cell}/${addFlags.join(",")}/${removeFlags.join(",")}`;
-}
+const rows = byId("candidate-rows");
+let chosen, hovered, filter, entries = [], board, result;
 
-function resetCandidateSelection() {
-    candidateSelection.cell = -1;
-    candidateSelection.chosen = null;
-    candidateSelection.hovered = null;
-}
-
-function clearCandidateFilter() {
-    selectedCell = -1;
-    resetCandidateSelection();
-}
-
-function filterCandidatesAt(cell) {
-    if (!activeState().candidates?.has(cell) || !candidateView.all.some(entry => (entry.move ?? entry).cell === cell)) return;
-    resetCandidateSelection();
-    candidateSelection.cell = cell;
-}
-
-function previewMove() {
-    const entry = candidateView.byKey.get(candidateSelection.hovered) ?? candidateView.selected;
-    return entry?.move ?? entry;
-}
-
-function addPreviewCells(cells, move) {
-    if (!move) return;
-    cells.add(move.cell);
-    for (const cell of move.addFlags ?? []) cells.add(cell);
-    for (const cell of move.removeFlags ?? []) cells.add(cell);
-}
-
-function hoverCandidate(key) {
-    if (candidateSelection.hovered === key) return;
-    candidateSelection.hovered = key;
-    const previous = candidateView.preview;
-    candidateView.preview = previewMove();
-    if (candidateView.preview === previous) return;
-    const cells = new Set();
-    addPreviewCells(cells, previous);
-    addPreviewCells(cells, candidateView.preview);
-    redrawCells(cells);
-}
-
-function candidateMoveLabel(entry, state) {
-    const move = entry.move ?? entry;
+export function moveLabel(move, state) {
     const cell = cellCoordinate(move.cell, state);
-    if (move.kind === ThrPAction.Chord) {
-        const flags = [...move.addFlags, ...move.removeFlags].map(cell => cellCoordinate(cell, state));
-        return flags.length ? `R-${flags.join("-")}/C-${cell}` : `C-${cell}`;
-    }
-    return `${move.kind === ThrPAction.Unflag ? "R" : "L"}-${cell}`;
+    if (move.kind !== "chord") return "L-" + cell;
+    const flags = neighbors(move.cell,state).filter((_,i) => (move.addFlags | move.removeFlags) & (1 << i));
+    return flags.map(id => "R-" + cellCoordinate(id,state) + "/").join("") + "C-" + cell;
 }
 
-function prepareCandidates(state) {
-    const recommended = search.result?.recommended;
-    const reviewing = mode === "reviewer";
-    const all = reviewing ? state.moves ?? [] : thrpResult?.moves ?? [...search.moves.values()].sort((a, b) =>
-        a.value === b.value ? (b.cell === recommended) - (a.cell === recommended) : (b.value ?? -Infinity) - (a.value ?? -Infinity));
-    const network = reviewing || thrpResult?.engine === ThrPEngine.NN;
-    const incomplete = entry => !network && thrpResult?.status === ThrPStatus.QueryLimit && entry.completedLayouts < thrpResult.rootEligible;
-    const openMoves = new Map();
-    for (const entry of all) {
-        if (entry.move?.kind === ThrPAction.Open && entry.score !== null && !incomplete(entry))
-            openMoves.set(entry.move.cell, entry);
-    }
-
-    const cell = candidateSelection.cell;
-    let entries = cell < 0 ? all : all.filter(entry => (entry.move ?? entry).cell === cell);
-    if (cell >= 0 && !entries.length) {
-        clearCandidateFilter();
-        entries = all;
-    }
-    const byKey = new Map();
-    for (const entry of entries) {
-        const key = candidateKey(entry);
-        if (!byKey.has(key)) byKey.set(key, entry);
-    }
-    let selected = byKey.get(candidateSelection.chosen);
-    if (!selected && !reviewing) selected = entries[0];
-    if (!selected && reviewing && state.move) selected = byKey.get(candidateKey(state)) ?? state;
-    candidateView = { all, entries, byKey, selected, openMoves, network, reviewing, incomplete };
-    candidateView.preview = previewMove();
-}
-
-function renderCandidateList(state) {
-    const { entries, selected, reviewing, network, incomplete } = candidateView;
-    const engine = search.result?.engine;
-    const safe = !thrpResult && engine === SearchEngine.Safe;
-    candidateList.hidden = !entries.length;
-    candidateRows.classList.toggle("winrate", !reviewing && !thrpResult && !safe);
-    setLocalizedText(candidateRows.firstElementChild.firstElementChild, network ? "networkScore" : "score");
-    // 只在写入前读一次选区，避免逐格读写交替触发布局。
-    const selection = getSelection();
-    const anchor = selection?.anchorNode, focus = selection?.focusNode;
-    const scoreFormat = network ? new Intl.NumberFormat(locale, { maximumFractionDigits: 4 }) : null;
-    // 表头占共用网格的第一个子元素，候选行从第二个开始。
-    entries.forEach((entry, index) => {
-        const row = candidateRows.children[index + 1] ?? candidateRows.appendChild(document.createElement("button"));
-        const key = candidateKey(entry), pressed = String(entry === selected);
-        if (row.type !== "button") row.type = "button";
-        if (row.dataset.moveKey !== key) row.dataset.moveKey = key;
-        if (row.getAttribute("aria-pressed") !== pressed) row.setAttribute("aria-pressed", pressed);
-        const label = candidateMoveLabel(entry, state);
-        let score, depth;
-        if (entry.move) {
-            if (network) score = entry.score === null ? "—" : scoreFormat.format(entry.score);
-            else score = incomplete(entry) ? tr("thrpMoveIncomplete") : formatWeightedScore(entry.score);
+function normalize(m, index) {
+    const move = m.move ?? {cell:m.cell,kind:"open"};
+    const mask = bits => bits ? neighbors(move.cell,board).filter((_,i) => bits & (1 << i)) : [];
+    const preview = {...move,addFlags:mask(move.addFlags),removeFlags:mask(move.removeFlags)};
+    const key = moveLabel(move,board);
+    const value = m.score ?? m.value ?? m.safety ?? (m.wins != null ? m.wins / result.layouts : null);
+    let title = "—", text = "", detail = "";
+    if (value != null) {
+        if (result.win) {
+            title = formatPercent(value);
+            text = (value * 100).toFixed(1) + "%";
+            detail = m.depth != null ? tr("moveDepth",m.depth) : result.engine === "BruteForce" ? tr("exact") : "";
+        } else if (result.engine === "Network") {
+            title = value.toFixed(5);
+            text = value.toFixed(1);
         } else {
-            if (!safe) depth = engine === SearchEngine.Anytime ? tr("moveDepth", entry.depth) : tr(detailLabels[engine][0]);
-            score = entry.value === null ? "—" : formatPercent(entry.value);
+            title = formatWeightedScore(value);
+            text = formatWeightedScore(value,true);
+            if (m.reachedUpperBound) detail = tr("exact");
         }
-        const fields = depth ? [score, label, depth] : [score, label];
-        fields.forEach((text, column) => {
-            const part = row.children[column] ?? row.appendChild(document.createElement("span"));
-            if (part.firstChild === anchor || part.firstChild === focus) updateText(part, text);
-            else if (part.textContent !== text) part.textContent = text;
-        });
-        while (row.childElementCount > fields.length) row.lastElementChild.remove();
-    });
-    while (candidateRows.children.length > entries.length + 1) candidateRows.lastElementChild.remove();
+    } else if (result.engine === "Safe") title = tr("guaranteedSafe");
+    return {move,preview,key,index,value,title,text,detail,raw:m};
 }
 
-candidateRows.addEventListener("pointerover", event => {
-    hoverCandidate(event.target.closest("button[data-move-key]")?.dataset.moveKey ?? null);
-});
-candidateRows.addEventListener("pointerleave", () => hoverCandidate(null));
-candidateRows.addEventListener("click", event => {
-    const row = event.target.closest("button[data-move-key]");
-    const selection = getSelection();
-    if (!row || (event.detail && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(row))) return;
-    selectedCell = -1;
-    candidateSelection.chosen = row.dataset.moveKey;
-    render();
-    updateDetailSelection();
-});
+export function activeMove() {
+    const key = hovered ?? chosen;
+    return key ? entries.find(e => e.key === key)?.index ?? -1 : -1;
+}
+
+function paintPreview() {
+    if (!board) return;
+    const index = activeMove();
+    const item = entries.find(e => e.index === index) ??
+        entries.find(e => e.index === result?.recommended[0]);
+    board.preview = item?.preview;
+    board.best = result?.engine === "Safe" && !chosen && !hovered ? new Set(entries.map(e=>e.move.cell)) : null;
+    const details = byId("thrp-result-details");
+    if (item?.raw.distribution) {
+        details.hidden = false;
+        distribution(result,item.raw,result.minimum);
+    } else if (!result?.searching || !item) details.hidden = true;
+    drawViewport(true);
+}
+
+function list() {
+    const visible = filter == null ? entries : entries.filter(e => e.move.cell === filter ||
+        e.preview.addFlags.includes(filter) || e.preview.removeFlags.includes(filter));
+    byId("candidate-list").hidden = !visible.length;
+    rows.classList.toggle("winrate",!!result?.win);
+    const heading = rows.firstElementChild.firstElementChild;
+    updateText(heading,tr(result?.engine === "LowRisk" ? "safeChance" : result?.engine === "Network" ? "networkScore" : "score"));
+    // 一批候选只读取一次选区，避免逐行更新时反复触发布局。
+    const {anchorNode,focusNode} = getSelection();
+    function write(element,text) {
+        if (element.contains(anchorNode) || element.contains(focusNode)) updateText(element,text);
+        else if (element.textContent !== text) element.textContent = text;
+    }
+    visible.forEach((item, i) => {
+        let button = rows.children[i+1];
+        if (!button) {
+            button = document.createElement("button");
+            button.append(textElement("span",""),textElement("span",""),textElement("span",""));
+            rows.append(button);
+        }
+        button.dataset.key = item.key;
+        button.setAttribute("aria-pressed",String(chosen === item.key));
+        write(button.children[0],item.title);
+        write(button.children[1],item.key);
+        button.children[2].hidden = !result.win;
+        write(button.children[2],item.detail);
+    });
+    while (rows.children.length > visible.length+1) rows.lastChild.remove();
+}
+
+export function filterAt(cell) {
+    filter = filter === cell ? null : cell;
+    chosen = hovered = null;
+    list();
+    paintPreview();
+}
+export function resetSelection() { chosen = hovered = filter = null; }
+export function candidates(state, data) {
+    board = state;
+    result = data;
+    entries = data ? data.moves.map(normalize).sort((a,b) => b.value - a.value) : [];
+    if (state) state.scores = new Map(entries.filter(e=>e.move.kind==="open" && e.text).map(e=>[e.move.cell,e]));
+    list();
+    paintPreview();
+}
+rows.onmouseover = event => {
+    const key = event.target.closest("button")?.dataset.key;
+    if (key !== hovered) { hovered = key; paintPreview(); }
+};
+rows.onmouseleave = () => { hovered = null; paintPreview(); };
+rows.onclick = event => {
+    const key = event.target.closest("button")?.dataset.key;
+    if (!key) return;
+    chosen = chosen === key ? null : key;
+    list();
+    paintPreview();
+};

@@ -13,7 +13,7 @@ template <typename T> class Grid {
     template <int Cols> class FixedView {
       public:
         FixedView(const Grid &grid) : data_(grid.cells_.data) {}
-        const T *operator[](std::size_t row) const { return data_ + row * Cols; }
+        const T *operator[](int row) const { return data_ + (mss::size_t)row * Cols; }
 
       private:
         const T *data_;
@@ -27,13 +27,13 @@ template <typename T> class Grid {
     void resize(int rows, int cols, const T &value) {
         rows_ = rows;
         cols_ = cols;
-        cells_.resize((std::size_t)rows * cols);
+        cells_.resize((mss::size_t)rows * cols);
         fill(value);
     }
 
     // 不改变尺寸，只覆盖现有元素。
     void fill(const T &value) {
-        for (std::size_t i = 0; i < cells_.size; ++i) cells_.data[i] = value;
+        for (mss::size_t i = 0; i < cells_.size; ++i) cells_.data[i] = value;
     }
 
     int rows() const { return rows_; }
@@ -46,8 +46,8 @@ template <typename T> class Grid {
     }
 
     // row 必须在 [0, rows()) 内；返回该行连续存储区，本类不检查列越界。
-    T *operator[](int row) { return cells_.data + (std::size_t)row * cols_; }
-    const T *operator[](int row) const { return cells_.data + (std::size_t)row * cols_; }
+    T *operator[](int row) { return cells_.data + (mss::size_t)row * cols_; }
+    const T *operator[](int row) const { return cells_.data + (mss::size_t)row * cols_; }
 
   private:
     int rows_;

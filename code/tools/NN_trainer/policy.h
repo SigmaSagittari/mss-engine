@@ -7,7 +7,7 @@
 
 namespace mss::nn_trainer {
 
-// C++ 部署侧的单网。自持 FP16 分头 ONNX 路径，配套的 .pt 由 Python 训练入口单独接收。
+// C++ 部署侧的单网。单网可传 CPU 的 w64.f32 或 GPU 的分头 ONNX 路径，配套的 .pt 由 Python 训练入口单独接收。
 // 使用 Trainer 和 Distiller 导出的 SplitNoJava 张量契约。
 // image 为 20 个 16×16 平面，scalars 为每招 9 个标量，board 和 cell 为每招的批内盘号和盘内格号。
 // opens 和 chords 是候选下标，add 和 reveal 是双击掩码。两路输出依次为 open_logits 和 chord_logits。

@@ -50,10 +50,8 @@ span<const Structure::BoxId> ShapeSolverGraphStep::neighbors(const vector<int> &
     return span<const Structure::BoxId>(adjacent.data + begin, end - begin);
 }
 
-std::pair<int, int> ShapeSolverGraphStep::orderScore(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, const vector<Structure::BoxId> &order) {
-    Workspace &workspace = getWorkspace();
-    vector<int> &remaining = workspace.order.score.remaining;
-    vector<char> &selected = workspace.order.score.selected;
+std::pair<int, int> ShapeSolverGraphStep::orderScore(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, const vector<Structure::BoxId> &order,
+                                   vector<int> &remaining, vector<char> &selected) {
     const int boxCount = order.size;
     remaining.resize(boxCount);
     selected.resize(boxCount);
@@ -68,12 +66,11 @@ std::pair<int, int> ShapeSolverGraphStep::orderScore(const vector<int> &offsets,
         if (remaining.data[box] != 0)
             ++frontier;
         const span<const Structure::BoxId> adjacent = neighbors(offsets, adjacentBoxes, box);
-        for (int i = 0; i < adjacent.size; ++i)
-            if (selected.data[adjacent[i]] && remaining.data[adjacent[i]] == 1)
-                --frontier;
-        selected.data[box] = 1;
-        for (int i = 0; i < adjacent.size; ++i)
-            remaining.data[adjacent[i]] -= 1;
+        for (Structure::BoxId neighbor : adjacent) {
+            --remaining[neighbor];
+            if (selected[neighbor] && remaining[neighbor] == 0) --frontier;
+        }
+        selected[box] = 1;
         peak = std::max(peak, frontier);
         area += frontier;
     }
@@ -87,7 +84,7 @@ Structure::BoxId ShapeSolverGraphStep::farthestBox(const vector<int> &offsets, c
     const int boxCount = (int)offsets.size - 1;
     distance.resize(boxCount);
     std::fill(distance.data, distance.data + boxCount, -1);
-    queue.resize(0);
+    queue.clear();
     distance.data[source] = 0;
     queue.push_back(source);
     Structure::BoxId farthest = source;
@@ -110,7 +107,7 @@ void ShapeSolverGraphStep::makeGreedyOrder(const vector<int> &offsets, const vec
     vector<int> &remaining = workspace.order.score.remaining;
     vector<char> &selected = workspace.order.score.selected;
     const int boxCount = (int)offsets.size - 1;
-    order.resize(0);
+    order.clear();
     remaining.resize(boxCount);
     selected.resize(boxCount);
     std::fill(selected.data, selected.data + boxCount, 0);
@@ -147,8 +144,10 @@ void ShapeSolverGraphStep::makeGreedyOrder(const vector<int> &offsets, const vec
 }
 
 void ShapeSolverGraphStep::makeWindow3Order(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, vector<Structure::BoxId> &order) {
+    Workspace::Order::Score &scoreBuffer = getWorkspace().order.score;
     const int boxCount = (int)order.size;
-    for (int start = 0; start < boxCount; start += 3) {
+    std::pair<int, int> bestScore = orderScore(offsets, adjacentBoxes, order, scoreBuffer.remaining, scoreBuffer.selected);
+    for (int start = 0; start + 1 < boxCount; start += 3) {
         const int length = std::min(3, boxCount - start);
         Structure::BoxId candidate[3];
         Structure::BoxId best[3];
@@ -156,23 +155,18 @@ void ShapeSolverGraphStep::makeWindow3Order(const vector<int> &offsets, const ve
             candidate[i] = order.data[start + i];
             best[i] = candidate[i];
         }
-        std::pair<int, int> bestScore = orderScore(offsets, adjacentBoxes, order);
         auto consider = [&]() {
+            if (std::equal(candidate, candidate + length, best)) return;
             for (int i = 0; i < length; ++i)
                 order.data[start + i] = candidate[i];
-            const std::pair<int, int> score = orderScore(offsets, adjacentBoxes, order);
+            const std::pair<int, int> score = orderScore(offsets, adjacentBoxes, order, scoreBuffer.remaining, scoreBuffer.selected);
             if (score < bestScore) {
                 bestScore = score;
                 for (int i = 0; i < length; ++i)
                     best[i] = candidate[i];
             }
         };
-        if (length == 1) {
-            consider();
-        } else if (length == 2) {
-            if (candidate[1] < candidate[0])
-                std::swap(candidate[0], candidate[1]);
-            consider();
+        if (length == 2) {
             std::swap(candidate[0], candidate[1]);
             consider();
         } else {
@@ -189,6 +183,7 @@ void ShapeSolverGraphStep::makeWindow3Order(const vector<int> &offsets, const ve
 // 从 seed 出发做模拟退火，最优顺序写入 best。
 void ShapeSolverGraphStep::makeSAOrder(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, const vector<Structure::BoxId> &seed, vector<Structure::BoxId> &best) {
     Workspace &workspace = getWorkspace();
+    Workspace::Order::Score &scoreBuffer = workspace.order.score;
     const int boxCount = seed.size;
     auto nextRandom = [](unsigned long long &state) {
         const unsigned long long value = splitmix64(state);
@@ -201,9 +196,7 @@ void ShapeSolverGraphStep::makeSAOrder(const vector<int> &offsets, const vector<
     vector<Structure::BoxId> &current = workspace.order.current;
     vector<Structure::BoxId> &candidate = workspace.order.candidate;
     best = seed;
-    current = seed;
-    candidate = seed;
-    std::pair<int, int> bestScore = orderScore(offsets, adjacentBoxes, best);
+    std::pair<int, int> bestScore = orderScore(offsets, adjacentBoxes, best, scoreBuffer.remaining, scoreBuffer.selected);
     const double cooling = std::pow(saEndTemperature / saStartTemperature, 1.0 / (saIterations - 1));
     for (int round = 0; round < saRounds; ++round) {
         unsigned long long state = 0x9e3779b97f4a7c15ULL + (unsigned long long)round * 0x6a09e667f3bcc909ULL;
@@ -213,14 +206,14 @@ void ShapeSolverGraphStep::makeSAOrder(const vector<int> &offsets, const vector<
             const int right = (int)(nextRandom(state) % (unsigned long long)boxCount);
             std::swap(current.data[left], current.data[right]);
         }
-        std::pair<int, int> currentScore = orderScore(offsets, adjacentBoxes, current);
+        std::pair<int, int> currentScore = orderScore(offsets, adjacentBoxes, current, scoreBuffer.remaining, scoreBuffer.selected);
         int currentEnergy = energy(currentScore);
         double temperature = saStartTemperature;
         for (int iteration = 0; iteration < saIterations; ++iteration) {
-            candidate = current;
             const int left = (int)(nextRandom(state) % (unsigned long long)boxCount);
             const int right = (int)(nextRandom(state) % (unsigned long long)boxCount);
             const bool swap = nextRandom(state) % 2 == 0;
+            candidate = current;
             if (swap) {
                 std::swap(candidate.data[left], candidate.data[right]);
             } else {
@@ -234,7 +227,7 @@ void ShapeSolverGraphStep::makeSAOrder(const vector<int> &offsets, const vector<
                 }
                 candidate.data[right] = value;
             }
-            const std::pair<int, int> candidateScore = orderScore(offsets, adjacentBoxes, candidate);
+            const std::pair<int, int> candidateScore = left == right ? currentScore : orderScore(offsets, adjacentBoxes, candidate, scoreBuffer.remaining, scoreBuffer.selected);
             const int candidateEnergy = energy(candidateScore);
             const int difference = currentEnergy - candidateEnergy;
             const bool accept = difference >= 0 || unitRandom(state) < std::exp(difference / temperature);
@@ -243,7 +236,7 @@ void ShapeSolverGraphStep::makeSAOrder(const vector<int> &offsets, const vector<
                 best = candidate;
             }
             if (accept) {
-                current = candidate;
+                current.swap(candidate);
                 currentScore = candidateScore;
                 currentEnergy = candidateEnergy;
             }
@@ -255,13 +248,14 @@ void ShapeSolverGraphStep::makeSAOrder(const vector<int> &offsets, const vector<
 void ShapeSolverGraphStep::makeAutoOrder(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, vector<Structure::BoxId> &order) {
     Workspace &workspace = getWorkspace();
     vector<Structure::BoxId> &candidate = workspace.order.candidate;
+    Workspace::Order::Score &scoreBuffer = workspace.order.score;
     const Structure::BoxId initial = farthestBox(offsets, adjacentBoxes, 0);
     makeGreedyOrder(offsets, adjacentBoxes, initial, order);
-    const std::pair<int, int> bestScore = orderScore(offsets, adjacentBoxes, order);
+    const std::pair<int, int> bestScore = orderScore(offsets, adjacentBoxes, order, scoreBuffer.remaining, scoreBuffer.selected);
     if (bestScore.first > window3Threshold) {
         candidate = order;
         makeWindow3Order(offsets, adjacentBoxes, candidate);
-        if (orderScore(offsets, adjacentBoxes, candidate) < bestScore)
+        if (orderScore(offsets, adjacentBoxes, candidate, scoreBuffer.remaining, scoreBuffer.selected) < bestScore)
             order = candidate;
     }
 }
@@ -270,13 +264,14 @@ void ShapeSolverGraphStep::makeAutoSAOrder(const vector<int> &offsets, const vec
     Workspace &workspace = getWorkspace();
     vector<Structure::BoxId> &seed = workspace.order.seed;
     vector<Structure::BoxId> &best = workspace.order.best;
+    Workspace::Order::Score &scoreBuffer = workspace.order.score;
     makeAutoOrder(offsets, adjacentBoxes, order);
-    const std::pair<int, int> bestScore = orderScore(offsets, adjacentBoxes, order);
+    const std::pair<int, int> bestScore = orderScore(offsets, adjacentBoxes, order, scoreBuffer.remaining, scoreBuffer.selected);
     if (bestScore.first <= window3Threshold)
         return;
     makeGreedyOrder(offsets, adjacentBoxes, -1, seed);
     makeSAOrder(offsets, adjacentBoxes, seed, best);
-    if (orderScore(offsets, adjacentBoxes, best) < bestScore)
+    if (orderScore(offsets, adjacentBoxes, best, scoreBuffer.remaining, scoreBuffer.selected) < bestScore)
         order = best;
 }
 
@@ -288,8 +283,8 @@ void ShapeSolverGraphStep::buildAdjacency(const Structure::Shape &shape, const S
     std::fill(offsets.data, offsets.data + boxCount + 1, 0);
     build.head.resize(boxCount);
     std::fill(build.head.data, build.head.data + boxCount, -1);
-    build.to.resize(0);
-    build.next.resize(0);
+    build.to.clear();
+    build.next.clear();
     build.marked.resize(boxCount);
     std::fill(build.marked.data, build.marked.data + boxCount, 0);
     for (int constraint = 0; constraint < (int)shape.constraints.count; ++constraint) {
@@ -334,8 +329,6 @@ void ShapeSolverGraphStep::buildAdjacency(const Structure::Shape &shape, const S
 }
 
 void ShapeSolverGraphStep::makeOrder(const vector<int> &offsets, const vector<Structure::BoxId> &adjacent, const ShapeSolverConfig &config, vector<Structure::BoxId> &order) {
-    Workspace &workspace = getWorkspace();
-    Workspace::Order &scratch = workspace.order;
     if (config.order == ShapeSolverConfig::Order::Adjacent) {
         makeGreedyOrder(offsets, adjacent, farthestBox(offsets, adjacent, 0), order);
         return;
@@ -346,9 +339,9 @@ void ShapeSolverGraphStep::makeOrder(const vector<int> &offsets, const vector<St
         return;
     }
     if (config.order == ShapeSolverConfig::Order::SA) {
-        makeGreedyOrder(offsets, adjacent, -1, scratch.seed);
-        makeSAOrder(offsets, adjacent, scratch.seed, scratch.best);
-        order = scratch.best;
+        vector<Structure::BoxId> &seed = getWorkspace().order.seed;
+        makeGreedyOrder(offsets, adjacent, -1, seed);
+        makeSAOrder(offsets, adjacent, seed, order);
         return;
     }
     if (config.order == ShapeSolverConfig::Order::Auto) {
@@ -377,8 +370,8 @@ void ShapeSolverGraphStep::prepareSteps(const Structure::Shape &shape, const Str
     std::fill(constraints.constraintLast.data, constraints.constraintLast.data + constraintCount, -1);
     constraints.boxHead.resize(boxCount);
     std::fill(constraints.boxHead.data, constraints.boxHead.data + boxCount, -1);
-    constraints.nextLink.resize(0);
-    constraints.constraintIds.resize(0);
+    constraints.nextLink.clear();
+    constraints.constraintIds.clear();
     for (int constraint = 0; constraint < constraintCount; ++constraint) {
         const Structure::BoxId *members = shapes.boxIds.span(records[constraint].boxIds).begin();
         const int memberCount = (int)records[constraint].boxIds.count;
@@ -408,8 +401,8 @@ void ShapeSolverGraphStep::prepareSteps(const Structure::Shape &shape, const Str
         close.closeHead.data[close.closeStep.data[box]] = box;
     }
 
-    frontier.layout.resize(0);
-    frontier.layoutNext.resize(0);
+    frontier.layout.clear();
+    frontier.layoutNext.clear();
     frontier.slotOf.resize(boxCount);
     std::fill(frontier.slotOf.data, frontier.slotOf.data + boxCount, -1);
 }
@@ -422,9 +415,9 @@ ShapeSolverGraphStep::StepPlan ShapeSolverGraphStep::makeStep(const Structure::S
     const Structure::Shape::Constraint *records = shapes.constraints.span(shape.constraints).begin();
     const Structure::BoxId currentBox = order[step];
     const int boxSize = (int)boxes[currentBox].count;
-    buffer.checks.resize(0);
-    buffer.gather.resize(0);
-    buffer.closings.resize(0);
+    buffer.checks.clear();
+    buffer.gather.clear();
+    buffer.closings.clear();
     for (int link = constraints.boxHead.data[currentBox]; link >= 0; link = constraints.nextLink.data[link]) {
         const Structure::Shape::Constraint &constraint = records[constraints.constraintIds.data[link]];
         const int index = (int)buffer.checks.size;
@@ -443,7 +436,7 @@ ShapeSolverGraphStep::StepPlan ShapeSolverGraphStep::makeStep(const Structure::S
                 check.remainingSize += (int)boxes[member].count;
         }
     }
-    frontier.layoutNext.resize(0);
+    frontier.layoutNext.clear();
     for (int oldSlot = 0; oldSlot < (int)frontier.layout.size; ++oldSlot) {
         const Structure::BoxId box = frontier.layout.data[oldSlot];
         if (close.closeStep.data[box] == step)

@@ -5,7 +5,7 @@
 #include <mutex>
 
 #include "algo/winrate_engine/long_term_risk/fifty_fifty/template_catalog.h"
-#include "core/compiler.h"
+#include "core/assert.h"
 
 namespace mss::winrate {
 
@@ -35,21 +35,9 @@ struct TemplateData::Table {
     Table() : ends{0}, built(0), ready{} {}
 };
 
-struct TemplateData::Workspace {
-    struct TrieNode { Offset point; int child, sibling, output; };
-    struct RootEntry { Offset safe; Root root; };
-    vector<TrieNode> trie;
-    vector<RootEntry> rootEntries;
-};
-
 TemplateData::Table &TemplateData::getTable() {
     static Table table;
     return table;
-}
-
-MSS_NOINLINE TemplateData::Workspace &TemplateData::getWorkspace() {
-    static thread_local Workspace workspace;
-    return workspace;
 }
 
 int TemplateData::count() {
@@ -57,6 +45,7 @@ int TemplateData::count() {
 }
 
 const TemplateData::Prefix &TemplateData::prefix(int limit) {
+    assert_(limit >= 1 && limit <= Table::catalogSize, "50-50 模板前缀超出目录范围");
     Table &table = getTable();
     Prefix &rules = table.entries[limit];
     if (table.ready[limit].load(std::memory_order_acquire)) return rules;
@@ -171,7 +160,7 @@ void TemplateData::compileBlockers(Prefix &rules) {
         for (int childId = 0; childId < patternCount; ++childId) {
             const Pattern &child = rules.patterns[childId];
             if (child.half >= parent.half) continue;
-            const span<const Offset> points = span<const Offset>(rules.points.span(child.points).begin(), (int)child.points.count);
+            const span<const Offset> points(rules.points.span(child.points).begin(), (int)child.points.count);
             for (int slot = 0; slot < parent.half * 2; ++slot) {
                 const Offset offset = body[slot];
                 const bool flipped = slot >= parent.half;
@@ -194,16 +183,15 @@ void TemplateData::compileBlockers(Prefix &rules) {
 }
 
 void TemplateData::compileChecks(Prefix &rules) {
-    vector<Workspace::TrieNode> &nodes = getWorkspace().trie;
+    struct TrieNode { Offset point; int child, sibling, output; };
+    vector<TrieNode> nodes;
     vector<Prefix::Check> &checks = rules.checks;
-    checks.resize(0);
-    nodes.resize(0);
     nodes.push_back({{}, -1, -1, -1});
     for (int id = 0; id < (int)rules.patterns.size; ++id) {
         const Pattern &pattern = rules.patterns[id];
         int node = 0;
         for (int i = 1; i < pattern.half * 2; ++i) {
-            const Offset point = span<const Offset>(rules.points.span(pattern.points).begin(), (int)pattern.points.count)[i];
+            const Offset point = rules.points.span(pattern.points)[i];
             int child = nodes[node].child;
             while (child >= 0 && !(nodes[child].point == point)) child = nodes[child].sibling;
             if (child < 0) {
@@ -226,12 +214,12 @@ void TemplateData::compileChecks(Prefix &rules) {
 }
 
 void TemplateData::compileRoots(Prefix &rules) {
-    vector<Workspace::RootEntry> &entries = getWorkspace().rootEntries;
-    entries.resize(0);
+    struct RootEntry { Offset safe; Root root; };
+    vector<RootEntry> entries;
     int radius = 0;
     for (int id = 0; id < (int)rules.patterns.size; ++id) {
         const Pattern &pattern = rules.patterns[id];
-        const span<const Offset> points = span<const Offset>(rules.points.span(pattern.points).begin(), (int)pattern.points.count);
+        const span<const Offset> points(rules.points.span(pattern.points).begin(), (int)pattern.points.count);
         for (int slot = 0; slot < pattern.half * 2; ++slot) {
             const Offset safe = points[slot < pattern.half ? pattern.half : 0] - points[slot];
             radius = std::max({radius, safe.row, -safe.row, safe.col, -safe.col});
@@ -239,7 +227,7 @@ void TemplateData::compileRoots(Prefix &rules) {
         }
     }
     rules.starts.resize(2 * radius + 1, 2 * radius + 1, {0, 0});
-    std::sort(entries.data, entries.data + entries.size, [](const Workspace::RootEntry &a, const Workspace::RootEntry &b) {
+    std::sort(entries.data, entries.data + entries.size, [](const RootEntry &a, const RootEntry &b) {
         return a.safe.row != b.safe.row ? a.safe.row < b.safe.row : a.safe.col < b.safe.col;
     });
     rules.roots.resize(entries.size);
@@ -278,7 +266,7 @@ const vectorPool<TemplateData::Offset> &TemplateData::points(const Prefix &rules
 }
 
 void TemplateData::scan(const Prefix &rules, const Grid<unsigned char> &eligible, vector<Match> &matches) {
-    matches.resize(0);
+    matches.clear();
     const int rows = eligible.rows(), cols = eligible.cols();
     for (int row = 0; row < rows; ++row) for (int col = 0; col < cols; ++col) {
         if (!eligible[row][col]) continue;

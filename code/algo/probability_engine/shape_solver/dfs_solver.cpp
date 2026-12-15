@@ -1,5 +1,6 @@
 #include "algo/probability_engine/shape_solver/dfs_solver.h"
 
+#include "algo/cancellation.h"
 #include <algorithm>
 #include <limits>
 
@@ -53,9 +54,7 @@ MSS_NOINLINE ShapeSolverDfs::Workspace &ShapeSolverDfs::getWorkspace() {
     return workspace;
 }
 
-// 三个只读视图：Box 数、每 Box 的格子数、约束数组。都借用 shapes。
-
-template <typename Callback> void ShapeSolverDfs::enumerateAssignments(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes, ShapeSolverType::Boxes boxes, Callback &&callback) {
+template <bool interruptible, typename Callback> void ShapeSolverDfs::enumerateAssignments(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes, ShapeSolverType::Boxes boxes, Callback &&callback) {
     Workspace &workspace = getWorkspace();
     vector<char> &assignment = workspace.enumerate.assignment;
     vector<Workspace::Enumerate::Frame> &frames = workspace.enumerate.frames;
@@ -66,8 +65,8 @@ template <typename Callback> void ShapeSolverDfs::enumerateAssignments(const Str
     Workspace::Enumerate::Constraints &constraints = workspace.enumerate.constraints;
     constraints.boxHead.resize(boxCount);
     std::fill(constraints.boxHead.data, constraints.boxHead.data + boxCount, -1);
-    constraints.constraintNext.resize(0);
-    constraints.constraintIds.resize(0);
+    constraints.constraintNext.clear();
+    constraints.constraintIds.clear();
     constraints.constraintSum.resize(constraintCount);
     constraints.constraintMaxAdd.resize(constraintCount);
     constraints.currentSum.resize(constraintCount);
@@ -91,29 +90,19 @@ template <typename Callback> void ShapeSolverDfs::enumerateAssignments(const Str
         }
     }
 
-    frames.resize(0);
+    frames.clear();
     frames.push_back({0, 0, -1, 0, 1.0L});
+    const Cancellation::Check check;
+    unsigned visits = 0;
     while (frames.size > 0) {
-        Workspace::Enumerate::Frame &frame = frames.data[frames.size - 1];
-        if (frame.index == boxCount) {
-            callback(assignment, frame.ways);
-            const int appliedIndex = frame.appliedIndex;
-            const int appliedMine = frame.appliedMine;
-            frames.size -= 1;
-            if (appliedIndex >= 0) {
-                const int maxMine = (int)boxes[appliedIndex].count;
-                for (int link = constraints.boxHead.data[appliedIndex]; link >= 0; link = constraints.constraintNext.data[link]) {
-                    const int constraint = constraints.constraintIds.data[link];
-                    constraints.currentSum.data[constraint] -= appliedMine;
-                    constraints.assignedSize.data[constraint] -= maxMine;
-                }
-            }
-            continue;
+        if constexpr (interruptible) {
+            if (!(++visits & 1023) && !check.running()) return;
         }
-
+        Workspace::Enumerate::Frame &frame = frames.data[frames.size - 1];
         const int index = frame.index;
-        const int maxMine = (int)boxes[index].count;
-        if (frame.nextMine > maxMine) {
+        const bool complete = index == boxCount;
+        if (complete || frame.nextMine > boxes[index].count) {
+            if (complete) callback(assignment, frame.ways);
             const int appliedIndex = frame.appliedIndex;
             const int appliedMine = frame.appliedMine;
             frames.size -= 1;
@@ -128,8 +117,8 @@ template <typename Callback> void ShapeSolverDfs::enumerateAssignments(const Str
             continue;
         }
 
-        const int mine = frame.nextMine;
-        frame.nextMine += 1;
+        const int maxMine = boxes[index].count;
+        const int mine = frame.nextMine++;
         assignment.data[index] = (char)mine;
         bool valid = true;
         for (int link = constraints.boxHead.data[index]; link >= 0; link = constraints.constraintNext.data[link]) {
@@ -165,7 +154,7 @@ ShapeSolverType::Distribution ShapeSolverDfs::analyze(const Structure::Shape &sh
     ways.resize(maxMineCount + 1);
     std::fill(ways.data, ways.data + ways.size, 0.0L);
     moments.resize(maxMineCount + 1, boxCount, 0.0L);
-    enumerateAssignments(shape, shapes, boxes, [&](const vector<char> &assignment, long double weight) {
+    enumerateAssignments<false>(shape, shapes, boxes, [&](const vector<char> &assignment, long double weight) {
         int mineCount = 0;
         for (int box = 0; box < boxCount; ++box)
             mineCount += assignment.data[box];
@@ -213,9 +202,9 @@ void ShapeSolverDfs::observe(const Structure::Shape &shape, const Structure::Poo
     }
     const int stride = maxNeighborCount + 1;
 
-    result.values.data.resize(0);
+    result.values.data.clear();
     vectorPool<long double> &values = workspace.observedValues;
-    values.data.resize(0);
+    values.data.clear();
     vectorPool<long double>::vector accumulated = values.push_back();
     accumulated.count = (maxMineCount + 1LL) * stride;
     vectorPool<long double>::vector convolution{accumulated.count, 0}, next{accumulated.count + stride, 0}, local{accumulated.count + 2 * stride, 0};
@@ -224,7 +213,7 @@ void ShapeSolverDfs::observe(const Structure::Shape &shape, const Structure::Poo
     values.data.resize(accumulated.count + 3 * stride);
     std::fill(values.data.data, values.data.data + accumulated.count, 0.0L);
 
-    enumerateAssignments(shape, shapes, boxes, [&](const vector<char> &assignment, long double weight) {
+    enumerateAssignments<false>(shape, shapes, boxes, [&](const vector<char> &assignment, long double weight) {
         int componentMines = 0;
         int first = 0;
         convolution.count = 1;
@@ -285,7 +274,7 @@ void ShapeSolverDfs::observe(const Structure::Shape &shape, const Structure::Poo
 }
 
 void ShapeSolverDfs::forEachAssignment(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes, ShapeSolverType::Boxes boxes, const std::function<void(const vector<char> &assignment, long double ways)> &callback) {
-    enumerateAssignments(shape, shapes, boxes, [&](const vector<char> &assignment, long double ways) { callback(assignment, ways); });
+    enumerateAssignments<true>(shape, shapes, boxes, callback);
 }
 
 ShapeSolverDfs::Assignments ShapeSolverDfs::buildAssignments(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes, ShapeSolverType::Boxes boxes, AssignmentStorage &storage) {
@@ -309,11 +298,11 @@ ShapeSolverDfs::Assignments ShapeSolverDfs::buildAssignments(const Structure::Sh
     groupWays.resize(groupCount);
     std::fill(groupWays.data, groupWays.data + groupWays.size, 0.0L);
 
-    enumerateAssignments(shape, shapes, boxes, [&](const vector<char> &assignment, long double weight) {
+    enumerateAssignments<false>(shape, shapes, boxes, [&](const vector<char> &assignment, long double weight) {
         int mineCount = 0;
         for (int box = 0; box < boxCount; ++box)
             mineCount += assignment.data[box];
-        const int offset = (int)boxMines.count;
+        const mss::size_t offset = boxMines.count;
         for (int box = 0; box < boxCount; ++box)
             storage.boxMines.push_back(boxMines, assignment.data[box]);
         groupWays.data[mineCount] += weight;

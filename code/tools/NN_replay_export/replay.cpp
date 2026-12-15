@@ -2,6 +2,7 @@
 #include "tools/NN_trainer/game_play.h"
 
 #include "algo/thrp_engine/dom/dom.h"
+#include "algo/thrp_engine/base/three_bv.h"
 #include "core/assert.h"
 #include "core/compiler.h"
 
@@ -49,21 +50,21 @@ struct ReplayExport {
         assert_(!(input >> extra) && input.eof(), "雷图须恰好包含 256 格");
     }
 
-    void writeFlags(std::ostream &out, const thrp::Board::Neighbors &neighbors, unsigned int mask) {
+    void writeFlags(std::ostream &out, span<const int> neighbors, unsigned int mask) {
         out << '[';
         bool comma = false;
-        for (int i = 0; i < neighbors.count; ++i) if (mask & (1u << i)) {
+        for (int i = 0; i < neighbors.size; ++i) if (mask & (1u << i)) {
             if (comma) out << ',';
-            out << neighbors.cells[i];
+            out << neighbors[i];
             comma = true;
         }
         out << ']';
     }
 
-    void writeMove(std::ostream &out, const thrp::Board &board, const Move &move) {
-        out << '[' << (int)move.kind << ',' << move.cell;
+    void writeMove(std::ostream &out, const thrp::Topology &board, const Move &move) {
+        out << '[' << (move.kind == Move::Kind::Open ? 1 : 3) << ',' << move.cell;
         if (move.kind == Move::Kind::Chord) {
-            const thrp::Board::Neighbors &neighbors = board.neighbors()[move.cell];
+            span<const int> neighbors = board.adjacent(move.cell);
             out << ',';
             writeFlags(out, neighbors, move.addFlags);
             out << ',';
@@ -73,7 +74,7 @@ struct ReplayExport {
     }
 
     // 只写自上一手以来变化的格子，浏览器不执行任何扫雷规则。
-    void writeStep(std::ostream &out, const thrp::Board &board, const GamePlay::Match &match,
+    void writeStep(std::ostream &out, const thrp::Topology &board, const GamePlay::Match &match,
                    const Move &move, Source source, char (&previous)[256]) {
         if (source != Source::Opening) out << ',';
         out << '\n' << '[' << (int)source << ',' << match.paid() << ',';
@@ -94,16 +95,13 @@ struct ReplayExport {
         out << ']';
     }
 
-    int remainingDom(const thrp::Board &board, const thrp::Cells<4> &mines, const GamePlay::Match &match) {
-        thrp::BoardState<4> state;
-        const Grid<ObservedBoard::CellState> &cells = match.board().cells;
-        for (int cell = 0; cell < board.cells; ++cell)
-            if (ObservedBoard().isNumber(cells[0][cell])) state.revealed.set(cell);
-        match.flags().forEachSetBit([&](int cell) { state.flags.set(cell); });
-        return ThrPDom().minimum(board, mines, state);
+    int remainingDom(const thrp::Topology &board, const bitMask<4> &mines, const GamePlay::Match &match) {
+        Grid<char> layout(board.rows(), board.cols(), 0);
+        mines.forEachSetBit([&](int i) { layout[0][i] = 1; });
+        return thrp::Dom().minimum(layout, match.position()) - match.paid();
     }
 
-    void reviewCandidates(const thrp::Board &board, const thrp::Cells<4> &mines, const GamePlay::Match &root,
+    void reviewCandidates(const thrp::Topology &board, const bitMask<4> &mines, const GamePlay::Match &root,
                           GamePlay::Match &trial, const vector<Move> &candidates, vector<int> &lostClicks) {
         const int paidBefore = root.paid(), domBefore = remainingDom(board, mines, root);
         lostClicks.resize(candidates.size);
@@ -122,35 +120,14 @@ struct ReplayExport {
 
     bool isGamble(const nn_trainer::InferReservoir::Input &input, int chosen) {
         // 第四项特征表示该招揭开的格子是否全部必安。
-        return input.features[chosen].scalars[3] == 0.f;
-    }
-
-    // 与网页对局统计一致：全开的零区和已揭的孤立数字各计一个已解 3BV。
-    int solvedThreeBV(const Grid<char> &layout, const char (&cells)[256]) {
-        const thrp::Board::Geometry<4> geometry(16, 16, 40);
-        const vector<thrp::Cells<4>> &adjacent = geometry.adjacent();
-        thrp::Cells<4> mines, revealed, zeros;
-        for (int cell = 0; cell < 256; ++cell) {
-            if (layout[0][cell]) mines.set(cell);
-            if (cells[cell] >= '0' && cells[cell] <= '8') revealed.set(cell);
-        }
-        for (int cell = 0; cell < 256; ++cell)
-            if (!mines.test(cell) && !(adjacent[cell] & mines).any()) zeros.set(cell);
-        int solved = 0;
-        thrp::Cells<4> pending = zeros, covered = zeros;
-        while (pending.any()) {
-            const thrp::Board::Geometry<4>::Component region = geometry.takeComponent(pending);
-            covered |= region.neighbors;
-            solved += !(region.cells & ~revealed).any();
-        }
-        return solved + (revealed & ~covered).popcount();
+        return !input.moves[chosen].safe;
     }
 
     void writePage(std::ostream &out);
     void writeDocument(const std::filesystem::path &output, std::string_view replay);
 
     int run(int argc, char **argv) {
-        const char *usage = "用法：nn_replay_export --policy <ONNX 或策略 JSON> (--seed <32 位十六进制> | --board <0/1 雷图>) --out <HTML> [--backend cuda|trt]\n";
+        const char *usage = "用法：nn_replay_export --policy <w64.f32、ONNX 或策略 JSON> (--seed <32 位十六进制> | --board <0/1 雷图>) --out <HTML> [--backend cuda|trt]\n";
         if (argc < 2 || (argc == 2 && std::string_view(argv[1]) == "--help")) {
             std::cout << usage;
             return 0;
@@ -170,7 +147,7 @@ struct ReplayExport {
         }
         assert_(!policyArg.empty() && !outArg.empty() && (seedArg.empty() != boardArg.empty()), usage);
         const std::filesystem::path policyFile(policyArg), output(outArg);
-        assert_(policyFile.extension() == ".onnx" || policyFile.extension() == ".json", "策略须为 .onnx 或 .json 文件");
+        assert_(policyFile.extension() == ".f32" || policyFile.extension() == ".onnx" || policyFile.extension() == ".json", "策略须为 .f32、.onnx 或 .json 文件");
         assert_(output.extension() == ".html", "回放输出须为 .html 文件");
         assert_(backendArg.empty() || backendArg == "cuda" || backendArg == "trt", "推理后端须为 cuda 或 trt");
         const nn_trainer::Policy policy = policyFile.extension() == ".json"
@@ -187,19 +164,19 @@ struct ReplayExport {
         GamePlay play;
         GamePlay::Match match, trial;
         const int bv = play.open(match, layout);
-        const ThrPDom::Result dom = ThrPDom().minimum(layout, bv);
-        assert_(dom.found() && dom.clicks > 0, "未求得完整雷图的 DOM");
-        thrp::Cells<4> mines;
+        const int dom = thrp::Dom().minimum(layout, bv);
+        assert_(dom > 0, "未求得完整雷图的 DOM");
+        bitMask<4> mines;
         for (int cell = 0; cell < 256; ++cell) if (layout[0][cell]) mines.set(cell);
 
         std::ostringstream trace;
         trace.imbue(std::locale::classic());
         trace.exceptions(std::ios::badbit | std::ios::failbit);
         trace << std::setprecision(std::numeric_limits<float>::max_digits10);
-        const thrp::Board board(16, 16, 40);
+        thrp::Topology board; board.reset(16, 16);
         char cells[256];
         for (char &cell : cells) cell = '?';
-        writeStep(trace, board, match, Move(Move::Kind::Open, 0), Source::Opening, cells);
+        writeStep(trace, board, match, Move(Move::Kind::Open, 0, 0, 0), Source::Opening, cells);
         trace << ']';
 
         nn_trainer::InferReservoir inference;
@@ -227,7 +204,7 @@ struct ReplayExport {
                     if (i) trace << ',';
                     trace << '[';
                     writeMove(trace, board, turn.candidates[i]);
-                    trace << ',' << turn.logits[i] << ',' << (int)input.alive[i] << ',';
+                    trace << ',' << turn.logits[i] << ',' << 1 << ',';
                     if (lostClicks[i] < 0) trace << "null";
                     else trace << lostClicks[i];
                     trace << ']';
@@ -241,10 +218,10 @@ struct ReplayExport {
         inference.close(pool);
 
         const bool won = match.state() == Game::State::Won;
-        assert_(!won || dom.clicks <= match.paid(), "通关点击数低于 DOM");
+        assert_(!won || dom <= match.paid(), "通关点击数低于 DOM");
         std::ostringstream replay;
-        replay << "{\"bv\":" << bv << ",\"dom\":" << dom.clicks << ",\"won\":" << (won ? "true" : "false")
-               << ",\"solved\":" << (won ? bv : solvedThreeBV(layout, cells)) << ",\"seed\":\"";
+        replay << "{\"bv\":" << bv << ",\"dom\":" << dom << ",\"won\":" << (won ? "true" : "false")
+               << ",\"solved\":" << (won ? bv : thrp::ThreeBV().solvedThreeBV(layout, match.board())) << ",\"seed\":\"";
         if (!seedArg.empty()) replay << std::hex << std::setfill('0') << std::setw(16) << seed.hi << std::setw(16) << seed.lo << std::dec;
         replay << "\",\"layout\":\"";
         for (int cell = 0; cell < 256; ++cell) replay << char('0' + layout[0][cell]);

@@ -1,9 +1,9 @@
 #pragma once
 
-#include <deque>
+#include "algo/cancellation.h"
 
-#include "algo/winrate_engine/selection/selection.h"
-#include "algo/winrate_engine/winrate_result.h"
+#include "algo/winrate_engine/strategy/anytime_search/selection/selection.h"
+#include "core/datastructure/vector_pool.h"
 #include "core/datastructure/optional.h"
 
 namespace mss::winrate {
@@ -22,59 +22,92 @@ struct AnytimeSearch {
         // 续搜由 advance() 按批接收节点预算，此处留空。recommend() 和 recommendCached()
         // 在一次调用内完成，必须提供预算。0 表示只评根层，留空触发断言。
         optional<long long> recommendationBudget;
+
+        void hash(U128Hasher &hasher) const;
     };
 
-    struct Pool {
-        struct Move;
-        struct Branch {
-            Position::Delta delta; // 属于 start 使用的 positions。清池后失效。
-            long double probability, value;
-            int parent, digit, knownSafe, expandedDepth;
-            int probabilityIndex; // 父招深度对应层内的概率下标。展开或终止后为 -1。
-            vectorPool<Move>::vector children;
-            bool finished;
+    // 独立保存已发布的招法、数字结局和逐层评分。复制、清池或开始新搜索不影响已有快照。
+    struct Result {
+        enum class Completion { Searching, Finished };
+        enum class Reason { None, Forced, Semi, ScoreWins }; // Forced 为封闭等概率盲猜，Semi 为假设该格为雷时形成盲猜。
+
+        struct Outcome {
+            long double value; // 揭出该数字后所得评分，未乘该结局的概率。
+            int digit;
+        };
+
+        struct Layer {
+            long double value;
+            int depth;
+            int next; // 同一招的下一条记录，链尾为 -1。
         };
 
         struct Move {
-            long double value, progressMultiplier;
+            long double value; // 当前已发布的搜索估值，含适用的长期风险补偿。
             probability::ObservedBoard::CellId cell;
-            int depth, parent, expandedDepth; // 根招的 parent 为 -1。
-            vectorPool<Branch>::vector children;
-            bool finished;
+            int depth; // Anytime 已发布的深度，刚评出首招时为 0。
+            vectorPool<Outcome>::vector outcomes; // 属于 Result::outcomes，按原有数字结局顺序。
+            int firstLayer, lastLayer; // 下标相对本结果的 history，无记录时均为 -1。
+
+            Move(probability::ObservedBoard::CellId cell, long double value, int depth)
+                : value(value), cell(cell), depth(depth), outcomes{0, 0}, firstLayer(-1), lastLayer(-1) {}
         };
 
-        struct ProbabilityLayer {
-            probability::Probability::Pool probabilities;
-            vector<Position::ProbabilityResult> results; // 切片在本层 probabilities 中。
-            int pending; // 本层尚需概率来展开的分支数。
+        Completion completion;
+        Reason reason;
+        long long nodes; // Observe 及概率分析次数。
+        int completedDepth; // 所有根招均已完成的搜索深度。暂停时个别招法的 depth 可以更深。
+        vector<Move> moves;
+        vectorPool<Outcome> outcomes;
+        vector<Layer> history;
+        int recommended; // moves 中的下标，无可推荐格时为 -1。
 
-            ProbabilityLayer(probability::ShapeSolver::DistributionPool &distributions) : probabilities(distributions), pending(0) {}
-        };
-
-        vectorPool<Move> moves;
-        vectorPool<Branch> branches;
-        std::deque<ProbabilityLayer> layers; // 从 firstLayerDepth 起连续存放，借用本次开始用的 positions.distributions。
-        vector<long double> rootRisk; // 只对应 moves 的前 rootCount 项。
-        Position::Delta deltaStart; // 记录确认根必雷之后的增量起点。
-        int firstLayerDepth; // 更浅的概率层已无后续分支，整层释放。
-        int rootCount;
-        int resumeBranch; // 待续搜的分支下标，-1 表示没有断点。
-        int secondWidth, deeperWidth;
-        bool active; // positions 中留有本搜索的增量尾段时，deltaStart 才有效。
-
-        Pool();
-        Pool(const Pool &) = delete;
-        Pool &operator=(const Pool &) = delete;
-        // 回收各层概率和原 positions 的增量尾段。析构只释放自持容器。
-        void clear(Position::Pool &positions);
+        Result()
+            : completion(Completion::Finished), reason(Reason::None),
+              nodes(0), completedDepth(0), recommended(-1) {}
     };
 
-    // 将根层结果直接写入已清空的 pool 和 result。空 requested 为自动选招，非空保留全部指定招。
-    // 必雷写回后开始记录增量尾段。活动期间不得向 positions 追加外部增量或清空该池。
+    struct Pool {
+        Pool() = default;
+        Pool(const Pool &) = delete;
+        Pool &operator=(const Pool &) = delete;
+        void clear();
+        bool searching() const { return targetDepth != 0; }
+
+      private:
+        friend struct AnytimeSearch;
+        struct Step { int move, outcome; };
+        AnytimeTree tree;
+        vectorPool<AnytimeTree::Move>::vector roots{};
+        vector<Step> resume; // 暂停路径，按根到叶的次序存储。
+        vector<long double> rootRisk;
+        int secondWidth = 0, deeperWidth = 0;
+        int completedDepth = 0, targetDepth = 0, nextDepth = 0;
+        long long nodes = 0;
+    };
+
+    // 结束旧搜索并覆写 result。
+    // 空 requested 为自动选招，非空保留全部指定招。
+    // 由 WinRate 先写回概率必雷。续搜使用同一根局面及其结构池，期间不得清空结构池。
     void start(Position::State &position, Position::Pool &positions, const Config &config,
-               const vector<probability::ObservedBoard::CellId> &requested, Pool &pool, WinRateResult &result);
+               const vector<probability::ObservedBoard::CellId> &requested, Pool &pool, Result &result);
+    template <class KeepRunning>
+    bool start(Position::State &position, Position::Pool &positions, const Config &config,
+               const vector<probability::ObservedBoard::CellId> &requested, Pool &pool, Result &result, KeepRunning &&keepRunning) {
+        if (!keepRunning()) return false;
+        Cancellation task(keepRunning);
+        start(position, positions, config, requested, pool, result);
+        return !task.cancelled();
+    }
     // 只从当前根盘面推进。返回前恢复带确认必雷的根盘面。
-    void advance(Position::State &position, Position::Pool &positions, long long nodeBudget, Pool &pool, WinRateResult &result);
+    void advance(Position::State &position, Position::Pool &positions, long long nodeBudget, Pool &pool, Result &result);
+    template <class KeepRunning>
+    bool advance(Position::State &position, Position::Pool &positions, long long nodeBudget, Pool &pool, Result &result, KeepRunning &&keepRunning) {
+        if (!keepRunning()) return false;
+        Cancellation task(keepRunning);
+        advance(position, positions, nodeBudget, pool, result);
+        return !task.cancelled();
+    }
     // 用 recommendationBudget 自动推荐一格。调用结束时回收本次搜索尾段。
     void recommend(Position::State &position, Position::Pool &positions, const Config &config,
                    vector<probability::ObservedBoard::CellId> &recommendations);
@@ -83,22 +116,15 @@ struct AnytimeSearch {
     struct Workspace;
     Workspace &getWorkspace();
 
-    template <bool Publish>
-    void buildRoot(Position::State &position, Position::Pool &positions, const Config &config,
-                   const vector<probability::ObservedBoard::CellId> &requested, Pool &pool, WinRateResult &result);
-    template <bool Publish>
-    void expand(Position::State &position, Position::Pool &positions, long long nodeBudget, Pool &pool, WinRateResult &result);
-    vectorPool<Pool::Move>::vector append(const vector<Selection::Evaluation::Move> &selected,
-                                         const vectorPool<Selection::Evaluation::Outcome> &outcomes,
-                                         int parent, int depth, Pool &pool, Pool::ProbabilityLayer &layer);
-    // resume 是续搜的招法下标，-1 表示从本层开头处理。
-    vectorPool<int>::vector orderMoves(vectorPool<Pool::Move>::vector children, int depth, int resume,
-                                      const Pool &pool, vectorPool<int> &order);
-    void preparePosition(Position::State &position, Position::Pool &positions, int index, Pool &pool,
-                         Selection::Evaluation &evaluation, long long &budget);
-    void record(const Pool &pool, int root, WinRateResult &result);
-    // 无根招时返回 -1。
-    int bestRoot(const Pool &pool);
+    // 只评根层时直接返回格号，否则保留可推进的树。
+    int buildRoot(Position::State &position, Position::Pool &positions, const Config &config,
+                  const vector<probability::ObservedBoard::CellId> &requested, Pool &pool, Result *result, bool keep);
+    void expand(Position::State &position, Position::Pool &positions, long long nodeBudget, Pool &pool, Result *result);
+    vectorPool<int>::vector orderMoves(vectorPool<AnytimeTree::Move>::vector children, int level, const Pool &pool, vectorPool<int> &order);
+    void preparePosition(Position::State &position, Position::Pool &positions, int move, int outcome, int level,
+                         Pool &pool, LiteEval::Result &evaluation, long long &budget);
+    void record(const Pool &pool, int root, Result &result);
+    int bestRoot(const vector<AnytimeTree::Move> &moves, int count, const vector<long double> &risk);
 };
 
 } // 命名空间 mss::winrate

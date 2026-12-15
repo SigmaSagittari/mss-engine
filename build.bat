@@ -2,16 +2,10 @@
 setlocal EnableDelayedExpansion
 cd /d "%~dp0"
 if not exist build-mingw mkdir build-mingw
-icacls "build-mingw" /setintegritylevel "(OI)(CI)H" /T /Q
-if errorlevel 1 goto :failed
 powershell.exe -NoProfile -Command "$buildBody = (Get-Content -LiteralPath 'build.bat' -Raw -Encoding UTF8) -split '(?m)^# POWERSHELL BUILD\r?\n', 2; & ([scriptblock]::Create($buildBody[1]))"
 if errorlevel 1 goto :failed
-if not exist "build-mingw\ui" mkdir "build-mingw\ui"
-xcopy /y /i "code\ui\web\*" "build-mingw\ui\"
-if errorlevel 1 goto :failed
 if "%~1"=="--build-only" exit /b 0
-cd /d "build-mingw"
-"mss016.exe"
+"build-mingw\mss018.exe"
 set "MSS_BUILD_STATUS=%errorlevel%"
 pause
 exit /b %MSS_BUILD_STATUS%
@@ -23,9 +17,9 @@ exit /b 1
 # POWERSHELL BUILD
 $ErrorActionPreference = 'Stop'
 $compiler = 'D:/codeenvset/mingw64/bin/g++.exe'
-$flags = '-std=gnu++20 -O3 -march=x86-64 -fomit-frame-pointer -Wall -Wextra -pedantic -Wno-maybe-uninitialized -Icode'
+$flags = '-std=c++20 -O2 -march=x86-64 -fomit-frame-pointer -Wall -Wextra -Wno-maybe-uninitialized -Icode'
 $root = (Get-Location).Path
-$sources = @(Get-ChildItem -LiteralPath 'code' -Recurse -Filter '*.cpp' | Sort-Object FullName | ForEach-Object { $_.FullName.Substring($root.Length + 1).Replace('\', '/') } | Where-Object { -not $_.StartsWith('code/tools/') })
+$sources = @(Get-ChildItem -LiteralPath 'code' -Recurse -Filter '*.cpp' | Sort-Object FullName | ForEach-Object { $_.FullName.Substring($root.Length + 1).Replace('\', '/') } | Where-Object { $_ -notmatch '^code/(tools/|test/|ui/wasm_entry\.cpp$)' })
 foreach ($source in $sources) { [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName("build-mingw/obj/$source.o")) }
 
 function Write-ChangedFile([string]$path, [string]$content) {
@@ -37,12 +31,12 @@ function Write-ChangedFile([string]$path, [string]$content) {
 $flagsChanged = Write-ChangedFile 'build-mingw/compile.flags' "$compiler`n$flags`n"
 $rules = "CXX := $compiler`nCXXFLAGS := $flags`nSOURCES := $($sources -join ' ')`n" + @'
 OBJECTS := $(SOURCES:%.cpp=build-mingw/obj/%.o)
-.DEFAULT_GOAL := build-mingw/mss016.exe
+.DEFAULT_GOAL := build-mingw/mss018.exe
 .DELETE_ON_ERROR:
 
 $(OBJECTS): build-mingw/compile.flags $(CXX)
 
-build-mingw/mss016.exe: $(OBJECTS) build-mingw/Makefile
+build-mingw/mss018.exe: $(OBJECTS) build-mingw/Makefile
 	@echo LINK $@
 	@"$(CXX)" $(OBJECTS) -ldbghelp -lws2_32 -lshell32 -luser32 -lole32 -lshlwapi -o "$@"
 

@@ -1,94 +1,192 @@
 #include "algo/thrp_engine/thrp.h"
 
-#include "algo/thrp_engine/strategy/java_safeeff/java_safeeff.h"
-#include "algo/thrp_engine/move_proof/move_proof.h"
+#include "core/assert.h"
+#include "core/compiler.h"
+#include "core/datastructure/dynamic_bitset.h"
 
 namespace mss {
 
-void ThrP::offerFallback(const thrp::Move &move, Result &result) {
-    result.engine = Result::Engine::JavaSafeEff;
-    if (move.kind == thrp::Move::Kind::None) return;
-    vector<thrp::Strategy::Result::Evaluation> &evaluations = result.strategy.evaluations;
-    if (evaluations.size) evaluations[0].move = move;
-    else evaluations.push_back({move});
+struct ThrP::Workspace {
+    thrp::BruteForce::Result exact;
+    thrp::Network::Decision decision;
+    vector<float> scores;
+    vector<int> empty;
+    DynamicBitset targets;
+};
+
+MSS_NOINLINE ThrP::Workspace &ThrP::getWorkspace() {
+    static thread_local Workspace workspace;
+    return workspace;
 }
 
-bool ThrP::supportsSize(int cells) {
-    return cells <= thrp::Board::maxCells;
+ThrP::Config::Fallback ThrP::Config::fallback() const {
+    if (network.hasValue()) return Fallback::Network;
+    if (javaSafeEff.hasValue()) return Fallback::JavaSafeEff;
+    return Fallback::None;
 }
 
-ThrP::Result ThrP::analyze(Position::State &state, Position::Pool &positions, const DynamicBitset &flags, int spent,
-        const vector<int> &requested, const Config &config, const std::function<void(const Progress &)> &progress,
-        const std::function<const thrp::Network::Weights *()> &loadNetwork) {
-    const probability::ObservedBoard::Result &board = state.board;
-    const int cells = board.cells.rows() * board.cells.cols();
-    if (!supportsSize(cells)) {
-        Result result{Result::Completion::UnsupportedBoard, Result::Reason::None, Result::Engine::None, 0, {}, {}};
-        if (requested.size || config.fallback == Config::Fallback::None) result.legal = Position().countWays(state, positions);
-        else {
-            const Position::ProbabilityResult probability = Position().analyzeProbability(state, positions);
-            result.legal = probability.totalWays;
-            offerFallback(JavaSafeEff().analyze(state, positions, probability, flags), result);
+bool ThrP::Result::recommendation(thrp::Move &move) const {
+    if (engine == Engine::MoveProof)
+        move = moveProof->move;
+    else if (engine == Engine::BruteForce && bruteForce->recommended >= 0)
+        move = bruteForce->moves[bruteForce->recommended].move;
+    else if (engine == Engine::JavaSafeEff)
+        move = javaSafeEff->move;
+    else if (engine == Engine::Network && network->recommended >= 0)
+        move = network->moves[network->recommended].move;
+    else
+        return false;
+    return true;
+}
+
+bool ThrP::recommend(Position::State &position, Position::Pool &positions, const Config &config, thrp::Move &move) {
+    return dispatch(position, positions, config, nullptr, getWorkspace().empty, nullptr, getWorkspace().decision, &move, nullptr);
+}
+
+bool ThrP::recommend(Position::State &position, Position::Pool &positions, const Config &config, const thrp::Network::Model &model,
+                     thrp::Move &move) {
+    return dispatch(position, positions, config, &model, getWorkspace().empty, nullptr, getWorkspace().decision, &move, nullptr);
+}
+
+void ThrP::start(Position::State &position, Position::Pool &positions, const Config &config, const vector<int> &requested,
+                 thrp::BruteForce::Pool &search, Result &result) {
+    dispatch(position, positions, config, nullptr, requested, &search, getWorkspace().decision, nullptr, &result);
+}
+
+void ThrP::start(Position::State &position, Position::Pool &positions, const Config &config, const thrp::Network::Model &model,
+                 const vector<int> &requested, thrp::BruteForce::Pool &search, Result &result) {
+    dispatch(position, positions, config, &model, requested, &search, getWorkspace().decision, nullptr, &result);
+}
+
+bool ThrP::prepare(Position::State &position, Position::Pool &positions, const Config &config, thrp::Network::Decision &decision,
+                   Result &result) {
+    decision.moves.clear();
+    decision.boardFeatures.clear();
+    decision.candidateFeatures.resize(0, 0, 0.f);
+    return dispatch(position, positions, config, nullptr, getWorkspace().empty, nullptr, decision, nullptr, &result);
+}
+
+// recommend 返回有无推荐，prepare 返回是否需要外部推理，start 通过 result 发布。
+bool ThrP::dispatch(Position::State &position, Position::Pool &positions, const Config &config, const thrp::Network::Model *model,
+                    const vector<int> &requested, thrp::BruteForce::Pool *search, thrp::Network::Decision &decision,
+                    thrp::Move *move, Result *result) {
+    using Engine = Result::Engine;
+    using Fallback = Config::Fallback;
+    using Proof = thrp::MoveProof;
+    if (search) search->clear();
+    if (result) *result = Result{};
+    const Fallback fallback = config.fallback();
+    if (fallback == Fallback::Network && (move || search)) {
+        assert_(model && model->supports(config.network->rows, config.network->cols) && model->hasWeights(),
+                "同步推理需要匹配规格且已加载权重的模型");
+    }
+    if (!position.remainingSafe()) return false;
+    const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
+    if (!probability.totalWays) return false;
+
+    auto publish = [&](const Proof::Result &proof) {
+        if (move) {
+            *move = proof.move;
+            return true;
         }
-        return result;
-    }
-    const bool beginner = isBeginner(board.cells.rows(), board.cells.cols(), board.totalMines);
-    const Config::Takeover &limits = beginner ? config.beginner : config.cus;
-    const thrp::Strategy::Config strategyConfig{{limits.minThrPPercent, limits.rootMemoryMiB * 1024ULL * 1024},
-        config.scoring, (unsigned long long)limits.domLimit};
-    const long double legal = Position().countWays(state, positions);
-    thrp::Move proven;
-    const bool checkProof = beginner ? spent < 100 * (cells - board.totalMines) / limits.minThrPPercent : legal > limits.maxLayouts;
-    if (!requested.size && checkProof) {
-        const Position::ProbabilityResult probability = Position().analyzeProbability(state, positions);
-        proven = thrp::MoveProof().prove(state, positions, probability, flags);
-    }
-    using Completion = Result::Completion;
-    const bool proved = proven.kind != thrp::Move::Kind::None;
-    Completion completion = Completion::Exact;
-    if (proved && config.moveOnlyIfProved) completion = Completion::ProofOnly;
-    else if (legal > limits.maxLayouts) completion = Completion::TooManyLayouts;
-    const bool search = completion == Completion::Exact;
-
-    std::function<void(const thrp::Strategy::Progress &)> notify;
-    if (search && progress) {
-        progress({Progress::Phase::Enumeration, legal, 0, 0, 0, 0, 0});
-        notify = [&](const thrp::Strategy::Progress &value) {
-            const Progress::Phase phase = value.phase == thrp::Strategy::Progress::Phase::Filtering ?
-                Progress::Phase::Filtering : Progress::Phase::Search;
-            progress({phase, legal, value.filtered.analyzed, value.filtered.eligible, value.filtered.domCalls,
-                value.filtered.nodes, value.queries});
-        };
-    }
-    auto solve = [&]() -> thrp::Strategy::Result {
-        if (!search) return {};
-        thrp::Strategy strategy;
-        if (requested.size) return strategy.solve(state, flags, spent, requested, strategyConfig, notify);
-        if (proved) return strategy.solve(state, flags, spent, proven, strategyConfig, notify);
-        return strategy.solve(state, flags, spent, strategyConfig, notify);
+        result->engine = Engine::MoveProof;
+        result->moveProof = proof;
+        return false;
     };
-    Result result{completion, proved ? Result::Reason::Proved : Result::Reason::None,
-        proved ? Result::Engine::MoveProof : Result::Engine::None, legal, solve(), {}};
-    if (search) {
-        if (result.strategy.exhausted) result.completion = Completion::QueryLimit;
-        if (!proved && result.move().kind != thrp::Move::Kind::None) {
-            result.engine = Result::Engine::BruteForce;
-            if (!result.strategy.exhausted)
-                result.reason = result.strategy.evaluations[0].reachedUpperBound ? Result::Reason::Proved : Result::Reason::Searched;
-        }
-    } else if (proved) result.strategy.evaluations.push_back({proven});
-    const bool useNetwork = config.fallback == Config::Fallback::NN &&
-        board.cells.rows() == 16 && board.cells.cols() == 16 && board.totalMines == 40;
-    if (result.completion != Result::Completion::Exact && result.move().kind == thrp::Move::Kind::None &&
-        (useNetwork || (!requested.size && config.fallback != Config::Fallback::None))) {
-        const Position::ProbabilityResult probability = Position().analyzeProbability(state, positions);
-        if (useNetwork) {
-            result.engine = Result::Engine::NN;
-            if (!thrp::Network().rank(state, positions, flags, spent, probability, requested, loadNetwork, result.networkMoves))
-                result.engine = Result::Engine::WeightsUnavailable;
-        } else offerFallback(JavaSafeEff().analyze(state, positions, probability, flags), result);
+    if (!requested.size) {
+        Proof::Result proof;
+        if (Proof().analyze(position, probability, positions.probabilities, proof)) return publish(proof);
     }
-    return result;
+    if (config.exact.hasValue()) {
+        thrp::BruteForce::Result &exact = getWorkspace().exact;
+        const bool accepted = search ? thrp::BruteForce().start(position, positions, requested, *config.exact, *search, exact)
+                                     : thrp::BruteForce().solve(position, positions, requested, *config.exact, exact);
+        if (!Cancellation::Check().running()) return false;
+        if (accepted) {
+            // 零达标也是精确结论，不能交给后备策略。
+            if (move) {
+                if (exact.recommended < 0) return false;
+                *move = exact.moves[exact.recommended].move;
+                return true;
+            }
+            result->engine = Engine::BruteForce;
+            thrp::BruteForce::Result &out = result->bruteForce.emplace();
+            out.completion = exact.completion;
+            out.totalLayouts = exact.totalLayouts;
+            out.eligibleLayouts = exact.eligibleLayouts;
+            out.queries = exact.queries;
+            out.rootDomCalls = exact.rootDomCalls;
+            out.recommended = exact.recommended;
+            out.moves.swap(exact.moves);
+            out.distributions.data.swap(exact.distributions.data);
+            out.winsByExtraClicks.data.swap(exact.winsByExtraClicks.data);
+            return false;
+        }
+    }
+    if (fallback == Fallback::JavaSafeEff && !requested.size) {
+        thrp::JavaSafeEff::Result answer;
+        if (!thrp::JavaSafeEff().analyze(position, positions, probability, *config.javaSafeEff, answer)) return false;
+        if (move) {
+            *move = answer.move;
+            return true;
+        }
+        result->engine = Engine::JavaSafeEff;
+        result->javaSafeEff = answer;
+        return false;
+    }
+    if (fallback != Fallback::Network) return false;
+    DynamicBitset &targets = getWorkspace().targets;
+    if (requested.size) {
+        targets.resize(position.board.cells.rows() * position.board.cells.cols());
+        targets.clear();
+        for (int i = 0; i < requested.size; ++i) {
+            const int cell = requested[i];
+            assert_(cell >= 0 && cell < targets.size() && !targets.test(cell), "指定格须在盘内且互异");
+            targets.set(cell);
+        }
+    }
+    thrp::Network network;
+    thrp::Move unique;
+    const int count = network.prepare(position, positions, probability, *config.network, unique, decision);
+    if (!count) return false;
+    if (count == 1) {
+        if (requested.size && !targets.test(unique.cell)) return false;
+        return publish({Proof::Result::Kind::UniqueCandidate, unique});
+    }
+    if (!move && !search) return true;
+    vector<float> &scores = getWorkspace().scores;
+    network.infer(*model, decision, scores);
+    if (move) {
+        *move = network.finish(decision, {scores.data, count});
+        return true;
+    }
+    finish(decision, {scores.data, count}, *result);
+    if (requested.size) {
+        thrp::Network::Result &out = *result->network;
+        int kept = 0;
+        for (int i = 0; i < count; ++i) {
+            const thrp::Network::Result::Score &candidate = out.moves[i];
+            if (!targets.test(candidate.move.cell)) continue;
+            if (!kept || candidate.score > out.moves[out.recommended].score ||
+                (candidate.score == out.moves[out.recommended].score && candidate.move < out.moves[out.recommended].move))
+                out.recommended = kept;
+            out.moves[kept++] = candidate;
+        }
+        out.moves.resize(kept);
+        if (!kept) *result = Result{};
+    }
+    return false;
 }
 
-} // 命名空间 mss
+void ThrP::advance(unsigned long long queryBudget, thrp::BruteForce::Pool &search, Result &result) {
+    if (result.engine == Result::Engine::BruteForce && search.searching())
+        thrp::BruteForce().advance(queryBudget, search, *result.bruteForce);
+}
+
+void ThrP::finish(const thrp::Network::Decision &decision, span<const float> scores, Result &result) {
+    result = Result{};
+    result.engine = Result::Engine::Network;
+    thrp::Network().finish(decision, scores, result.network.emplace());
+}
+
+} // namespace mss

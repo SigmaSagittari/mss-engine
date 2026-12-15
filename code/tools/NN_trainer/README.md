@@ -46,7 +46,7 @@ code/tools/NN_trainer/
 └── train/                        # 极薄 Python 纯训练层（不含任何闭环推理）
     ├── model.py                  # SingleNet 网络结构、D4 变换表、Exp / Ceff 标签计算
     ├── read_shards.py            # THRPNN1 分片读取与校验（目录/单文件通吃，兼容历史 24 平面/14 标量块）
-    ├── export_cpp.py             # 从 W64-B2 检查点导出桌面与 Wasm 共用的 FP16 权重
+    ├── export_cpp.py             # 从 W64-B2 检查点导出桌面与 Wasm 共用的无头 FP32 w64.f32 权重
     ├── export_onnx.py            # 自动导出 FP16 分头 ONNX、图与数值校验、时间戳双文件发布
     ├── train.py                  # 算子 2：离线训练 Exp / Ceff 单网
     └── distill.py                # 算子 5 后半段：读紧凑样本在 GPU 还原平面与 D4，蒸馏出单网

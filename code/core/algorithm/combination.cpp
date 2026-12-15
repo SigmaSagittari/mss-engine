@@ -51,7 +51,7 @@ long double Combination::choose(int n, int k) {
     if (k == 0 || complement == 0) return 1.0L;
     if (k == 1 || complement == 1) return n;
     Table &table = getTable();
-    if (table.factors.size() <= (std::size_t)n) extend(table, n);
+    if (table.factors.size() <= n) extend(table, n);
     const Table::Factor &a = table.factors[n], &b = table.factors[k], &c = table.factors[complement];
     const std::int64_t shift = a.exponent + b.inverseExponent + c.inverseExponent;
     const long double product = a.mantissa * b.inverse * c.inverse;
@@ -65,9 +65,9 @@ long double Combination::choose(int n, int k) {
 
 void Combination::extend(Table &table, int n) {
     const std::lock_guard<std::mutex> lock(table.writer);
-    std::size_t i = table.factors.size();
-    if (i > (std::size_t)n) return;
-    table.factors.reserve((std::size_t)n + 1);
+    mss::size_t i = table.factors.size();
+    if (i > n) return;
+    table.factors.reserve((mss::size_t)n + 1);
     if (i == 0) {
         table.append();
         ++i;

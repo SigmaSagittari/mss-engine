@@ -3,11 +3,11 @@
 namespace mss::probability {
 
 void ObservedBoard::Pool::clear() {
-    changes.data.resize(0);
+    changes.data.clear();
 }
 
 void ObservedBoard::applyDelta(Result &result, const Delta &delta, const Pool &pool, bool reverse) {
-    // Gridhack - 利用 [0] 的越界访问来不必计算 position，直接在内存里写。
+    // Grid 按行连续存储，首行指针加格号即可定位。
     if (reverse) {
         for (const Delta::Change &change : pool.changes.reverseSpan(delta.changes))
             result.cells[0][change.cell] = change.previous;

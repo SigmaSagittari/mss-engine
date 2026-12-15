@@ -5,9 +5,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <new>
 #include <type_traits>
 #include <utility>
+
+#include "core/assert.h"
+#include "core/compiler.h"
 
 namespace mss {
 
@@ -16,8 +20,8 @@ namespace mss {
 // 元素可平凡复制在使用处断言，允许 T 内含 vectorPool<T>::vector 的自引用切片。
 template <typename T> struct vector {
     T *data;
-    std::size_t size;
-    std::size_t capacity;
+    mss::size_t size;
+    mss::size_t capacity;
 
     vector() : data(nullptr), size(0), capacity(0) {}
     // 深拷贝 other 的内容；容量够用时不重新分配。
@@ -30,9 +34,9 @@ template <typename T> struct vector {
     }
     ~vector() { ::operator delete(data); }
 
-    T &operator[](std::size_t index) { return data[index]; }
-    const T &operator[](std::size_t index) const { return data[index]; }
-    std::uint64_t allocatedBytes() const { return std::uint64_t{capacity} * sizeof(T); }
+    T &operator[](mss::size_t index) { return data[index]; }
+    const T &operator[](mss::size_t index) const { return data[index]; }
+    std::uint64_t allocatedBytes() const { return (std::uint64_t)capacity * sizeof(T); }
 
     std::uint64_t release() {
         const std::uint64_t bytes = allocatedBytes();
@@ -49,15 +53,18 @@ template <typename T> struct vector {
         std::swap(capacity, other.capacity);
     }
 
+    // 清空元素，保留已分配的存储。
+    void clear() { size = 0; }
+
     // 容量不足时至少按两倍扩容并保留已有元素；缩小只改长度，不释放存储。
-    void resize(std::size_t count) {
+    void resize(mss::size_t count) {
         static_assert(std::is_trivially_copyable_v<T>, "vector 的元素类型必须可平凡复制");
         if (count > capacity) reallocate(resizeCapacity(count));
         size = count;
     }
 
     // 额度须包含扩容期间同时存在的旧、新缓冲；成功后只保留新缓冲的开销。
-    bool resize(std::size_t count, std::uint64_t &memoryLeft) {
+    bool resize(mss::size_t count, std::uint64_t &memoryLeft) {
         static_assert(std::is_trivially_copyable_v<T>, "vector 的元素类型必须可平凡复制");
         if (count > capacity && !reallocate(resizeCapacity(count), memoryLeft)) return false;
         size = count;
@@ -79,18 +86,29 @@ template <typename T> struct vector {
     }
 
   private:
-    std::size_t resizeCapacity(std::size_t count) const { return count > capacity * 2 ? count : capacity * 2; }
-    std::size_t appendCapacity() const { return capacity == 0 ? 4 : capacity * 2; }
+    // 仅扩容时检查元素数和字节数。最后一次增长允许小于两倍。
+    static constexpr mss::size_t maxCount = (std::numeric_limits<mss::size_t>::max)() / sizeof(T);
 
-    bool reallocate(std::size_t newCapacity, std::uint64_t &memoryLeft) {
-        const std::uint64_t bytes = std::uint64_t{newCapacity} * sizeof(T);
+    mss::size_t resizeCapacity(mss::size_t count) const {
+        assert_(count <= maxCount, "数组长度超过可寻址范围");
+        if (capacity > maxCount / 2) return maxCount;
+        return count > capacity * 2 ? count : capacity * 2;
+    }
+
+    mss::size_t appendCapacity() const {
+        assert_(capacity < maxCount, "数组已达到可寻址上限");
+        return capacity == 0 ? 4 : resizeCapacity(capacity + 1);
+    }
+
+    bool reallocate(mss::size_t newCapacity, std::uint64_t &memoryLeft) {
+        const std::uint64_t bytes = (std::uint64_t)newCapacity * sizeof(T);
         if (bytes > memoryLeft) return false;
         memoryLeft -= bytes - allocatedBytes();
         reallocate(newCapacity);
         return true;
     }
 
-    void reallocate(std::size_t newCapacity) {
+    void reallocate(mss::size_t newCapacity) {
         T *next = (T *)::operator new(sizeof(T) * newCapacity);
         if (size > 0) std::memcpy(next, data, sizeof(T) * size);
         ::operator delete(data);
@@ -108,7 +126,7 @@ template <typename T> struct vector {
 template <typename T> struct extendableVector {
     static_assert(std::is_trivially_copyable_v<T>);
     static_assert(std::atomic<T *>::is_always_lock_free);
-    static_assert(std::atomic<std::size_t>::is_always_lock_free);
+    static_assert(std::atomic<mss::size_t>::is_always_lock_free);
 
     extendableVector() : chunks{}, size_(0), capacity_(0) {}
     extendableVector(const extendableVector &) = delete;
@@ -124,46 +142,46 @@ template <typename T> struct extendableVector {
         }
     }
 
-    std::size_t size() const { return size_.load(std::memory_order_acquire); }
-    std::size_t capacity() const { return capacity_; }
+    mss::size_t size() const { return size_.load(std::memory_order_acquire); }
+    mss::size_t capacity() const { return capacity_; }
 
-    const T &operator[](std::size_t index) const {
+    const T &operator[](mss::size_t index) const {
         // 第 b 块有 2^b 个元素，从下标 2^b - 1 起。
         const std::uint32_t key = index + 1;
         const int block = std::bit_width(key) - 1;
-        return chunks[block].load(std::memory_order_acquire)[key - (std::size_t{1} << block)];
+        return chunks[block].load(std::memory_order_acquire)[key - (mss::size_t{1} << block)];
     }
 
-    // 前置条件：count 不超过 2^32 - 1，所需分块的字节数可用 std::size_t 表示。
+    // 前置条件：count 不超过 2^32 - 1，所需分块的字节数可用 mss::size_t 表示。
     // 危险：预留的分块不初始化元素。push_back 写入槽位后才发布新增长度。
-    void reserve(std::size_t count) {
+    void reserve(mss::size_t count) {
         while (capacity_ < count) {
-            const std::size_t length = capacity_ + 1;
+            const mss::size_t length = capacity_ + 1;
             T *data;
             if constexpr (alignof(T) > __STDCPP_DEFAULT_NEW_ALIGNMENT__)
                 data = (T *)::operator new(length * sizeof(T), std::align_val_t{alignof(T)});
             else
                 data = (T *)::operator new(length * sizeof(T));
-            chunks[std::bit_width(length) - 1].store(data, std::memory_order_release);
+            chunks[std::bit_width((std::uint32_t)length) - 1].store(data, std::memory_order_release);
             capacity_ += length;
         }
     }
 
-    // 前置条件：追加后元素总数不超过 2^32 - 1，所需分块的字节数可用 std::size_t 表示。
+    // 前置条件：追加后元素总数不超过 2^32 - 1，所需分块的字节数可用 mss::size_t 表示。
     void push_back(T value) {
-        const std::size_t index = size_.load(std::memory_order_relaxed);
+        const mss::size_t index = size_.load(std::memory_order_relaxed);
         if (index == capacity_) reserve(index + 1);
         const std::uint32_t key = index + 1;
         const int block = std::bit_width(key) - 1;
-        T *const slot = chunks[block].load(std::memory_order_relaxed) + (key - (std::size_t{1} << block));
+        T *const slot = chunks[block].load(std::memory_order_relaxed) + (key - (mss::size_t{1} << block));
         std::memcpy(slot, &value, sizeof(T));
         size_.store(key, std::memory_order_release);
     }
 
   private:
     std::atomic<T *> chunks[32];
-    std::atomic<std::size_t> size_;
-    std::size_t capacity_;
+    std::atomic<mss::size_t> size_;
+    mss::size_t capacity_;
 };
 
 } // 命名空间 mss

@@ -30,6 +30,7 @@ struct GamePlay {
         // 只读借用当前公开盘面和实旗。推进或重开本盘前完成读取。
         const probability::ObservedBoard::Result &board() const;
         const DynamicBitset &flags() const;
+        const Position::State &position() const;
         // 含续打起点之前已经付出的点击。
         int paid() const;
 
@@ -45,15 +46,6 @@ struct GamePlay {
         vector<thrp::Move> candidates;
         vector<float> logits;
 
-        Turn();
-        Turn(const Turn &) = delete;
-        Turn &operator=(const Turn &) = delete;
-        ~Turn();
-
-      private:
-        friend struct GamePlay;
-        struct State;
-        State *state;
     };
 
     // 以系统真随机种子开 16×16、40 雷的高潜新盘（3BV/DOM > 160%），首击 (0,0) 必安全。
@@ -69,7 +61,7 @@ struct GamePlay {
     void startRollout(Match &rollout, const Match &root, const bitMask<4> &mines, int worldBv, const thrp::Move &first);
 
     // 直接执行可确定的招法，直到需要策略评分、对局结束或续打严格超过其累计击数上限。
-    // 返回 true 时覆写同序的候选和特征，主盘含完整存活标记。返回 false 时没有新决策。
+    // 返回 true 时覆写同序的候选和特征，仅包含已验证存活的候选。返回 false 时没有新决策。
     // 提交推理后可独立复用 input。
     bool nextDecision(Match &match, Turn &turn, InferReservoir::Input &input);
     // 每执行一手自动招后同步调用 observe，此时可读取新的公开盘面、旗和点击数。
