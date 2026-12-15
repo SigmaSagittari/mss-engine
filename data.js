@@ -6,17 +6,16 @@ const modes = {play:"Play",editor:"Editor",analysis:"Analysis",review:"Reviewer"
 
 function draft(source) {
     const {rows,cols,mines} = source;
-    const board = {rows,cols,mines,flags:source.flags ?? [],usedFlags:source.usedFlags ?? [],opens:source.opens ?? 0};
-
+    const flags = [...(source.flags ?? [])];
     const cells = [...source.cells];
     for (const cell of source.candidates ?? []) cells[cell] = "G";
     cells.forEach((v,i)=>{
         if (v === "F") {
             cells[i] = "?";
-            board.flags.push(i);
+            if (!flags.includes(i)) flags.push(i);
         }
     });
-    return {...board,cells:cells.join("")};
+    return {rows,cols,mines,flags,opens:source.opens ?? 0,cells:cells.join("")};
 }
 
 function david({rows,cols,mines,cells,flags}) {

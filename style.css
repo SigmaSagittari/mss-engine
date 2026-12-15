@@ -377,7 +377,6 @@ button.help-icon {
 .review-buttons, .edit-keys { flex-wrap: wrap; }
 .edit-keys label { font-size: 13px; }
 #cell-editor { grid-column: 1 / -1; }
-.cell.used-flag { color: #6d28d9; }
 .share-row { display:flex; gap:8px; }
 #share-url { flex:1; min-width:0; }
 #settings-dialog { width:min(720px,96vw); }

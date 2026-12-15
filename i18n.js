@@ -8,7 +8,6 @@ const messages = {
     showDom: ["展示 DOM 路径", "Show DOM path", "Hiện đường DOM"],
     both: ["单开 + 双击", "Open + Chord", "Mở + Bấm đúp"],
     copyLink: ["复制链接","Copy link","Sao chép liên kết"],
-    usedFlag: ["已用旗","Used flag","Cờ đã dùng"],
     conflictBasic: ["基础逻辑冲突","Conflicting clues","Mâu thuẫn số"],
     conflictMine: ["总雷数冲突","Mine count conflict","Sai số mìn"],
     conflictComponent: ["连通块无解","Inconsistent component","Vùng vô nghiệm"],

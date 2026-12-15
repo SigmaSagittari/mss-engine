@@ -240,7 +240,6 @@ function paintCell(button, cell, state) {
     if (value >= "1" && value <= "8") classes += " number-" + value;
     if (value === "S") classes += " forced-safe";
     if (value === "M") classes += " forced-mine";
-    if (mode === "analysis" && state.used?.has(cell)) classes += " used-flag";
     if (addFlag) classes += " thrp-flag";
     if (removeFlag) classes += " thrp-unflag";
 

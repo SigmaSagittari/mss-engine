@@ -117,7 +117,7 @@ function render() {
         if (analyzing) {
             byId("board-count-row").hidden = false;
             byId("board-count").textContent = formatCount(state.probability.totalWays);
-            items.push(["CLS",state.opens + state.usedFlags.length]);
+            items.push(["CLS",state.opens + state.flags.length]);
         } else items.push(["CLS",state.clicks]);
     }
     metrics(items);

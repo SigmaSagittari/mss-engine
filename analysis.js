@@ -140,7 +140,7 @@ export function initAnalysis(host) {
         detail = null;
         const probability = keep ? state.probability : await request("analysis/probability");
         if (id !== revision) return;
-        state = {...board,board,probability,selected,playerFlags:new Set(board.flags),used:new Set(board.usedFlags),
+        state = {...board,board,probability,selected,playerFlags:new Set(board.flags),
             candidates:new Set(Array.from(board.cells, (v,i)=>v==="G"?i:-1).filter(i=>i>=0))};
         if (!keep || document.activeElement !== opens) opens.value = board.opens;
         host.render();
@@ -151,11 +151,10 @@ export function initAnalysis(host) {
             if (host.mode !== "analysis") return;
             const patch = {};
             if (value === "opens") patch.opens = cell;
-            else if (value === "flag" || value === "used") {
+            else if (value === "flag") {
                 if (/[0-8]/.test(state.cells[cell])) return;
-                const key = value === "flag" ? "flags" : "usedFlags";
-                const list = state[key];
-                patch[key] = list.includes(cell) ? list.filter(id=>id!==cell) : [...list,cell];
+                const list = state.flags;
+                patch.flags = list.includes(cell) ? list.filter(id=>id!==cell) : [...list,cell];
             } else patch.changes = [{cell,value:value==="G" && state.cells[cell]==="G" ? "?" : value}];
             cancel(!!patch.changes);
             const next = await request("analysis/edit",patch);
@@ -200,7 +199,7 @@ export function initAnalysis(host) {
         if (changed === "environment" || changed === "shape") {
             job = null;
             resetSelection();
-            if (!isEfficiency() && ["flag","used"].includes(brush)) {
+            if (!isEfficiency() && brush === "flag") {
                 brush = null;
                 for (const key of keys) key.setAttribute("aria-pressed","false");
             }
