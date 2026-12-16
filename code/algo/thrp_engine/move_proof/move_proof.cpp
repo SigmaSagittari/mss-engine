@@ -13,21 +13,19 @@ namespace mss::thrp {
 
 struct MoveProof::Workspace {
     // 每个目标占一位，记录原策略可能为哪些目标付过同一次单开或双击。
-    // 只在需要抵消一面新旗时使用，按当前候选中心区分记录。
+    // 危险：只在需要抵消新旗时分配，首次访问由 recorded 置位并初始化。
     struct Payment {
-        int center;
         std::uint8_t opens, chords;
-        Payment() : center(-1), opens(0), chords(0) {}
     };
 
     struct Graph {
         Topology topology;
         ClickPlans::Frontier frontier;
-        DynamicBitset safe, mines, hidden, zeros, eligible;
+        DynamicBitset safe, mines, hidden, zeros, eligible, recorded;
         vector<Payment> payments;
     } graph;
-    DynamicBitset island;
-    vector<int> queue, visited;
+    DynamicBitset island, visited;
+    vector<int> queue;
     vector<Move> moves;
 };
 
@@ -73,8 +71,11 @@ bool MoveProof::prepare(Graph &graph, const Position::State &position, const Pos
         return false;
 
     const probability::Basic::Mark *marks = position.basic.marks[0];
-    for (int cell = 0; cell < cells; ++cell)
-        if (marks[cell] == probability::Basic::Mark::F) mines.set(cell);
+    for (int cell = 0, left = position.basic.mineSum; left && cell < cells; ++cell)
+        if (marks[cell] == probability::Basic::Mark::F) {
+            mines.set(cell);
+            --left;
+        }
     hidden.andNot(mines);
     frontier.hidden = hidden;
     frontier.hidden |= mines;
@@ -121,7 +122,6 @@ bool MoveProof::prepareLocal(Graph &graph) {
             frontier.centers.set(n);
     });
     frontier.centers.andNot(frontier.hidden);
-    graph.payments.clear();
     return true;
 }
 
@@ -156,7 +156,7 @@ bool MoveProof::pays(Graph &graph, int center, int added, const DynamicBitset &u
 }
 
 template <class Graph>
-bool MoveProof::witness(Graph &graph, int target, int center, int added, const DynamicBitset &used, unsigned bit, unsigned &prior) {
+bool MoveProof::witness(Graph &graph, int target, int added, const DynamicBitset &used, unsigned bit, unsigned &prior) {
     Topology &topology = graph.topology;
     ClickPlans::Frontier &frontier = graph.frontier;
     DynamicBitset &mines = graph.mines;
@@ -167,9 +167,9 @@ bool MoveProof::witness(Graph &graph, int target, int center, int added, const D
     auto record = [&](int cell, bool chord) {
         if (added < 0) return;
         Workspace::Payment &payment = payments[cell];
-        if (payment.center != center) {
+        if (!graph.recorded.test(cell)) {
+            graph.recorded.set(cell);
             payment = {};
-            payment.center = center;
         }
         std::uint8_t &seen = chord ? payment.chords : payment.opens;
         if ((seen & separate) && (!chord || !pays(graph, cell, added, used))) separate &= ~seen;
@@ -232,9 +232,10 @@ bool MoveProof::chord(Graph &graph, int center, const Position::State &position,
         }
     }
     if (CountBits()(flags) != digit || CountBits()(witnesses) < 1 + (added >= 0)) return false;
-    if (added >= 0 && !payments.size) {
+    if (added >= 0) {
         payments.resize(topology.cellCount());
-        std::fill_n(payments.data, payments.size, Workspace::Payment{});
+        graph.recorded.resize(topology.cellCount());
+        graph.recorded.clear();
     }
 
     for (unsigned bits = targets; bits; bits &= bits - 1)
@@ -242,7 +243,7 @@ bool MoveProof::chord(Graph &graph, int center, const Position::State &position,
     unsigned prior = 0;
     for (unsigned bits = witnesses; bits; bits &= bits - 1) {
         const int i = std::countr_zero(bits);
-        if (!witness(graph, near[i], center, added, position.usedFlags, 1u << i, prior)) continue;
+        if (!witness(graph, near[i], added, position.usedFlags, 1u << i, prior)) continue;
         move = ClickPlans().chord(topology, frontier, position.flags, center, (std::uint8_t)flags).move;
         return true;
     }
@@ -276,35 +277,42 @@ bool MoveProof::localCheck(Graph &graph, const Position::State &position, Move &
     });
 }
 
-// 共用已揭中心的未揭块也要合并。以起点格号区分搜索，碰到未定格后，
-// 本次访问过的点都已连通到未定格。后续从其他起点碰到它们时可直接排除。
+// 只从未揭必安格扩展，已揭中心连接相邻的未揭块，必雷只记入边界。
 template <class Graph>
-bool MoveProof::closed(Graph &graph, int start, vector<int> &queue, vector<int> &visited) {
-    Topology &topology = graph.topology;
-    ClickPlans::Frontier &frontier = graph.frontier;
-    DynamicBitset &safe = graph.safe;
-    DynamicBitset &mines = graph.mines;
-    if (visited[start] >= 0) return false;
+bool MoveProof::closed(Graph &graph, int start, const Position::State &position, DynamicBitset &island, DynamicBitset &visited,
+                       vector<int> &queue) {
+    const Topology &topology = graph.topology;
+    const DynamicBitset &hidden = graph.frontier.hidden, &mines = graph.mines;
+    island.clear();
     queue.clear();
-    queue.push_back(start);
-    visited[start] = start;
-    auto visit = [&](int cell) {
-        if (visited[cell] == start || !frontier.hidden.test(cell)) return true;
-        if (visited[cell] >= 0 || (!safe.test(cell) && !mines.test(cell))) return false;
-        visited[cell] = start;
-        queue.push_back(cell);
+    auto visit = [&](int c) {
+        if (island.test(c)) return true;
+        island.set(c);
+        if (mines.test(c)) return true;
+        if (visited.test(c) || (hidden.test(c) && (!graph.safe.test(c) || position.flags.test(c)))) return false;
+        visited.set(c);
+        queue.push_back(c);
         return true;
     };
+    if (!visit(start)) return false;
     for (int i = 0; i < queue.size; ++i) {
-        for (int n : topology.adjacent(queue[i])) {
-            if (visited[n] == start) continue;
-            if (visited[n] >= 0) return false;
-            if (frontier.hidden.test(n)) {
-                if (!visit(n)) return false;
-            } else {
-                visited[n] = start;
-                for (int other : topology.adjacent(n))
-                    if (!visit(other)) return false;
+        int c = queue[i];
+        for (int n : topology.adjacent(c))
+            if ((hidden.test(c) || hidden.test(n)) && !visit(n)) return false;
+    }
+    island &= hidden;
+    // 能省击的中心至少有两个目标。新旗若也能服务岛外双击，岛内费用就不能独立结算。
+    for (int i = 0; i < queue.size; ++i) {
+        int center = queue[i], targets = 0;
+        for (int n : topology.adjacent(center)) targets += island.test(n) && !mines.test(n);
+        if (targets < 2) continue;
+        if (position.board.cells[0][center] == probability::ObservedBoard::CellState::Num0) return false;
+        for (int mine : topology.adjacent(center)) {
+            if (!mines.test(mine) || position.usedFlags.test(mine)) continue;
+            for (int other : topology.adjacent(mine)) {
+                if (mines.test(other)) continue;
+                for (int n : topology.adjacent(other))
+                    if (graph.hidden.test(n) && !island.test(n)) return false;
             }
         }
     }
@@ -313,22 +321,16 @@ bool MoveProof::closed(Graph &graph, int start, vector<int> &queue, vector<int> 
 
 template <class Graph>
 bool MoveProof::isolatedIsland(Graph &graph, const Position::State &position, Move &move) {
-    Topology &topology = graph.topology;
-    DynamicBitset &safe = graph.safe;
-    DynamicBitset &mines = graph.mines;
-    DynamicBitset &island = getWorkspace().island;
+    DynamicBitset &island = getWorkspace().island, &visited = getWorkspace().visited;
     vector<int> &queue = getWorkspace().queue;
-    vector<int> &visited = getWorkspace().visited;
     vector<Move> &moves = getWorkspace().moves;
-    visited.resize(topology.cellCount());
-    std::fill_n(visited.data, visited.size, -1);
-    if (!firstMatch(safe, [&](int cell) { return closed(graph, cell, queue, visited); })) return false;
-
-    island.resize(topology.cellCount());
-    island.clear();
-    for (int i = 0; i < queue.size; ++i)
-        island.set(queue[i]);
-    Dom().plan(position, island, mines, moves);
+    visited.resize(graph.topology.cellCount());
+    visited.clear();
+    island.resize(visited.size());
+    if (!firstMatch(graph.safe, [&](int c) { return !visited.test(c) && closed(graph, c, position, island, visited, queue); }))
+        return false;
+    graph.mines &= island;
+    Dom().plan(position, island, graph.mines, moves);
     if (!Cancellation::Check().running()) return false;
     assert_(moves.size > 0, "含必安格的确定孤岛必须有解");
     move = moves[0];

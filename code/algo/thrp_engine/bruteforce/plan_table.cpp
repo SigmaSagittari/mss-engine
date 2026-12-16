@@ -4,35 +4,73 @@
 #include <bit>
 
 #include "core/compiler.h"
+#include "core/datastructure/flat_hashtable.h"
 #include "core/datastructure/bit_mask.h"
 
 namespace mss::thrp {
 
 struct PlanTable::Workspace {
+    using Mask = std::uint64_t;
     struct Cell {
         bool hidden, center, single, flag, selected;
         unsigned char targets;
         int region, last, mark, order;
-        unsigned bit;
+        Mask bit;
     };
     struct Layer {
-        unsigned hit, flags, close, keep;
-        int offset;
-        unsigned long long neighbors;
-        bool anchored;
+        Mask hit, flags, close, keep, next;
+        mss::size_t offset;
+        bool connected;
     };
-    struct Bound {
-        int pass, take, failed;
-        unsigned long long contact;
+    struct Choice { int next[2], plans, left, previous; };
+    struct Key {
+        Mask hit;
+        int layer, contacts;
+        bool operator==(const Key &) const = default;
     };
+    struct Hash {
+        Mask operator()(Key k) const {
+            return splitmix64(k.hit ^ ((Mask)k.layer << 48) ^ ((Mask)k.contacts << 20));
+        }
+    };
+    struct Signature { int first, size, next; };
+    struct Transition { int next[2], fee[2], lower; };
 
     vector<Cell> cells;
     vector<Layer> layers;
-    vector<unsigned char> known;
-    vector<Bound> bounds;
-    vector<unsigned long long> contacts;
+    vector<int> bounds, labels, parent, seen;
+    vector<Choice> tree;
+    // failed 存失败预算加一，first 串联同一前沿在不同可行预算下的决策。
+    struct Entry { int failed, first; };
+    FlatHashTable<Key, Entry, Hash> memo;
+    FlatHashTable<Key, int, Hash> sparse;
+    FlatHashTable<Mask, Transition> transitions;
+
+    // 一段连续多字位图对应一个待启动分量，按完整内容去重，编号 0 表示空集。
+    struct Contacts {
+        FlatHashTable<Mask, int> heads;
+        vector<Mask> contacts, scratch;
+        vector<Signature> signatures;
+
+        int intern() {
+            if (!scratch.size) return 0;
+            Mask hash = scratch.size;
+            for (int i = 0; i < scratch.size; ++i) hash = splitmix64(hash ^ scratch[i]);
+            int &head = heads[hash];
+            for (int id = head; id; id = signatures[id].next) {
+                Signature s = signatures[id];
+                if (s.size == scratch.size && std::equal(scratch.data, scratch.data + s.size, contacts.data + s.first)) return id;
+            }
+            signatures.push_back({(int)contacts.size, (int)scratch.size, head});
+            for (int i = 0; i < scratch.size; ++i) contacts.push_back(scratch[i]);
+            return head = signatures.size - 1;
+        }
+    } components;
+
     vector<int> region, ends, centers, singles, zeros, queue, selected;
     vector<int> active, marked;
+    vector<unsigned char> productive;
+    vector<unsigned> covers;
 };
 
 MSS_NOINLINE PlanTable::Workspace &PlanTable::getWorkspace() {
@@ -128,10 +166,11 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const Topol
     zeros.clear();
     for (int i = 0; i < region.size; ++i) {
         int c = region[i];
-        if (cells[c].center || !digits[c]) centers.push_back(c);
+        if (cells[c].center) centers.push_back(c);
         if (cells[c].single) singles.push_back(c);
         if (!digits[c]) zeros.push_back(c);
     }
+    constexpr int planLimit = 8192;
     const int count = centers.size;
     const int cols = topology.cols();
     int minCol = cols, maxCol = 0;
@@ -147,7 +186,6 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const Topol
     layers.resize(count);
     auto factors = [&](int i, auto visit) {
         int center = centers[i];
-        if (!digits[center]) return;
         if (cells[center].single) visit(cells[center]);
         for (int n : topology.adjacent(center))
             if (cells[n].single || cells[n].flag) visit(cells[n]);
@@ -157,36 +195,25 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const Topol
 
     // 只给跨扫描位置的格子分配位。前沿太宽时放松部分因子，叶子仍按实际格号结算。
     for (int i = 0; i < count; ++i) cells[centers[i]].order = i + 1;
-    bool full = true;
-    unsigned live = 0;
-    int size = 0;
+    using Mask = Workspace::Mask;
+    vector<int> &selected = getWorkspace().selected, &queue = getWorkspace().queue;
+    selected.clear();
+    const int words = (count + 63) / 64;
+    Mask live = 0;
+    mss::size_t size = 0;
+    int fixed = 0;
+
     for (int i = 0; i < count; ++i) {
         Workspace::Layer &layer = layers[i];
-        int c = centers[i];
-        layer = {0, 0, 0, 0, size, 0, !cells[c].hidden};
-        for (int n : topology.adjacent(c)) {
-            if (!cells[n].order || cells[n].region != cells[c].region) continue;
-            int delta = cells[n].order - (i + 1);
-            if (delta > 64 || delta < -64) {
-                layer.anchored = true;
-                full = false;
-            } else if (delta > 0) layer.neighbors |= 1ULL << (delta - 1);
-        }
-        size += 1 << std::bit_width(live);
-        // 超出前沿表的存储预算时，后缀只计算中心费和启动费。
-        if (size >= (1 << 20)) {
-            full = false;
-            live = 0;
-            continue;
-        }
-        unsigned close = 0;
+        layer = {};
+        int width = std::bit_width(live);
+        layer.offset = width <= 14 ? size : -1;
+        if (layer.offset >= 0) size += 1 << width;
+        Mask close = 0;
         factors(i, [&](Workspace::Cell &cell) {
             if (!cell.mark) {
                 cell.mark = 1;
-                if (live != (1u << 18) - 1) {
-                    cell.bit = 1u << std::countr_one(live);
-                    live |= cell.bit;
-                } else full = false;
+                if (~live) live |= cell.bit = Mask{1} << std::countr_one(live);
             }
             layer.hit |= cell.bit;
             if (cell.flag) layer.flags |= cell.bit;
@@ -197,43 +224,87 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const Topol
         });
         layer.keep = live &= ~close;
     }
-    vector<Workspace::Bound> &bounds = getWorkspace().bounds;
+    // 一个零区只引入一个必启动分量。已揭中心合成一个预付的分量。
+    Workspace::Contacts &parts = getWorkspace().components;
+    vector<Mask> &scratch = parts.scratch, &contacts = parts.contacts;
+    parts.heads.clear();
+    parts.heads.reserve(count);
+    contacts.clear();
+    parts.signatures.resize(1);
+    parts.signatures[0] = {};
+    scratch.clear();
+    auto opening = [&](bool anchored) {
+        int first = scratch.size;
+        scratch.resize(first + words);
+        for (int j = first; j < scratch.size; ++j) scratch[j] = 0;
+        bool any = false;
+        auto add = [&](int j) {
+            if (j < 0) return;
+            scratch[first + j / 64] |= Mask{1} << (j % 64);
+            any = true;
+        };
+        if (anchored) {
+            for (int i = 0; i < count; ++i)
+                if (!cells[centers[i]].hidden) add(i);
+        } else {
+            for (int i = 0; i < queue.size; ++i)
+                for (int n : topology.adjacent(queue[i])) {
+                    if (!digits[n] && cells[n].hidden && !cells[n].selected) {
+                        cells[n].selected = true;
+                        queue.push_back(n);
+                    }
+                    add(cells[n].order - 1);
+                }
+        }
+        if (!any) scratch.size = first;
+        if (anchored && any) --fixed;
+        if (!anchored && !any) ++fixed;
+    };
+    for (int i = 0; i < zeros.size; ++i) {
+        int c = zeros[i];
+        if (cells[c].selected) continue;
+        cells[c].selected = true;
+        queue.clear();
+        queue.push_back(c);
+        opening(false);
+    }
+    opening(true);
+    const int root = parts.intern();
+    for (int i = 0; i < singles.size; ++i) fixed += !cells[singles[i]].mark;
+    vector<int> &bounds = getWorkspace().bounds;
+    FlatHashTable<Workspace::Key, int, Workspace::Hash> &sparse = getWorkspace().sparse;
     bounds.resize(size);
-    vector<unsigned char> &known = getWorkspace().known;
-    known.resize(size);
-    std::fill_n(known.data, size, 0);
+    std::fill_n(bounds.data, size, -1);
+    sparse.clear();
     int visits = 0;
     bool stopped = false;
-    // 暂不计启动费，记录每条边到终点的下界。枚举时只沿预算允许的边走。
-    auto lower = [&](auto &self, int i, unsigned hit) -> int {
+    auto lower = [&](auto &self, int i, Mask hit) -> int {
         if (i == count || stopped) return 0;
-        const Workspace::Layer &layer = layers[i];
-        Workspace::Bound &bound = bounds[layer.offset + hit];
-        if (!known[layer.offset + hit]) {
-            known[layer.offset + hit] = 1;
-            bound.failed = -1;
-            if constexpr (Cancellable)
-                if (!(visits & 1023) && !task->running()) stopped = true;
-            if (++visits > 300000) stopped = true;
-            unsigned next = hit | layer.hit;
-            bound.pass = CountBits()(layer.close & ~hit) + self(self, i + 1, hit & layer.keep);
-            bound.take = (digits[centers[i]] != 0) + CountBits()((layer.flags & ~hit) | (layer.close & ~next)) + self(self, i + 1, next & layer.keep);
-        }
-        return std::min(bound.pass, bound.take);
+        const Workspace::Layer &l = layers[i];
+        if (l.offset >= 0) {
+            if (bounds[l.offset + hit] >= 0) return bounds[l.offset + hit];
+        } else if (int *cost = sparse.find({hit, i, 0})) return *cost;
+        if constexpr (Cancellable)
+            if (!(visits & 1023) && !task->running()) stopped = true;
+        if (++visits > 300000) stopped = true;
+        Mask next = hit | l.hit;
+        int cost = std::min(CountBits()(l.close & ~hit) + self(self, i + 1, hit & l.keep),
+                            1 + CountBits()(l.flags & ~hit) + self(self, i + 1, next & l.keep));
+        if (l.offset >= 0) bounds[l.offset + hit] = cost;
+        else sparse.emplace({hit, i, 0}, cost);
+        return cost;
     };
-    int floor = lower(lower, 0, 0);
+    int floor = lower(lower, 0, 0) + fixed + (root != 0);
     if (stopped) return Coverage::Unavailable;
-
-    vector<int> &selected = getWorkspace().selected, &queue = getWorkspace().queue;
-    selected.clear();
-    for (int i = 0; i < zeros.size; ++i) cells[zeros[i]].selected = true;
     int stamp = 1;
     const mss::size_t start = pool.cells.data.size;
+    vector<int> &active = getWorkspace().active;
     auto save = [&](int limit) {
         ++stamp;
         Pool::Plan plan{};
         plan.seeds = pool.cells.push_back();
         int cost = selected.size;
+        active.clear();
         // 每个不含已揭中心的连通块都要单开一次，块中任意中心或零格均可启动。
         for (int i = 0; i < selected.size + zeros.size; ++i) {
             int x = i < selected.size ? selected[i] : zeros[i - selected.size];
@@ -245,11 +316,13 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const Topol
             for (int j = 0; j < queue.size; ++j) {
                 int c = queue[j];
                 anchored |= !cells[c].hidden;
-                for (int n : topology.adjacent(c))
-                    if (cells[n].selected && cells[n].mark != stamp) {
-                        cells[n].mark = stamp;
-                        queue.push_back(n);
-                    }
+                for (int n : topology.adjacent(c)) {
+                    Workspace::Cell &cell = cells[n];
+                    if (cell.mark == stamp || cell.region != cells[c].region) continue;
+                    if (cell.selected) queue.push_back(n);
+                    else if (cell.flag) active.push_back(n);
+                    cell.mark = stamp;
+                }
             }
             if (!anchored) {
                 ++cost;
@@ -259,12 +332,7 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const Topol
             }
         }
         plan.flags = pool.cells.push_back();
-        for (int i = 0; i < selected.size; ++i)
-            for (int n : topology.adjacent(selected[i])) {
-                if ((!cells[n].single && !cells[n].flag) || cells[n].mark == stamp) continue;
-                cells[n].mark = stamp;
-                if (cells[n].flag) pool.cells.push_back(plan.flags, n);
-            }
+        for (int i = 0; i < active.size; ++i) pool.cells.push_back(plan.flags, active[i]);
         plan.singles = pool.cells.push_back();
         for (int i = 0; i < singles.size; ++i)
             if (cells[singles[i]].mark != stamp) pool.cells.push_back(plan.singles, singles[i]);
@@ -277,86 +345,194 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const Topol
         for (int i = 0; i < selected.size; ++i)
             pool.cells.push_back(plan.centers, selected[i]);
         pool.plans.push_back(plans, plan);
-        if (plans.count > 8192 || pool.cells.data.size - start > 262144) stopped = true;
+        if (plans.count > planLimit || pool.cells.data.size - start > 262144) stopped = true;
     };
-    // 第 0 项合并所有已启动分量，其余项分别记录仍可接触的未来中心。
-    // 相对距离超过一字的边只放松启动下界，不影响最终连通性核算。
-    vector<unsigned long long> &contacts = getWorkspace().contacts;
-    // 跨越当前位置的边只来自前一字范围内的中心，每个中心至多属于一个分量。
-    int stride = std::min(count, 64) + 2;
-    contacts.resize(((mss::size_t)count + 1) * stride);
-    contacts[0] = 0;
-    auto visit = [&](auto &self, int i, unsigned hit, int left, int limit, int groups) -> void {
-        if (stopped || left < 0) return;
+    // 逆序合并后缀中心。即便允许任选所有未来双击，互不连通的启动分量仍须分别付费。
+    vector<int> &parent = getWorkspace().parent, &seen = getWorkspace().seen, &labels = getWorkspace().labels;
+    parent.resize(count);
+    seen.resize(count);
+    labels.resize(count);
+    auto find = [&](int x) {
+        while (parent[x] != x) x = parent[x] = parent[parent[x]];
+        return x;
+    };
+    int components = 0;
+    for (int i = count - 1; i >= 0; --i) {
+        ++components;
+        labels[i] = parent[i] = i;
+        for (int n : topology.adjacent(centers[i])) {
+            int j = cells[n].order - 1;
+            if (j <= i || cells[n].region != cells[centers[i]].region) continue;
+            if (words == 1) layers[i].next |= Mask{1} << j;
+            int r = find(j);
+            if (r != i) --components;
+            labels[r] = parent[r] = i;
+        }
+        layers[i].connected = components == 1;
+    }
+    FlatHashTable<Mask, Workspace::Transition> &transitions = getWorkspace().transitions;
+    transitions.clear();
+    transitions.reserve(count * 4);
+    auto advance = [&](int i, int id) {
+        Mask key = ((Mask)i << 32) | id;
+        if (const Workspace::Transition *cached = transitions.find(key)) return *cached;
+        Workspace::Signature s = parts.signatures[id];
+        Workspace::Transition out{};
+        int word = i / 64;
+        Mask bit = Mask{1} << (i % 64);
+        if (s.size && (s.size == words || layers[i].connected)) out.lower = 1;
+        else if (s.size) {
+            // 合并树上父编号就是该边进入后缀的层号。
+            for (int j = i; j < count; ++j) {
+                seen[j] = 0;
+                parent[j] = labels[j] < i ? j : labels[j];
+            }
+            for (int k = 0; k < s.size; k += words) {
+                int a = -1;
+                for (int j = word; j < words; ++j)
+                    for (Mask bits = contacts[s.first + k + j]; bits; bits &= bits - 1) {
+                        int b = find(j * 64 + std::countr_zero(bits));
+                        if (a < 0) a = b;
+                        else parent[b] = a;
+                    }
+            }
+            for (int k = 0; k < s.size; k += words) {
+                int j = word;
+                while (!contacts[s.first + k + j]) ++j;
+                int a = find(j * 64 + std::countr_zero(contacts[s.first + k + j]));
+                if (!seen[a]) {
+                    ++out.lower;
+                    seen[a] = 1;
+                }
+            }
+        }
+        for (int take = 0; take < 2; ++take) {
+            scratch.resize(s.size + take * words);
+            int end = take * words;
+            if (take && words == 1) scratch[0] = layers[i].next;
+            else if (take) {
+                std::fill_n(scratch.data, words, 0);
+                for (int n : topology.adjacent(centers[i])) {
+                    int j = cells[n].order - 1;
+                    if (j > i && cells[n].region == cells[centers[i]].region)
+                        scratch[j / 64] |= Mask{1} << (j % 64);
+                }
+            }
+            for (int k = 0; k < s.size; k += words) {
+                const Mask *part = contacts.data + s.first + k;
+                bool merge = take && (part[word] & bit);
+                if (words == 1) {
+                    Mask rest = *part & ~bit;
+                    if (merge) scratch[0] |= rest;
+                    else if (rest) scratch[end++] = rest;
+                    else ++out.fee[take];
+                    continue;
+                }
+                Mask any = 0;
+                for (int j = 0; j < words; ++j) {
+                    Mask rest = j == word ? part[j] & ~bit : part[j];
+                    if (merge) scratch[j] |= rest;
+                    else scratch[end + j] = rest;
+                    any |= rest;
+                }
+                if (!merge) {
+                    if (any) end += words;
+                    else ++out.fee[take];
+                }
+            }
+            if (take && std::all_of(scratch.data, scratch.data + words, [](Mask m) { return !m; })) {
+                ++out.fee[take];
+                end -= words;
+                std::copy_n(scratch.data + end, words, scratch.data);
+            }
+            scratch.size = end;
+            out.next[take] = parts.intern();
+        }
+        transitions.emplace(key, out);
+        return out;
+    };
+    FlatHashTable<Workspace::Key, Workspace::Entry, Workspace::Hash> &memo = getWorkspace().memo;
+    vector<Workspace::Choice> &tree = getWorkspace().tree;
+    memo.clear();
+    memo.reserve(count * 8);
+    tree.resize(2);
+    tree[0] = {};
+    tree[1] = {{}, 1, 0, 0};
+    auto decide = [&](auto &self, int i, Mask hit, int id, int left) -> int {
+        if (left < 0 || stopped) return 0;
+        if (i == count) return 1;
+        const Workspace::Layer &l = layers[i];
+        int minimum = l.offset >= 0 ? bounds[l.offset + hit] : lower(lower, i, hit);
+        // 尚有待启动分量时至少再付一击。
+        if (minimum + (id != 0) > left) return 0;
+        Mask covered = hit | l.hit;
+        Workspace::Key key{hit, i, id};
+        const Workspace::Entry entry = memo[key];
+        if (entry.failed > left) return 0;
+        for (int k = entry.first; k; k = tree[k].previous)
+            if (tree[k].left == left) return k;
         if constexpr (Cancellable)
             if (!(visits & 511) && !task->running()) stopped = true;
         if (++visits > 250000) stopped = true;
-        if (i == count) {
+        if (stopped) return 0;
+        const Workspace::Transition step = advance(i, id);
+        Workspace::Choice node{};
+        if (minimum + step.lower <= left) {
+            node.next[0] = self(self, i + 1, hit & l.keep, step.next[0], left - CountBits()(l.close & ~hit) - step.fee[0]);
+            node.plans = tree[node.next[0]].plans;
+            if (node.plans <= planLimit) {
+                node.next[1] = self(self, i + 1, covered & l.keep, step.next[1], left - 1 - CountBits()(l.flags & ~hit) - step.fee[1]);
+                node.plans += tree[node.next[1]].plans;
+            }
+        }
+        if (stopped) return 0;
+        if (!node.plans) {
+            memo[key].failed = left + 1;
+            return 0;
+        }
+        node.plans = std::min(node.plans, planLimit + 1);
+        node.left = left;
+        node.previous = entry.first;
+        tree.push_back(node);
+        memo[key].first = tree.size - 1;
+        return tree.size - 1;
+    };
+    auto emit = [&](auto &self, int i, int id, int limit) -> void {
+        if (!id || stopped) return;
+        if (id == 1) {
+            if constexpr (Cancellable)
+                if (!(plans.count & 63) && !task->running()) { stopped = true; return; }
             save(limit);
             return;
         }
-        const Workspace::Layer &layer = layers[i];
-        Workspace::Bound &bound = bounds[layer.offset + hit];
-        if (std::min(bound.pass, bound.take) > left) return;
-        unsigned long long *from = contacts.data + i * stride, *to = from + stride;
-        // 相同覆盖和连通前沿下，已失败的预算可以排除更小的预算。
-        unsigned long long signature = 1;
-        if (groups <= 6 && full) {
-            for (int j = 0; j < groups; ++j) {
-                if (from[j] >= 1024) {
-                    signature = 0;
-                    break;
-                }
-                signature = (signature << 10) | from[j];
-            }
-            if (signature && bound.failed >= left && signature == bound.contact) return;
-        } else signature = 0;
-        int before = plans.count, budget = left;
-        int c = centers[i];
-        if (digits[c] && bound.pass <= left) {
-            int next = 1;
-            to[0] = from[0] >> 1;
-            for (int j = 1; j < groups; ++j)
-                if (from[j] >> 1) to[next++] = from[j] >> 1;
-            self(self, i + 1, hit & layer.keep, left - CountBits()(layer.close & ~hit) - (groups - next), limit, next);
-        }
-        if (bound.take <= left) {
-            unsigned long long join = layer.neighbors;
-            int groupsLeft = 1;
-            to[0] = from[0] >> 1;
-            for (int j = 1; j < groups; ++j) {
-                if (from[j] & 1) join |= from[j] >> 1;
-                else to[groupsLeft++] = from[j] >> 1;
-            }
-            if (layer.anchored || (from[0] & 1)) to[0] |= join;
-            else if (join) to[groupsLeft++] = join;
-            else --left;
-            if (digits[c]) {
-                selected.push_back(c);
-                cells[c].selected = true;
-                --left;
-            }
-            unsigned next = hit | layer.hit;
-            self(self, i + 1, next & layer.keep, left - CountBits()((layer.flags & ~hit) | (layer.close & ~next)), limit, groupsLeft);
-            if (digits[c]) {
-                cells[c].selected = false;
-                --selected.size;
-            }
-        }
-        if (signature && before == plans.count && !stopped) {
-            bound.failed = budget;
-            bound.contact = signature;
+        const Workspace::Choice &node = tree[id];
+        self(self, i + 1, node.next[0], limit);
+        if (node.next[1]) {
+            int c = centers[i];
+            selected.push_back(c);
+            cells[c].selected = true;
+            self(self, i + 1, node.next[1], limit);
+            cells[c].selected = false;
+            --selected.size;
         }
     };
-    auto collect = [&](int limit) {
+    auto reset = [&] {
         plans.count = 0;
         pool.plans.pop_back(plans);
         pool.cells.data.size = start;
         visits = 0;
         stopped = false;
-        visit(visit, 0, 0, limit, limit, 1);
+    };
+    auto collect = [&](int limit) {
+        reset();
+        int path = decide(decide, 0, 0, root, limit - fixed);
+        if (tree[path].plans > planLimit) stopped = true;
+        if (!stopped) emit(emit, 0, path, limit);
         return !stopped && plans.count;
     };
+    // 单开、启动和新旗各占不同格，另计每个双击。预算覆盖该上界时，全部中心子集都可行。
+    const bool allFit = slack >= region.size + count;
+    const bool overflow = allFit && count >= std::bit_width((unsigned)planLimit);
     if (least < 0) {
         least = floor;
         while (!collect(least)) {
@@ -364,8 +540,45 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const Topol
             ++least;
         }
         if (!slack) return Coverage::Complete;
+        if (overflow) return Coverage::RootOptimum;
     }
-    if (collect(least + slack)) return Coverage::Complete;
+    if (allFit && !overflow) {
+        // 全子集数已证明不超过表容量。末次双击若只能多揭一格，可等价换成单开。
+        // 从末招反推可用子集；同一格在更早的中心已揭开或已被覆盖时，不再算作新目标。
+        vector<unsigned char> &productive = getWorkspace().productive;
+        vector<unsigned> &covers = getWorkspace().covers;
+        productive.resize(1 << count);
+        covers.resize(topology.cellCount());
+        std::fill_n(covers.data, covers.size, 0);
+        for (int i = 0; i < count; ++i) {
+            covers[centers[i]] |= 1u << i;
+            for (int n : topology.adjacent(centers[i])) covers[n] |= 1u << i;
+        }
+        reset();
+        for (int mask = 0; mask < productive.size; ++mask) {
+            if constexpr (Cancellable)
+                if (!(mask & 63) && !task->running()) return Coverage::Unavailable;
+            productive[mask] = !mask;
+            for (int bits = mask; bits && !productive[mask]; bits &= bits - 1) {
+                int i = std::countr_zero((unsigned)bits), before = mask ^ (1 << i);
+                if (!productive[before]) continue;
+                int fresh = 0;
+                for (int n : topology.adjacent(centers[i]))
+                    fresh += cells[n].hidden && digits[n] >= 0 && !(covers[n] & before);
+                productive[mask] = fresh >= 2;
+            }
+            if (!productive[mask]) continue;
+            for (int bits = mask; bits; bits &= bits - 1) {
+                int c = centers[std::countr_zero((unsigned)bits)];
+                selected.push_back(c);
+                cells[c].selected = true;
+            }
+            save(least + slack);
+            while (selected.size) cells[selected[--selected.size]].selected = false;
+            if (stopped) break;
+        }
+        if (!stopped) return Coverage::Complete;
+    } else if (!overflow && collect(least + slack)) return Coverage::Complete;
     if constexpr (Cancellable)
         if (task->cancelled()) return Coverage::Unavailable;
     if (slack && collect(least)) return Coverage::RootOptimum;

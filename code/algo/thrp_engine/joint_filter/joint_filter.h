@@ -39,37 +39,37 @@ struct JointFilter {
     Workspace &getWorkspace();
     template <bool Cancellable, class Graph, class Placement>
     bool place(Cancellation *task, Graph &g, Placement &p, const probability::ObservedBoard::Result &board, const vector<int> &status,
-               unsigned long long &memoryLeft);
+               std::uint64_t &memoryLeft);
     template <class Graph, class Ordering>
-    bool order(Graph &g, Ordering &o, const vector<int> &state, unsigned long long &memoryLeft);
+    bool order(Graph &g, Ordering &o, const vector<int> &state, std::uint64_t &memoryLeft);
     template <class Graph, class Ordering>
-    bool schedule(Graph &g, Ordering &o, const vector<int> &state, const Position::State &position, unsigned long long &memoryLeft);
+    bool schedule(Graph &g, Ordering &o, const vector<int> &state, const Position::State &position, std::uint64_t &memoryLeft);
     template <bool Cancellable, class Graph>
-    bool build(Cancellation *task, Graph &g, vector<int> &state, const Position::State &position, unsigned long long &memoryLeft);
+    bool build(Cancellation *task, Graph &g, vector<int> &state, const Position::State &position, std::uint64_t &memoryLeft);
     template <class Diagram, class Edge>
-    bool choice(Diagram &diagram, int variable, Edge safe, Edge mine, Edge &result, unsigned long long &memoryLeft);
+    bool choice(Diagram &diagram, int variable, Edge safe, Edge mine, Edge &result, std::uint64_t &memoryLeft);
     template <bool filter, bool Cancellable, class Diagram, class Edge, class Weights>
     bool apply(Cancellation *task, Diagram &diagram, Edge a, Edge b, const Diagram &other, long long balance, Weights weights, Edge &answer,
-               unsigned long long &memoryLeft);
+               std::uint64_t &memoryLeft);
     template <class Graph, class Frontier>
-    bool project(const Graph &g, bool clicks, Frontier &geometry, unsigned long long &memoryLeft);
+    bool project(const Graph &g, bool clicks, Frontier &geometry, std::uint64_t &memoryLeft);
     template <class Frontier, class Cell, class Layer, class Transition>
-    bool next(Frontier &geometry, unsigned state, Cell cell, const Layer &layer, Transition &result, unsigned long long &memoryLeft);
+    bool next(Frontier &geometry, unsigned state, Cell cell, const Layer &layer, Transition &result, std::uint64_t &memoryLeft);
     template <class Frontier, class Cell, class Layer, class Transition>
-    bool compute(Frontier &geometry, unsigned id, Cell cell, const Layer &l, Transition &result, unsigned long long &memoryLeft);
+    bool compute(Frontier &geometry, unsigned id, Cell cell, const Layer &l, Transition &result, std::uint64_t &memoryLeft);
     template <class Graph>
     void carry(const Graph &g, unsigned long long *p, int at);
     template <class Step>
     int digit(const Step &s, const unsigned long long *p);
     template <bool Cancellable, class Graph, class Walk, class Frontier, class Diagram>
-    bool measure(Cancellation *task, const Graph &g, Walk &walk, Frontier &geometry, Diagram &bv, unsigned long long &memoryLeft);
+    bool measure(Cancellation *task, const Graph &g, Walk &walk, Frontier &geometry, Diagram &bv, std::uint64_t &memoryLeft);
     template <class Money, bool Cancellable, class Graph, class Diagram, class Links, class History>
     bool solve(Cancellation *task, const Graph &g, const Diagram &bv, Diagram &output, Links &links, History &storage, int spent, Ratio minThrP,
-               unsigned long long &memoryLeft);
+               std::uint64_t &memoryLeft);
     template <bool Cancellable, class Graph, class Diagram>
-    bool collect(Cancellation *task, const Graph &g, const Diagram &bv, const Diagram &output, Result &result, unsigned long long &memoryLeft);
+    bool collect(Cancellation *task, const Graph &g, const Diagram &bv, const Diagram &output, Result &result, std::uint64_t &memoryLeft);
     template <bool Cancellable, class Graph, class Walk, class Links>
-    bool evaluate(Cancellation *task, const Graph &g, Walk &walk, Links &links, int spent, Ratio minThrP, Result &result, unsigned long long &memoryLeft);
+    bool evaluate(Cancellation *task, const Graph &g, Walk &walk, Links &links, int spent, Ratio minThrP, Result &result, std::uint64_t &memoryLeft);
 };
 
 } // 命名空间 mss::thrp

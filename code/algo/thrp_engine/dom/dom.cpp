@@ -127,6 +127,7 @@ void Dom::build(Graph &graph, const Grid<char> *layout, const Position::State *p
         assert_(island->size() == cells && islandMines->size() == cells, "孤岛位集与盘面尺寸不同");
         island->forEachSetBit([&](int cell) {
             assert_(frontier.hidden.test(cell), "孤岛只能包含未揭格");
+            if (islandMines->test(cell)) return;
             for (int n : topology.adjacent(cell))
                 assert_(!frontier.hidden.test(n) || island->test(n), "孤岛与岛外未揭格相邻");
         });

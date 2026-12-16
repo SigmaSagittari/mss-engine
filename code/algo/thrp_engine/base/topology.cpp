@@ -8,7 +8,7 @@
 namespace mss::thrp {
 
 void Topology::reset(int rows, int cols) {
-    unsigned long long memoryLeft = ~0ULL;
+    std::uint64_t memoryLeft = ~0ULL;
     reset(rows, cols, memoryLeft);
 }
 
@@ -17,7 +17,7 @@ unsigned long long Topology::release() {
     return neighbors.release();
 }
 
-bool Topology::reset(int rows, int cols, unsigned long long &memoryLeft) {
+bool Topology::reset(int rows, int cols, std::uint64_t &memoryLeft) {
     assert_(rows > 0 && cols > 0, "邻接表的行列数必须为正");
     if (rows == rows_ && cols == cols_) return true;
     assert_(rows <= (std::numeric_limits<int>::max)() / cols, "盘面格数超出格号范围");
@@ -31,12 +31,6 @@ bool Topology::reset(int rows, int cols, unsigned long long &memoryLeft) {
             forEachAdjacent(row, col, rows, cols, [&](int y, int x) { list.cells[list.count++] = y * cols + x; });
         }
     return true;
-}
-
-span<const Topology::CellId> Topology::adjacent(CellId cell) const {
-    assert_(0 <= cell && cell < cellCount(), "邻接表格号越界");
-    const Neighbors &list = neighbors[cell];
-    return {list.cells, list.count};
 }
 
 } // 命名空间 mss::thrp
