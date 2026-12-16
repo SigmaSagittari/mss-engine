@@ -69,8 +69,6 @@ struct PlanTable::Workspace {
 
     vector<int> region, ends, centers, singles, zeros, queue, selected;
     vector<int> active, marked;
-    vector<unsigned char> productive;
-    vector<unsigned> covers;
 };
 
 MSS_NOINLINE PlanTable::Workspace &PlanTable::getWorkspace() {
@@ -467,9 +465,10 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const Topol
         if (minimum + (id != 0) > left) return 0;
         Mask covered = hit | l.hit;
         Workspace::Key key{hit, i, id};
-        const Workspace::Entry entry = memo[key];
-        if (entry.failed > left) return 0;
-        for (int k = entry.first; k; k = tree[k].previous)
+        const Workspace::Entry *entry = memo.find(key);
+        if (entry && entry->failed > left) return 0;
+        const int first = entry ? entry->first : 0;
+        for (int k = first; k; k = tree[k].previous)
             if (tree[k].left == left) return k;
         if constexpr (Cancellable)
             if (!(visits & 511) && !task->running()) stopped = true;
@@ -492,7 +491,7 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const Topol
         }
         node.plans = std::min(node.plans, planLimit + 1);
         node.left = left;
-        node.previous = entry.first;
+        node.previous = first;
         tree.push_back(node);
         memo[key].first = tree.size - 1;
         return tree.size - 1;
@@ -530,9 +529,6 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const Topol
         if (!stopped) emit(emit, 0, path, limit);
         return !stopped && plans.count;
     };
-    // 单开、启动和新旗各占不同格，另计每个双击。预算覆盖该上界时，全部中心子集都可行。
-    const bool allFit = slack >= region.size + count;
-    const bool overflow = allFit && count >= std::bit_width((unsigned)planLimit);
     if (least < 0) {
         least = floor;
         while (!collect(least)) {
@@ -540,45 +536,8 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const Topol
             ++least;
         }
         if (!slack) return Coverage::Complete;
-        if (overflow) return Coverage::RootOptimum;
     }
-    if (allFit && !overflow) {
-        // 全子集数已证明不超过表容量。末次双击若只能多揭一格，可等价换成单开。
-        // 从末招反推可用子集；同一格在更早的中心已揭开或已被覆盖时，不再算作新目标。
-        vector<unsigned char> &productive = getWorkspace().productive;
-        vector<unsigned> &covers = getWorkspace().covers;
-        productive.resize(1 << count);
-        covers.resize(topology.cellCount());
-        std::fill_n(covers.data, covers.size, 0);
-        for (int i = 0; i < count; ++i) {
-            covers[centers[i]] |= 1u << i;
-            for (int n : topology.adjacent(centers[i])) covers[n] |= 1u << i;
-        }
-        reset();
-        for (int mask = 0; mask < productive.size; ++mask) {
-            if constexpr (Cancellable)
-                if (!(mask & 63) && !task->running()) return Coverage::Unavailable;
-            productive[mask] = !mask;
-            for (int bits = mask; bits && !productive[mask]; bits &= bits - 1) {
-                int i = std::countr_zero((unsigned)bits), before = mask ^ (1 << i);
-                if (!productive[before]) continue;
-                int fresh = 0;
-                for (int n : topology.adjacent(centers[i]))
-                    fresh += cells[n].hidden && digits[n] >= 0 && !(covers[n] & before);
-                productive[mask] = fresh >= 2;
-            }
-            if (!productive[mask]) continue;
-            for (int bits = mask; bits; bits &= bits - 1) {
-                int c = centers[std::countr_zero((unsigned)bits)];
-                selected.push_back(c);
-                cells[c].selected = true;
-            }
-            save(least + slack);
-            while (selected.size) cells[selected[--selected.size]].selected = false;
-            if (stopped) break;
-        }
-        if (!stopped) return Coverage::Complete;
-    } else if (!overflow && collect(least + slack)) return Coverage::Complete;
+    if (collect(least + slack)) return Coverage::Complete;
     if constexpr (Cancellable)
         if (task->cancelled()) return Coverage::Unavailable;
     if (slack && collect(least)) return Coverage::RootOptimum;

@@ -92,12 +92,12 @@ template <bool Single, bool Cancellable> struct BruteForce::Search::Kernel {
         const Layouts &layouts;
         Workspace::Scratch &worker;
         bool stopped;
-        Cache &cache;
+        Cache *cache;
         // 单字直接存在当前搜索中，多字借用本线程缓冲，递归期间不扩容。
         std::conditional_t<Single, Word[1], Word *> unopened;
 
-        MaskPosition(const Layouts &layouts, Workspace::Scratch &worker, Cache &cache)
-            : layouts(layouts), worker(worker), stopped(false), cache(cache) {
+        MaskPosition(const Layouts &layouts, Workspace::Scratch &worker)
+            : layouts(layouts), worker(worker), stopped(false), cache(nullptr) {
             worker.nodes = 0;
             const int n = layouts.candidateCount();
             worker.safeCandidates.resize(n);
@@ -418,7 +418,7 @@ int BruteForce::Search::Kernel<Single, Cancellable>::evaluate(MaskPosition &sess
 template <bool Single, bool Cancellable> int BruteForce::Search::Kernel<Single, Cancellable>::solve(MaskPosition &session, const int *configs, int count, int need, int depth, int &parentHeight) {
     const Reveals revealByConfig(session.layouts.reveals);
     Workspace::Scratch &worker = session.worker;
-    Cache &cache = session.cache;
+    Cache &cache = *session.cache;
     int height = 1;
     ++worker.nodes;
     if constexpr (Cancellable) {
@@ -471,22 +471,25 @@ template <bool Single, bool Cancellable> int BruteForce::Search::Kernel<Single, 
     }
     if (safeCount) {
         groupSafeConfigs(session, configs, count, safeCount, layer);
-        std::sort(layer.safeGroupList.data, layer.safeGroupList.data + layer.safeGroupList.size, [](const Workspace::SafeGroup &left, const Workspace::SafeGroup &right) {
-            if (left.count != right.count)
-                return left.count > right.count;
-            return left.offset < right.offset;
-        });
-        auto bySafeCells = [&](int i) {
-            const Workspace::SafeGroup &group = layer.safeGroupList[i];
-            return std::pair{layer.safeGroupConfigs.data.data + group.offset, (int)group.count};
-        };
-        const int wins = evaluateGroups(session, layer.safeGroupList.size, count, depth, height, bySafeCells, [need] { return need; });
-        std::copy_n(saved, words, session.unopened);
-        parentHeight = std::max(parentHeight, height + 1);
-        if constexpr (Cancellable)
-            if (session.stopped) return -count;
-        if (wins > -count && wins != 0) cache.store(key, wins, height);
-        return wins;
+        // 全部必安格的数字都相同时，布局集合与缓存键不变，直接在本层继续猜测。
+        if (layer.safeGroupList.size > 1) {
+            std::sort(layer.safeGroupList.data, layer.safeGroupList.data + layer.safeGroupList.size, [](const Workspace::SafeGroup &left, const Workspace::SafeGroup &right) {
+                if (left.count != right.count)
+                    return left.count > right.count;
+                return left.offset < right.offset;
+            });
+            auto bySafeCells = [&](int i) {
+                const Workspace::SafeGroup &group = layer.safeGroupList[i];
+                return std::pair{layer.safeGroupConfigs.data.data + group.offset, (int)group.count};
+            };
+            const int wins = evaluateGroups(session, layer.safeGroupList.size, count, depth, height, bySafeCells, [need] { return need; });
+            std::copy_n(saved, words, session.unopened);
+            parentHeight = std::max(parentHeight, height + 1);
+            if constexpr (Cancellable)
+                if (session.stopped) return -count;
+            if (wins > -count && wins != 0) cache.store(key, wins, height);
+            return wins;
+        }
     }
 
     vector<int> &order = orderCandidates(session, configs, count, depth);
@@ -503,11 +506,15 @@ template <bool Single, bool Cancellable> int BruteForce::Search::Kernel<Single, 
         const int wins = score(session, configs, count, candidate, count - deaths[candidate], depth, height, [target] { return target; });
         if (wins < 0) {
             if constexpr (Cancellable)
-                if (session.stopped) return -count;
+                if (session.stopped) {
+                    std::copy_n(saved, words, session.unopened);
+                    return -count;
+                }
             upper = std::max(upper, -wins);
         } else if (wins > best) best = wins;
     }
     parentHeight = std::max(parentHeight, height + 1);
+    if (safeCount) std::copy_n(saved, words, session.unopened);
     if (best >= need) {
         cache.store(key, best, height);
         return best;
@@ -543,8 +550,8 @@ int BruteForce::Search::Kernel<Single, Cancellable>::score(MaskPosition &session
 template <bool Single, bool Cancellable> long long BruteForce::Search::Kernel<Single, Cancellable>::solveWidth(Layouts &layouts, const vector<int> &roots,
         const Config &config, vector<Result::Move> &moves) {
     buildLayout(layouts);
-    auto &[workers, ids] = Search().getWorkspace();
     const int count = layouts.count();
+    auto &[workers, ids] = Search().getWorkspace();
     ids.resize(count);
     for (int i = 0; i < count; ++i) ids[i] = i;
     int threads = 1;
@@ -553,8 +560,7 @@ template <bool Single, bool Cancellable> long long BruteForce::Search::Kernel<Si
         threads = std::min(config.threads, roots.size ? (int)roots.size : layouts.candidateCount());
 #endif
     if ((int)workers.size() < threads) workers.resize(threads);
-    Cache cache(config.cacheMemoryLimit, threads);
-    MaskPosition root(layouts, workers[0], cache);
+    MaskPosition root(layouts, workers[0]);
     Workspace::Layer &first = root.worker.layer(0);
     const vector<int> &order = roots.size ? roots : orderCandidates(root, ids.data, count, 0);
     const vector<int> &deaths = first.deaths;
@@ -562,6 +568,8 @@ template <bool Single, bool Cancellable> long long BruteForce::Search::Kernel<Si
     const bool compare = !roots.size && deaths[order[0]] != 0;
     const int tasks = compare || roots.size ? (int)order.size : 1;
     threads = std::min(threads, tasks);
+    Cache cache(config.cacheMemoryLimit, threads);
+    root.cache = &cache;
     const long long stride = tasks + 1LL;
     std::atomic<long long> next{0};
     // 胜线数优先，平分时按尝试顺序。单线程和并行共用相同的剪枝和比较。
@@ -599,7 +607,8 @@ template <bool Single, bool Cancellable> long long BruteForce::Search::Kernel<Si
     auto run = [&](Workspace::Scratch &worker) {
         try {
             FloatingPoint().initializeThread();
-            MaskPosition session(layouts, worker, cache);
+            MaskPosition session(layouts, worker);
+            session.cache = &cache;
             work(session);
         } catch (...) {
             failed.store(true, std::memory_order_relaxed);

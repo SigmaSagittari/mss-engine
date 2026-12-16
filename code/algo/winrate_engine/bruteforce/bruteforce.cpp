@@ -6,6 +6,7 @@
 #include "core/algorithm/neighbors.h"
 #include "core/assert.h"
 #include "core/compiler.h"
+#include "core/datastructure/dynamic_bitset.h"
 
 namespace mss::winrate {
 
@@ -14,6 +15,7 @@ void BruteForce::Config::hash(U128Hasher &hasher) const {
 }
 
 struct BruteForce::Workspace {
+    DynamicBitset playable;
     vector<int> candidateAt;
     vector<int> roots;
     Search::Layouts layouts;
@@ -34,7 +36,7 @@ bool BruteForce::solve(Position::State &position, Position::Pool &positions, con
     const int count = (int)(ways + 0.5L);
     const probability::ObservedBoard::Result &board = position.board;
     const probability::Basic::Result &basic = position.basic;
-    auto &[candidateAt, roots, layouts] = getWorkspace();
+    auto &[playable, candidateAt, roots, layouts] = getWorkspace();
     vector<Search::Layouts::Candidate> &candidates = layouts.candidates;
     vector<int> &neighbors = layouts.neighbors;
     candidates.clear();
@@ -44,19 +46,37 @@ bool BruteForce::solve(Position::State &position, Position::Pool &positions, con
     std::fill_n(candidateAt.data, candidateAt.size, -1);
     const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
     int minesPerLayout = board.totalMines - basic.mineSum;
-    Position().mineCells(position, probability, positions.probabilities, [&](int cell) {
-        candidateAt[cell] = -2;
-        --minesPerLayout;
-    });
-    using Cell = probability::ObservedBoard::CellState;
-    for (int cell = 0; cell < candidateAt.size; ++cell) {
-        if (candidateAt[cell] == -2) continue;
-        const probability::Basic::Mark mark = basic.marks[0][cell];
-        const Cell state = board.cells[0][cell];
-        if (mark == probability::Basic::Mark::F || (state != Cell::Hidden && state != Cell::ForcedSafe)) continue;
+    playable.resize(candidateAt.size);
+    playable.clear();
+    bool safe = false;
+    auto collect = [&](int cell, long double mine) {
+        if (mine == 1.0L) {
+            candidateAt[cell] = -2;
+            --minesPerLayout;
+        } else {
+            safe |= mine == 0.0L;
+            playable.set(cell);
+        }
+    };
+    probability.boxes.frontierCells(positions.probabilities, position.structure, collect);
+    basic.tCells([&](int cell) { collect(cell, probability.boxes.tCellProbability); });
+    basic.safeCells([&](int cell) { collect(cell, 0.0L); });
+    // 两局皆无必安时，去掉固定雷后两组雷位互补。第二组的最小雷位就是首局最小安全格。
+    if (count == 2 && !safe && !requested.size && config.rootMode == Config::RootMode::Best) {
+        int first = -1;
+        bool complete = Position().enumerate(position, positions, config.layoutLimit - 1, [&](const vector<int> &mines) {
+            first = *std::min_element(mines.data, mines.data + mines.size);
+        });
+        if (!complete) return false;
+        result.layouts = count;
+        result.nodes = 1;
+        moves.push_back({first, 1});
+        return true;
+    }
+    playable.forEachSetBit([&](int cell) {
         candidateAt[cell] = candidates.size;
         candidates.push_back({cell, 0, 0, 0});
-    }
+    });
     roots.clear();
     if (requested.size) {
         for (int i = 0; i < requested.size; ++i) {
