@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include "algo/cancellation.h"
 #include "algo/thrp_engine/base/topology.h"
 #include "core/datastructure/dynamic_bitset.h"
@@ -10,21 +12,32 @@ namespace mss::thrp {
 // 每张雷图只保存预算内可行的中心组合。切片均属于本次暴搜的 Pool，随搜索销毁。
 struct PlanTable {
     struct Pool {
+        // 每份方案依次存单开、中心、旗位、各启动块。每组占分量字数个连续字。
         struct Plan {
-            vectorPool<int>::vector singles, centers, flags, seeds;
+            int offset, seeds;
         };
-        vectorPool<int> cells;
+        struct Cell {
+            int id, flags; // 中心的邻旗掩码偏移，非中心为 -1。
+        };
+        struct Region {
+            vectorPool<Cell>::vector cells;
+            vectorPool<Plan>::vector plans;
+        };
+        vector<std::uint64_t> masks;
+        vectorPool<Cell> cells;
         vectorPool<Plan> plans;
-        vectorPool<vectorPool<Plan>::vector> regions;
+        vectorPool<Region> regions;
+        vectorPool<int> borders;
     };
 
     struct Result {
         enum class Coverage { Unbuilt, Complete, RootOptimum, Unavailable };
         Coverage coverage;
         int planCount;
-        vectorPool<vectorPool<Pool::Plan>::vector>::vector regions;
+        vectorPool<Pool::Region>::vector regions;
+        vectorPool<int>::vector borders;
 
-        Result() : coverage(Coverage::Unbuilt), planCount(0), regions{} {}
+        Result() : coverage(Coverage::Unbuilt), planCount(0), regions{}, borders{} {}
     };
 
     struct Cost {

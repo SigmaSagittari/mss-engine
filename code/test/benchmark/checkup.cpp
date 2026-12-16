@@ -27,7 +27,7 @@ using Move = thrp::Move;
 // 临时编译副本在根筛、建表、递归入口与余击回退处计数。
 struct Checkup {
     Clock::time_point start, plan;
-    long long root, joint, tables, nodes, dom;
+    long long root, joint, tables, nodes, dom, pricing, scans;
     int complete, optimum, builds;
     long long elapsed(Clock::time_point from) const {
         return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - from).count();
@@ -272,6 +272,7 @@ int main(int argc, char **argv) {
                         emit("Root", counters.root, eligible > 0, eligible);
                         emit("JointFilter", counters.joint, eligible > 0, eligible);
                         emit("PlanTable", counters.tables, counters.builds, counters.complete, counters.optimum, counters.builds);
+                        emit("Estimate", counters.pricing, counters.scans > 0, 0, counters.scans);
                         emit("Search", total - counters.root - counters.tables, counters.nodes > 0, best, counters.nodes, counters.dom);
                         emit("ThrP", total, counters.nodes > 0, eligible, r.queries, best);
                         if (stream == 2) assert_(eligible == 138 && std::llround(ways) == 95004, "原盘达标数变化");

@@ -14,7 +14,7 @@ struct PlanTable::Workspace {
     struct Cell {
         bool hidden, center, single, flag, selected;
         unsigned char targets;
-        int region, last, mark, order;
+        int region, last, mark, order, local;
         Mask bit;
     };
     struct Layer {
@@ -68,7 +68,12 @@ struct PlanTable::Workspace {
     } components;
 
     vector<int> region, ends, centers, singles, zeros, queue, selected;
-    vector<int> active, marked;
+    struct Projection {
+        Mask revealed, used, active, needed, starts;
+    };
+    vector<Projection> projection;
+    struct Bucket { Mask opens, chords; };
+    vector<Bucket> buckets;
 };
 
 MSS_NOINLINE PlanTable::Workspace &PlanTable::getWorkspace() {
@@ -99,6 +104,7 @@ PlanTable::Result PlanTable::build(const Topology &topology, const signed char *
     }
 
     const mss::size_t firstCell = pool.cells.data.size, firstPlan = pool.plans.data.size;
+    const mss::size_t firstMask = pool.masks.size;
     Result result;
     result.coverage = Coverage::Complete;
     result.regions = pool.regions.push_back();
@@ -126,16 +132,42 @@ PlanTable::Result PlanTable::build(const Topology &topology, const signed char *
         std::sort(region.data + first, region.data + region.size);
         ends.push_back(region.size);
     }
+    // 零区边缘格可能既非中心也非独立单开，强制先开它要多付一击。
+    result.borders = pool.borders.push_back();
+    for (int i = 0; i < hidden.size; ++i) {
+        int c = hidden[i];
+        if (digits[c] >= 0 && !cells[c].region) pool.borders.push_back(result.borders, c);
+    }
     const int slack = budget < 0 ? 2 * count : budget - optimum;
     return Cancellation::Check().dispatch([&]<bool Cancellable>(Cancellation *task) {
         for (int i = 0; i < ends.size; ++i) {
             int first = i ? ends[i - 1] : 0;
             span<const int> part{region.data + first, ends[i] - first};
-            vectorPool<Pool::Plan>::vector plans = pool.plans.push_back();
+            Pool::Region group{pool.cells.push_back(), pool.plans.push_back()};
+            for (int j = 0; j < part.size; ++j) cells[part[j]].local = j;
+            const int width = (part.size + 63) / 64;
+            for (int c : part) {
+                int flags = -1;
+                if (cells[c].center) {
+                    flags = pool.masks.size;
+                    pool.masks.resize(flags + width);
+                    std::fill_n(pool.masks.data + flags, width, std::uint64_t{});
+                    for (int n : topology.adjacent(c))
+                        if (cells[n].flag) {
+                            int bit = cells[n].local;
+                            pool.masks[flags + bit / 64] |= std::uint64_t{1} << (bit % 64);
+                        }
+                }
+                pool.cells.push_back(group.cells, {c, flags});
+            }
+            auto &plans = group.plans;
             int least = i + 1 == ends.size ? optimum : -1;
             Coverage coverage = enumerate<Cancellable>(task, topology, digits, least, slack, part, cells, pool, plans);
             if (coverage == Coverage::RootOptimum) result.coverage = coverage;
             if (coverage == Coverage::Unavailable) {
+                pool.masks.size = firstMask;
+                pool.borders.pop_back(result.borders);
+                result.borders.count = 0;
                 pool.cells.data.size = firstCell;
                 pool.plans.data.size = firstPlan;
                 pool.regions.pop_back(result.regions);
@@ -147,7 +179,7 @@ PlanTable::Result PlanTable::build(const Topology &topology, const signed char *
             }
             result.planCount += plans.count;
             optimum -= least;
-            pool.regions.push_back(result.regions, plans);
+            pool.regions.push_back(result.regions, group);
         }
         return result;
     });
@@ -295,14 +327,19 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const Topol
     int floor = lower(lower, 0, 0) + fixed + (root != 0);
     if (stopped) return Coverage::Unavailable;
     int stamp = 1;
-    const mss::size_t start = pool.cells.data.size;
-    vector<int> &active = getWorkspace().active;
+    vector<Mask> &masks = pool.masks;
+    const int start = masks.size, width = (region.size + 63) / 64;
+    int entries = 0;
     auto save = [&](int limit) {
         ++stamp;
-        Pool::Plan plan{};
-        plan.seeds = pool.cells.push_back();
-        int cost = selected.size;
-        active.clear();
+        Pool::Plan plan{(int)masks.size, 0};
+        masks.resize(plan.offset + 3 * width);
+        std::fill_n(masks.data + plan.offset, 3 * width, Mask{});
+        auto set = [&](int offset, int c) {
+            const int bit = cells[c].local;
+            masks[offset + bit / 64] |= Mask{1} << (bit % 64);
+        };
+        int cost = selected.size, size = selected.size;
         // 每个不含已揭中心的连通块都要单开一次，块中任意中心或零格均可启动。
         for (int i = 0; i < selected.size + zeros.size; ++i) {
             int x = i < selected.size ? selected[i] : zeros[i - selected.size];
@@ -318,32 +355,39 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const Topol
                     Workspace::Cell &cell = cells[n];
                     if (cell.mark == stamp || cell.region != cells[c].region) continue;
                     if (cell.selected) queue.push_back(n);
-                    else if (cell.flag) active.push_back(n);
+                    else if (cell.flag) {
+                        set(plan.offset + 2 * width, n);
+                        ++cost;
+                        ++size;
+                    }
                     cell.mark = stamp;
                 }
             }
             if (!anchored) {
                 ++cost;
-                pool.cells.push_back(plan.seeds, queue.size);
-                for (int j = 0; j < queue.size; ++j)
-                    pool.cells.push_back(plan.seeds, queue[j]);
+                ++plan.seeds;
+                size += 1 + queue.size;
+                int offset = masks.size;
+                masks.resize(offset + width);
+                std::fill_n(masks.data + offset, width, Mask{});
+                for (int j = 0; j < queue.size; ++j) set(offset, queue[j]);
             }
         }
-        plan.flags = pool.cells.push_back();
-        for (int i = 0; i < active.size; ++i) pool.cells.push_back(plan.flags, active[i]);
-        plan.singles = pool.cells.push_back();
         for (int i = 0; i < singles.size; ++i)
-            if (cells[singles[i]].mark != stamp) pool.cells.push_back(plan.singles, singles[i]);
-        cost += plan.flags.count + plan.singles.count;
+            if (cells[singles[i]].mark != stamp) {
+                set(plan.offset, singles[i]);
+                ++cost;
+                ++size;
+            }
         if (cost > limit) {
-            pool.cells.pop_back(plan.seeds);
+            masks.size = plan.offset;
             return;
         }
-        plan.centers = pool.cells.push_back();
-        for (int i = 0; i < selected.size; ++i)
-            pool.cells.push_back(plan.centers, selected[i]);
+        for (int i = 0; i < selected.size; ++i) set(plan.offset + width, selected[i]);
         pool.plans.push_back(plans, plan);
-        if (plans.count > planLimit || pool.cells.data.size - start > 262144) stopped = true;
+        // 沿用原先按格号和启动块长度计的枚举额度，压缩存储不改变覆盖范围。
+        entries += size;
+        if (plans.count > planLimit || entries > 262144) stopped = true;
     };
     // 逆序合并后缀中心。即便允许任选所有未来双击，互不连通的启动分量仍须分别付费。
     vector<int> &parent = getWorkspace().parent, &seen = getWorkspace().seen, &labels = getWorkspace().labels;
@@ -518,7 +562,8 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const Topol
     auto reset = [&] {
         plans.count = 0;
         pool.plans.pop_back(plans);
-        pool.cells.data.size = start;
+        masks.size = start;
+        entries = 0;
         visits = 0;
         stopped = false;
     };
@@ -547,97 +592,133 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const Topol
 template <bool Estimate, bool Cancellable>
 int PlanTable::scan(Cancellation *task, const Topology &topology, const signed char *digits, const DynamicBitset &revealed,
                     const DynamicBitset &used, const Result &result, const Pool &pool, Cost *costs) {
-    const int count = topology.cellCount(), infinity = 3 * count + 1;
-    vector<int> &active = getWorkspace().active, &marked = getWorkspace().marked;
-    vector<int> &touched = getWorkspace().queue;
-    active.resize(count);
-    marked.resize(count);
-    std::fill_n(active.data, count, -1);
-    std::fill_n(marked.data, count, 0);
-    if constexpr (Estimate) std::fill_n(costs, count, Cost{infinity, infinity});
-    int total = 0, stamp = 0;
-    for (vectorPool<Pool::Plan>::vector part : pool.regions.span(result.regions)) {
-        int least = infinity;
-        touched.clear();
-        for (const Pool::Plan &plan : pool.plans.span(part)) {
-            int cost = 0;
-            ++stamp;
-            if constexpr (Cancellable)
-                if (!(stamp & 255) && !task->running()) return -1;
-            for (int c : pool.cells.span(plan.singles))
-                cost += !revealed.test(c);
-            for (int i = plan.seeds.offset; i < plan.seeds.offset + plan.seeds.count;) {
-                int length = pool.cells.data[i++];
-                bool free = false;
-                for (int j = i; j < i + length; ++j)
-                    free |= revealed.test(pool.cells.data[j]);
-                if (!free) {
-                    ++cost;
-                    if constexpr (Estimate)
-                        for (int j = i; j < i + length; ++j)
-                            marked[pool.cells.data[j]] = stamp;
-                }
-                i += length;
-            }
-            int chords = 0;
-            for (int c : pool.cells.span(plan.centers)) {
-                if (active[c] < 0) {
-                    active[c] = 0;
-                    for (int n : topology.adjacent(c))
-                        if (digits[n] >= 0 && !revealed.test(n)) {
-                            active[c] = 1;
-                            break;
-                        }
-                }
-                chords += active[c];
-            }
-            cost += chords;
-            if (chords == plan.centers.count) {
-                for (int c : pool.cells.span(plan.flags)) cost += !used.test(c);
-            } else {
-                // 已经没有目标的中心不再付费。只对其余中心的未付旗去重。
-                for (int c : pool.cells.span(plan.centers))
-                    if (active[c])
-                        for (int n : topology.adjacent(c))
-                            if (digits[n] < 0 && !used.test(n) && marked[n] != stamp) {
-                                marked[n] = stamp;
-                                ++cost;
-                            }
-            }
-            least = std::min(least, cost);
-            if constexpr (Estimate) {
-                auto touch = [&](int c) {
-                    if (costs[c].open == infinity && costs[c].chord == infinity) touched.push_back(c);
-                };
-                for (int c : pool.cells.span(plan.singles)) {
-                    touch(c);
-                    costs[c].open = std::min(costs[c].open, cost);
-                }
-                for (int i = plan.seeds.offset; i < plan.seeds.offset + plan.seeds.count;) {
-                    int length = pool.cells.data[i++];
-                    if (marked[pool.cells.data[i]] == stamp)
-                        for (int j = i; j < i + length; ++j) {
-                            int c = pool.cells.data[j];
-                            touch(c);
-                            costs[c].open = std::min(costs[c].open, cost);
-                        }
-                    i += length;
-                }
-                for (int c : pool.cells.span(plan.centers))
-                    if (active[c]) {
-                        touch(c);
-                        // 隐藏中心若已能免费启动，强制先开它才会多付一击。
-                        int extra = !revealed.test(c) && marked[c] != stamp;
-                        costs[c].chord = std::min(costs[c].chord, cost + extra);
+    using Mask = Workspace::Mask;
+    const int infinity = 3 * topology.cellCount() + 1;
+    vector<Workspace::Projection> &projection = getWorkspace().projection;
+    if constexpr (Estimate)
+        for (int c : pool.borders.span(result.borders)) costs[c] = {infinity, infinity};
+    int total = 0, checked = 0;
+    for (const Pool::Region &region : pool.regions.span(result.regions)) {
+        const Pool::Cell *cells = pool.cells.data.data + region.cells.offset;
+        const int width = (region.cells.count + 63) / 64;
+        projection.resize(width);
+        std::fill_n(projection.data, width, Workspace::Projection{});
+        for (int i = 0; i < region.cells.count; ++i) {
+            const int c = cells[i].id;
+            const Mask bit = Mask{1} << (i % 64);
+            Workspace::Projection &p = projection[i / 64];
+            if (revealed.test(c)) p.revealed |= bit;
+            if (used.test(c)) p.used |= bit;
+            if (cells[i].flags >= 0)
+                for (int n : topology.adjacent(c))
+                    if (digits[n] >= 0 && !revealed.test(n)) {
+                        p.active |= bit;
+                        break;
                     }
+            if constexpr (Estimate) costs[c] = {infinity, infinity};
+        }
+        int least = infinity, highest = 0;
+        Workspace::Bucket *prices = nullptr;
+        if constexpr (Estimate) {
+            if (width == 1) {
+                // 同价首招取并集，最后按费用递增逐格写一次。
+                vector<Workspace::Bucket> &buckets = getWorkspace().buckets;
+                buckets.resize(2 * region.cells.count + 2);
+                prices = buckets.data;
+                std::fill_n(prices, buckets.size, Workspace::Bucket{});
             }
         }
-        if constexpr (Estimate)
-            for (int i = 0; i < touched.size; ++i) {
-                Cost &cost = costs[touched[i]];
-                cost.open -= least;
-                cost.chord -= least;
+        auto price = [&](int word, Mask opens, Mask centers, int cost) {
+            for (Mask bits = opens; bits; bits &= bits - 1) {
+                Cost &v = costs[cells[word * 64 + std::countr_zero(bits)].id];
+                v.open = std::min(v.open, cost);
             }
+            while (centers) {
+                int i = std::countr_zero(centers);
+                Cost &v = costs[cells[word * 64 + i].id];
+                const int extra = !((projection[word].revealed | opens) & (Mask{1} << i));
+                v.chord = std::min(v.chord, cost + extra);
+                centers &= centers - 1;
+            }
+        };
+        for (Pool::Plan plan : pool.plans.span(region.plans)) {
+            if constexpr (Cancellable)
+                if (!(++checked & 255) && !task->running()) return -1;
+            const Mask *data = pool.masks.data + plan.offset;
+            if (width == 1) {
+                const Workspace::Projection &p = projection[0];
+                Mask centers = data[1] & p.active, flags = data[2], starts = 0;
+                if (centers != data[1]) {
+                    flags = 0;
+                    for (Mask bits = centers; bits; bits &= bits - 1)
+                        flags |= pool.masks[cells[std::countr_zero(bits)].flags];
+                }
+                int cost = CountBits()((data[0] & ~p.revealed) | centers | (flags & ~p.used));
+                for (int i = 0; i < plan.seeds; ++i)
+                    if (!(data[3 + i] & p.revealed)) {
+                        ++cost;
+                        starts |= data[3 + i];
+                    }
+                if constexpr (Estimate) {
+                    prices[cost].opens |= data[0] | starts;
+                    Mask ready = p.revealed | starts;
+                    prices[cost].chords |= centers & ready;
+                    prices[cost + 1].chords |= centers & ~ready;
+                    highest = std::max(highest, cost + 1);
+                }
+                least = std::min(least, cost);
+                continue;
+            }
+            // 启动块可跨字。任一字已揭就免去整块启动费，失活中心的邻旗也按全分量去重。
+            int cost = 0;
+            bool inactive = false;
+            for (int w = 0; w < width; ++w) {
+                Workspace::Projection &p = projection[w];
+                p.starts = p.needed = 0;
+                inactive |= (data[width + w] & ~p.active) != 0;
+            }
+            if (inactive)
+                for (int w = 0; w < width; ++w)
+                    for (Mask bits = data[width + w] & projection[w].active; bits; bits &= bits - 1) {
+                        int offset = cells[64 * w + std::countr_zero(bits)].flags;
+                        for (int j = 0; j < width; ++j) projection[j].needed |= pool.masks[offset + j];
+                    }
+            for (int w = 0; w < width; ++w) {
+                const Workspace::Projection &p = projection[w];
+                Mask flags = inactive ? p.needed : data[2 * width + w];
+                cost += CountBits()((data[w] & ~p.revealed) | (data[width + w] & p.active) | (flags & ~p.used));
+            }
+            for (int i = 0; i < plan.seeds; ++i) {
+                const Mask *block = data + (3 + i) * width;
+                bool free = false;
+                for (int w = 0; w < width; ++w) free |= (block[w] & projection[w].revealed) != 0;
+                if (free) continue;
+                ++cost;
+                if constexpr (Estimate)
+                    for (int w = 0; w < width; ++w) projection[w].starts |= block[w];
+            }
+            least = std::min(least, cost);
+            if constexpr (Estimate)
+                for (int w = 0; w < width; ++w)
+                    price(w, data[w] | projection[w].starts, data[width + w] & projection[w].active, cost);
+        }
+        if constexpr (Estimate) {
+            if (width == 1) {
+                Mask opens = 0, chords = 0;
+                for (int i = least; i <= highest; ++i) {
+                    for (Mask bits = prices[i].opens & ~opens; bits; bits &= bits - 1)
+                        costs[cells[std::countr_zero(bits)].id].open = i - least;
+                    for (Mask bits = prices[i].chords & ~chords; bits; bits &= bits - 1)
+                        costs[cells[std::countr_zero(bits)].id].chord = i - least;
+                    opens |= prices[i].opens;
+                    chords |= prices[i].chords;
+                }
+            } else for (int i = 0; i < region.cells.count; ++i) {
+                Cost &v = costs[cells[i].id];
+                if (v.open != infinity) v.open -= least;
+                if (v.chord != infinity) v.chord -= least;
+            }
+        }
         total += least;
     }
     return total;

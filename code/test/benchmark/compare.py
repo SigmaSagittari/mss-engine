@@ -32,6 +32,9 @@ def build(source, work):
     # 只给临时副本插入计数，避免改变引擎接口和正式目标文件。
     if old:
         after("config.filter, filtered, notifyFilter);", " counters.root = counters.joint = counters.elapsed(counters.start);")
+        body = body.replace("planner.estimate(geometry,", "auto pricing = Clock::now(); planner.estimate(geometry,")
+        after("planPool, remaining, result);\n        estimateCache.store(key, remaining, result);",
+              " counters.pricing += counters.elapsed(pricing); ++counters.scans;")
         after("Answer search(Batch &batch, const Node &node) {", " ++counters.nodes;")
         after("if (plan.coverage == Coverage::Untried) {", " counters.plan = Clock::now();")
         after(" - spent, planPool);", """
@@ -47,6 +50,10 @@ def build(source, work):
         after("    }\n    for (int i = 0; i < filtered.layouts.size; ++i) {", "")
         body = body.replace("    for (int i = 0; i < filtered.layouts.size; ++i) {",
                             "    counters.joint = counters.elapsed(filterStart);\n    for (int i = 0; i < filtered.layouts.size; ++i) {")
+        after("Dom().plan(s.state, frontier.hidden, certain, sequence);", " ++counters.dom;")
+        body = body.replace("PlanTable().estimate(s.topology,", "auto pricing = Clock::now(); PlanTable().estimate(s.topology,")
+        after("table, s.plans, target.data + quote.offset);",
+              " counters.pricing += counters.elapsed(pricing); ++counters.scans;")
         after("bool root = s.stack.size == 0;", " ++counters.nodes;")
         after("void BruteForce::buildPlans(Pool::Search &s, int id) {", " counters.plan = Clock::now();")
         after("budget - s.rootPaid, s.plans);", """

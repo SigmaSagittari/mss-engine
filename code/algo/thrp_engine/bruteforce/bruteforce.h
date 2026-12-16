@@ -41,7 +41,7 @@ struct BruteForce {
         unsigned long long totalLayouts;    // 全部相容雷图数，作为评分分母。
         unsigned long long eligibleLayouts; // 达标的相容雷图数，收集完成后才发布。
         unsigned long long rootDomCalls;    // 根节点筛选调用精确 DOM 的次数。
-        unsigned long long queries;         // 自本次搜索开始累计的查询数。
+        unsigned long long queries;         // 累计首次查询的雷图与观测组合数，含方案表直接证出的余击。
         vector<Move> moves;
         vectorPool<Distribution> distributions;
         vectorPool<int> winsByExtraClicks;
