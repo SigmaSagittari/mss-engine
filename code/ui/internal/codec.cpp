@@ -129,7 +129,10 @@ struct Codec::Stream {
     }
 
     template <class State> bool header(const State &src, State &dst) {
-        if (!valid || uniform(2, 1) != 1) return false;
+        return valid && uniform(2, 1) == 1 && dimensions(src, dst);
+    }
+
+    template <class State> bool dimensions(const State &src, State &dst) {
         const int id = uniform(4, preset(src.rows, src.cols, src.mines));
         if (id == 3) {
             dst.rows = uniform(100, src.rows - 1) + 1;
@@ -194,32 +197,45 @@ struct Codec::Stream {
     }
 
     bool analysis(const AnalysisState &src, AnalysisState &dst) {
-        if (!header(src, dst)) return false;
+        // 首位 1 沿用原编码（G 代表隐藏格）。首位 0 时 G 后另存原格值。
+        if (!valid) return false;
+        const bool overlay = !uniform(2, reading || !src.candidates.popcount());
+        if (!dimensions(src, dst)) return false;
         const int size = dst.rows * dst.cols;
-        if (reading) dst.cells.resize(dst.rows, dst.cols, '?');
+        if (reading) {
+            dst.cells.resize(dst.rows, dst.cols, '?');
+            dst.candidates.resize(size);
+            dst.candidates.clear();
+        }
         const char *alphabet = "?012345678MSG";
         // 上一格是否隐藏作为上下文，连续隐藏区只写一个符号和额外长度。
         int freq[2][13] = {};
         for (int i = 0; i < 2; ++i) std::fill_n(freq[i], 13, 1);
         int hidden = 0, context = 0;
         for (int i = 0; i < size && valid;) {
-            const int id = reading ? 0 : (int)(std::find(alphabet, alphabet + 13, src.cells[0][i]) - alphabet);
-            if (id == 13) return false;
-            const int result = symbol(freq[context], 13, id);
+            const int id = reading ? 0 : (int)(std::find(alphabet, alphabet + 12, src.cells[0][i]) - alphabet);
+            if (id == 12) return false;
+            const int result = symbol(freq[context], 13, !reading && overlay && src.candidates.test(i) ? 12 : id);
             if (context && !result) return false;
             ++freq[context][result];
             context = result == 0;
             if (!result) {
                 int extra = 0;
                 if (!reading)
-                    while (i + 1 + extra < size && src.cells[0][i + 1 + extra] == '?') ++extra;
+                    while (i + 1 + extra < size && src.cells[0][i + 1 + extra] == '?' &&
+                           (!overlay || !src.candidates.test(i + 1 + extra))) ++extra;
                 extra = natural(extra);
                 if (!valid || extra >= size - i) return false;
                 i += extra + 1;
                 hidden += extra + 1;
             } else {
-                if (reading) dst.cells[0][i] = alphabet[result];
-                hidden += result > 9;
+                int value = result;
+                if (result == 12) {
+                    if (reading) dst.candidates.set(i);
+                    value = overlay ? uniform(12, id) : 0;
+                }
+                if (reading) dst.cells[0][i] = alphabet[value];
+                hidden += !value || value > 9;
                 ++i;
             }
         }

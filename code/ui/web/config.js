@@ -29,11 +29,10 @@ export function thrConfig(board, info) {
     const exact = {
         scoring:byId("thrp-score-table").value,
         minThrP:{numerator:value(prefix+"min-percent"),denominator:100},
-        individualLimit:value(prefix+"dom-limit"), jointLimit:value(prefix+"candidate-limit"),
+        jointLimit:value(prefix+"candidate-limit"),
         jointMemoryBytes:value(prefix+"root-memory-limit") * 1048576,
-        queryLimit:value("thrp-query-limit")
+        queryLimit:Math.min(value(prefix+"dom-limit"), value("thrp-query-limit") || Infinity)
     };
-    exact.individualLimit = Math.min(exact.individualLimit,exact.jointLimit);
     const network = byId("thrp-strategy").value === "nn" && info.modelLoaded &&
         board.rows === info.modelRows && board.cols === info.modelCols;
     return network ? {exact,fallback:"Network"} : {exact,fallback:"JavaSafeEff",winRate:winConfig()};

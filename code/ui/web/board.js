@@ -232,7 +232,7 @@ function paintCell(button, cell, state) {
     const probabilities = state.finished ? null : state.probability?.mineProbability;
     let classes = "cell", text = "", detail = "", title = "";
     let label = cellPosition(cell, state);
-    if (state.candidates?.has(cell)) {
+    if (mode === "analysis" && state.candidates.has(cell)) {
         classes += " analysis-goal";
         label = tr("cellDescription", label, tr("candidate"));
     }

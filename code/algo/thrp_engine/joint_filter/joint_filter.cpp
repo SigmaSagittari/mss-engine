@@ -1511,12 +1511,12 @@ bool JointFilter::collect(Cancellation *task, const Graph &g, const Diagram &bv,
         } else {
             const unsigned *next = g.nodes[current.legal].next;
             if (next[1]) {
-                const Edge mine = nodes.size ? current.clicks.branch(nodes, i, 1) : current.clicks;
+                const Edge mine = current.clicks.branch(nodes, i, 1);
                 if (mine.node)
                     stack[pending++] = {next[1], current.value.branch(bv.nodes, i, 1), mine, i + 1, (int)mines.size};
             }
             if (next[0]) {
-                const Edge safe = nodes.size ? current.clicks.branch(nodes, i, 0) : current.clicks;
+                const Edge safe = current.clicks.branch(nodes, i, 0);
                 if (safe.node) {
                     current = {next[0], current.value.branch(bv.nodes, i, 0), safe, i + 1, 0};
                     continue;
@@ -1542,28 +1542,25 @@ bool JointFilter::evaluate(Cancellation *task, const Graph &g, Walk &walk, Links
     geometry.release(memoryLeft);
     bv.tables.release(memoryLeft);
     if (!ok) return false;
-    output.root = {1, -1};
-    if (minThrP.numerator) {
-        int maximum = bv.root.value + bv.nodes[bv.root.node].maximum;
-        if (Scoring().budget(maximum, minThrP) < spent) return true;
-        // 正余额至多为全盘 3BV 的权重。每格至多贡献一次激活和一次结算，负端还要计入已花击数。
-        const long long maxClicks = spent + 2LL * g.steps.size;
-        if (1LL * maximum * minThrP.denominator <= std::numeric_limits<int>::max() &&
-            maxClicks <= -(long long)std::numeric_limits<int>::min() / minThrP.numerator) {
-            Workspace::History<int> &history = getWorkspace().compact;
-            ok = solve<int, Cancellable>(task, g, bv, output, links, history, spent, minThrP, memoryLeft);
-            history.release(memoryLeft);
-        } else {
-            Workspace::History<long long> &history = getWorkspace().large;
-            ok = solve<long long, Cancellable>(task, g, bv, output, links, history, spent, minThrP, memoryLeft);
-            history.release(memoryLeft);
-        }
-        links.release(memoryLeft);
-        geometry.release(memoryLeft);
-        getWorkspace().clicks.release(memoryLeft);
-        output.tables.release(memoryLeft);
-        if (ok && output.root.node) output.root.value += spent;
+    int maximum = bv.root.value + bv.nodes[bv.root.node].maximum;
+    if (minThrP.numerator && Scoring().budget(maximum, minThrP) < spent) return true;
+    // 正余额至多为全盘 3BV 的权重。每格至多贡献一次激活和一次结算，负端还要计入已花击数。
+    const long long maxClicks = spent + 2LL * g.steps.size;
+    if (1LL * maximum * minThrP.denominator <= std::numeric_limits<int>::max() &&
+        (!minThrP.numerator || maxClicks <= -(long long)std::numeric_limits<int>::min() / minThrP.numerator)) {
+        Workspace::History<int> &history = getWorkspace().compact;
+        ok = solve<int, Cancellable>(task, g, bv, output, links, history, spent, minThrP, memoryLeft);
+        history.release(memoryLeft);
+    } else {
+        Workspace::History<long long> &history = getWorkspace().large;
+        ok = solve<long long, Cancellable>(task, g, bv, output, links, history, spent, minThrP, memoryLeft);
+        history.release(memoryLeft);
     }
+    links.release(memoryLeft);
+    geometry.release(memoryLeft);
+    getWorkspace().clicks.release(memoryLeft);
+    output.tables.release(memoryLeft);
+    if (ok && output.root.node) output.root.value += spent;
     return ok && (!output.root.node || collect<Cancellable>(task, g, bv, output, result, memoryLeft));
 }
 

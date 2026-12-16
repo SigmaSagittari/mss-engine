@@ -25,9 +25,10 @@ struct PlayState {
 
 struct AnalysisState {
     int rows, cols, mines;
-    Grid<char> cells; // 行优先，字符 ?、0 至 8、M、S、G。
+    Grid<char> cells; // 行优先，字符 ?、0 至 8、M、S。
     DynamicBitset flags;
     int opens;
+    DynamicBitset candidates; // G 标记独立于格值，可指定数字格双击。
 };
 
 // 编码参数须为合法状态。解码校验传输格式和字段范围，局面相容性与操作合法性由会话交给引擎验证。

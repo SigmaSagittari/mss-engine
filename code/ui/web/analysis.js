@@ -160,7 +160,7 @@ export function initAnalysis(host) {
         const probability = keep ? state.probability : await request("analysis/probability");
         if (id !== revision) return;
         state = {...board,board,probability,selected,playerFlags:new Set(board.flags),
-            candidates:new Set(Array.from(board.cells, (v,i)=>v==="G"?i:-1).filter(i=>i>=0))};
+            candidates:new Set(board.candidates)};
         if (!keep || document.activeElement !== opens) opens.value = board.opens;
         host.render();
         if (selected >= 0) await select(selected);
@@ -174,8 +174,12 @@ export function initAnalysis(host) {
                 if (/[0-8]/.test(state.cells[cell])) return;
                 const list = state.flags;
                 patch.flags = list.includes(cell) ? list.filter(id=>id!==cell) : [...list,cell];
-            } else patch.changes = [{cell,value:value==="G" && state.cells[cell]==="G" ? "?" : value}];
-            cancel(!!patch.changes);
+            } else if (value === "G") {
+                const marked = new Set(state.candidates);
+                if (!marked.delete(cell)) marked.add(cell);
+                patch.candidates = [...marked];
+            } else patch.changes = [{cell,value}];
+            cancel(!!(patch.changes || patch.candidates));
             const next = await request("analysis/edit",patch);
             await load(next,!patch.changes,value==="opens" ? state.selected : cell);
         });

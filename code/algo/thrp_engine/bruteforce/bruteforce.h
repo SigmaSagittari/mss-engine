@@ -15,7 +15,7 @@ struct BruteForce {
     struct Config {
         Scoring::Config scoring;
         Ratio minThrP;
-        int individualLimit, jointLimit;     // 两个上限均含端点。
+        int jointLimit;                      // 根筛相容摆法上限，含端点。
         unsigned long long jointMemoryBytes; // 联合筛选的动态存储上限，单位为字节。
         unsigned long long queryLimit;       // solve 的单次查询额度，0 表示搜完。分批分析由 advance 给额度。
     };
@@ -66,8 +66,8 @@ struct BruteForce {
         Search *search; // 池独占搜索存储，析构时释放。
     };
 
-    // minThrP 为零或合法数 <= individualLimit 时枚举并逐盘调用 Dom::minimum。
-    // 否则仅在合法数 <= jointLimit 时调用 JointFilter。超限或联合筛选内存不足返回 false。
+    // 合法数超过 jointLimit 时不接管。范围内优先联合筛选，零门槛计算全部相容雷图的 DOM。
+    // 不分配联合筛选内存或预算不足时逐盘计算，取消时直接停止。
     // solve 和 start 均覆写 result。收集完成且 eligibleLayouts == 0 时均返回 true，禁止回退。
     // 此时结果为 Finished、空 moves 和 recommended == -1。
 
@@ -109,7 +109,7 @@ struct BruteForce {
   private:
     struct Workspace;
     Workspace &getWorkspace();
-    bool collect(Pool::Search &search, Position::State &position, Position::Pool &positions, bool individual);
+    bool collect(Pool::Search &search, Position::State &position, Position::Pool &positions);
     void retain(Pool::Search &search, const Grid<char> &mines, int threeBV, int minimum);
     void reduce(Pool::Search &search);
     bool same(const Pool::Search &search, int cell, int digit);
@@ -118,7 +118,8 @@ struct BruteForce {
     template <bool Cancellable>
     void generate(Cancellation *task, Pool::Search &search);
     U128 identity(const Pool::Search &search, int id);
-    long double score(const Pool::Search &search, int id, int clicks);
+    void buildPlans(Pool::Search &search, int id);
+    long double score(Pool::Search &search, int id, int clicks);
     template <class Plan>
     bool survives(const Pool::Search &search, const Plan &plan, int id);
     template <bool Cancellable>

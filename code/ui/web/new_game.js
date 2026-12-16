@@ -79,7 +79,7 @@ export function initNewGame(start, getSeed, fail) {
     }
     byId("new-game").onclick = open;
     dialog.onclose = () => {
-        if (active) {
+        if (active && !dialog.open) {
             active = null;
             request("play/eff/stop").catch(fail);
         }
@@ -93,7 +93,7 @@ export function initNewGame(start, getSeed, fail) {
         try {
             if (target) {
                 await request("play/eff/start", {...board, seed: initial || randomSeed(), target, extraClicks});
-                while (active === job) {
+                while (active === job && dialog.open) {
                     const p = await request("play/eff/advance", interruptible ? {} : {attemptBudget:512}, data => {
                         progress.textContent = tr("effProgress",data.attempts,extraClicks ? data.domCalls : null);
                     });
@@ -102,7 +102,7 @@ export function initNewGame(start, getSeed, fail) {
                     if (p.status === "Found") break;
                 }
             }
-            if (active !== job) return;
+            if (active !== job || (target && !dialog.open)) return;
             await start(target ? "play/eff/accept" : "play/new", target ? {} : {...board, seed: initial || undefined});
             current = options;
             active = null;
@@ -125,11 +125,18 @@ export function initNewGame(start, getSeed, fail) {
     };
     return {
         reset() { current = null; },
-        restart({rows, cols, mines}) {
+        async restart({rows, cols, mines}) {
             const options = current ?? {board: {rows, cols, mines}};
             if (options.target && isEfficiency()) {
+                dialog.hidden = true;
                 open();
-                launch(options);
+                const reveal = setTimeout(() => dialog.hidden = false, 300);
+                try {
+                    await launch(options);
+                } finally {
+                    clearTimeout(reveal);
+                    dialog.hidden = false;
+                }
             } else launch({board: options.board});
         }
     };

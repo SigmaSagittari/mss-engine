@@ -31,17 +31,20 @@
     <Filter Include="algo\thrp_engine">
       <UniqueIdentifier>{7E4DD203-FE8A-55C6-8784-2E4B772B023F}</UniqueIdentifier>
     </Filter>
+    <Filter Include="algo\thrp_engine\base">
+      <UniqueIdentifier>{9A2A4B68-12C9-57C0-B205-9B67D086A35C}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="algo\thrp_engine\board_gen">
+      <UniqueIdentifier>{90972485-8B8A-5CEE-BB8C-06A54ECC422E}</UniqueIdentifier>
+    </Filter>
     <Filter Include="algo\thrp_engine\bruteforce">
       <UniqueIdentifier>{89A064C6-CE68-51D7-AAD0-771918491325}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="algo\thrp_engine\bruteforce\layout_filter">
-      <UniqueIdentifier>{03A4EDF7-340F-58D4-BF02-272E5B7E95F4}</UniqueIdentifier>
     </Filter>
     <Filter Include="algo\thrp_engine\dom">
       <UniqueIdentifier>{5B1EB345-29B8-5604-AAA9-AC702A7FBB1A}</UniqueIdentifier>
     </Filter>
-    <Filter Include="algo\thrp_engine\effboard_finder">
-      <UniqueIdentifier>{4943003F-C5D5-55D8-B78F-5EBEDEC3AE74}</UniqueIdentifier>
+    <Filter Include="algo\thrp_engine\joint_filter">
+      <UniqueIdentifier>{A4AEB486-1C38-59F8-8C5A-51D18A4EDB91}</UniqueIdentifier>
     </Filter>
     <Filter Include="algo\thrp_engine\move_proof">
       <UniqueIdentifier>{97EC9669-CAE3-565C-A435-38AAF7F21793}</UniqueIdentifier>
@@ -49,11 +52,11 @@
     <Filter Include="algo\thrp_engine\strategy">
       <UniqueIdentifier>{EFBA4CF6-A588-5DFE-BE9B-D3DDF0188B37}</UniqueIdentifier>
     </Filter>
-    <Filter Include="algo\thrp_engine\strategy\java_safeeff">
-      <UniqueIdentifier>{63B42F3A-A477-547E-9786-21480115D4BA}</UniqueIdentifier>
+    <Filter Include="algo\thrp_engine\strategy\java_safe_eff">
+      <UniqueIdentifier>{65DDFD70-55BF-5226-B9F9-002B595355EA}</UniqueIdentifier>
     </Filter>
-    <Filter Include="algo\thrp_engine\strategy\nn">
-      <UniqueIdentifier>{A846AFF7-9D55-52C4-B093-5BDC09D4A986}</UniqueIdentifier>
+    <Filter Include="algo\thrp_engine\strategy\network">
+      <UniqueIdentifier>{360BE48C-C7D0-51B6-90F2-0AB4713232CE}</UniqueIdentifier>
     </Filter>
     <Filter Include="algo\winrate_engine">
       <UniqueIdentifier>{CCD93B4D-3F8A-4972-9021-600DE3CC2008}</UniqueIdentifier>
@@ -153,56 +156,44 @@
     <ClCompile Include="..\code\algo\probability_engine\structure\structure.cpp">
       <Filter>algo\probability_engine\structure</Filter>
     </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\board.cpp">
-      <Filter>algo\thrp_engine</Filter>
+    <ClCompile Include="..\code\algo\thrp_engine\base\click_plans.cpp">
+      <Filter>algo\thrp_engine\base</Filter>
     </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\click_plans.cpp">
+    <ClCompile Include="..\code\algo\thrp_engine\base\move.cpp">
+      <Filter>algo\thrp_engine\base</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\base\scoring.cpp">
+      <Filter>algo\thrp_engine\base</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\base\three_bv.cpp">
+      <Filter>algo\thrp_engine\base</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\base\topology.cpp">
+      <Filter>algo\thrp_engine\base</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\board_gen\eff_board_gen.cpp">
+      <Filter>algo\thrp_engine\board_gen</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\bruteforce.cpp">
       <Filter>algo\thrp_engine\bruteforce</Filter>
     </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\layout_filter\joint_filter.cpp">
-      <Filter>algo\thrp_engine\bruteforce\layout_filter</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\layout_filter\layout_filter.cpp">
-      <Filter>algo\thrp_engine\bruteforce\layout_filter</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\scoring.cpp">
-      <Filter>algo\thrp_engine\bruteforce</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\search_moves.cpp">
-      <Filter>algo\thrp_engine\bruteforce</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\strategy.cpp">
+    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\plan_table.cpp">
       <Filter>algo\thrp_engine\bruteforce</Filter>
     </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\dom\dom.cpp">
       <Filter>algo\thrp_engine\dom</Filter>
     </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\effboard_finder\eff_opening.cpp">
-      <Filter>algo\thrp_engine\effboard_finder</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\effboard_finder\splitting\splitting.cpp">
-      <Filter>algo\thrp_engine\effboard_finder</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\effboard_finder\splitting\reservoir.cpp">
-      <Filter>algo\thrp_engine\effboard_finder</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\move_proof\isolated_island.cpp">
-      <Filter>algo\thrp_engine\move_proof</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\move_proof\local_check.cpp">
-      <Filter>algo\thrp_engine\move_proof</Filter>
+    <ClCompile Include="..\code\algo\thrp_engine\joint_filter\joint_filter.cpp">
+      <Filter>algo\thrp_engine\joint_filter</Filter>
     </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\move_proof\move_proof.cpp">
       <Filter>algo\thrp_engine\move_proof</Filter>
     </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\strategy\java_safeeff\java_safeeff.cpp">
-      <Filter>algo\thrp_engine\strategy\java_safeeff</Filter>
+    <ClCompile Include="..\code\algo\thrp_engine\strategy\java_safe_eff\java_safe_eff.cpp">
+      <Filter>algo\thrp_engine\strategy\java_safe_eff</Filter>
     </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\strategy\nn\features.cpp">
-      <Filter>algo\thrp_engine\strategy\nn</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\strategy\nn\network.cpp">
-      <Filter>algo\thrp_engine\strategy\nn</Filter>
+    <ClCompile Include="..\code\algo\thrp_engine\strategy\network\network.cpp">
+      <Filter>algo\thrp_engine\strategy\network</Filter>
     </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\thrp.cpp">
       <Filter>algo\thrp_engine</Filter>
@@ -295,59 +286,47 @@
     <ClInclude Include="..\code\algo\probability_engine\structure\structure.h">
       <Filter>algo\probability_engine\structure</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\board.h">
-      <Filter>algo\thrp_engine</Filter>
+    <ClInclude Include="..\code\algo\thrp_engine\base\click_plans.h">
+      <Filter>algo\thrp_engine\base</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\click_plans.h">
+    <ClInclude Include="..\code\algo\thrp_engine\base\move.h">
+      <Filter>algo\thrp_engine\base</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\base\ratio.h">
+      <Filter>algo\thrp_engine\base</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\base\scoring.h">
+      <Filter>algo\thrp_engine\base</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\base\three_bv.h">
+      <Filter>algo\thrp_engine\base</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\base\topology.h">
+      <Filter>algo\thrp_engine\base</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\board_gen\eff_board_gen.h">
+      <Filter>algo\thrp_engine\board_gen</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\bruteforce.h">
       <Filter>algo\thrp_engine\bruteforce</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\layout_filter\joint_filter.h">
-      <Filter>algo\thrp_engine\bruteforce\layout_filter</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\layout_filter\layout_filter.h">
-      <Filter>algo\thrp_engine\bruteforce\layout_filter</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\scoring.h">
-      <Filter>algo\thrp_engine\bruteforce</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\search_moves.h">
-      <Filter>algo\thrp_engine\bruteforce</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\strategy.h">
+    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\plan_table.h">
       <Filter>algo\thrp_engine\bruteforce</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\dom\dom.h">
       <Filter>algo\thrp_engine\dom</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\effboard_finder\eff_opening.h">
-      <Filter>algo\thrp_engine\effboard_finder</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\effboard_finder\splitting\splitting.h">
-      <Filter>algo\thrp_engine\effboard_finder</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\effboard_finder\splitting\reservoir.h">
-      <Filter>algo\thrp_engine\effboard_finder</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\move.h">
-      <Filter>algo\thrp_engine</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\move_proof\isolated_island.h">
-      <Filter>algo\thrp_engine\move_proof</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\move_proof\local_check.h">
-      <Filter>algo\thrp_engine\move_proof</Filter>
+    <ClInclude Include="..\code\algo\thrp_engine\joint_filter\joint_filter.h">
+      <Filter>algo\thrp_engine\joint_filter</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\move_proof\move_proof.h">
       <Filter>algo\thrp_engine\move_proof</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\strategy\java_safeeff\java_safeeff.h">
-      <Filter>algo\thrp_engine\strategy\java_safeeff</Filter>
+    <ClInclude Include="..\code\algo\thrp_engine\strategy\java_safe_eff\java_safe_eff.h">
+      <Filter>algo\thrp_engine\strategy\java_safe_eff</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\strategy\nn\features.h">
-      <Filter>algo\thrp_engine\strategy\nn</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\strategy\nn\network.h">
-      <Filter>algo\thrp_engine\strategy\nn</Filter>
+    <ClInclude Include="..\code\algo\thrp_engine\strategy\network\network.h">
+      <Filter>algo\thrp_engine\strategy\network</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\thrp.h">
       <Filter>algo\thrp_engine</Filter>

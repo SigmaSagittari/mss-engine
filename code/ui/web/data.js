@@ -8,19 +8,22 @@ function draft(source) {
     const {rows,cols,mines} = source;
     const flags = [...(source.flags ?? [])];
     const cells = [...source.cells];
-    for (const cell of source.candidates ?? []) cells[cell] = "G";
+    const candidates = new Set(source.candidates);
     cells.forEach((v,i)=>{
-        if (v === "F") {
+        if (v === "G") {
+            cells[i] = "?";
+            candidates.add(i);
+        } else if (v === "F") {
             cells[i] = "?";
             if (!flags.includes(i)) flags.push(i);
         }
     });
-    return {rows,cols,mines,flags,opens:source.opens ?? 0,cells:cells.join("")};
+    return {rows,cols,mines,flags,candidates:[...candidates],opens:source.opens ?? 0,cells:cells.join("")};
 }
 
 function david({rows,cols,mines,cells,flags}) {
     const lines = [cols+"x"+rows+"x"+mines];
-    const values = [...cells.replace(/[?MSG]/g,"H")];
+    const values = [...cells.replace(/[?MS]/g,"H")];
     for (const i of flags) values[i] = "F";
     for (let i=0;i<rows;i++) lines.push(values.slice(i*cols,(i+1)*cols).join(""));
     return lines.join("\n");
