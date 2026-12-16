@@ -8,8 +8,8 @@ import {activeMove, candidates, filterAt, resetSelection} from "./candidates.js"
 import {renderDetail} from "./results.js";
 
 const button = byId("analysis-button");
-const opens = byId("opens");
-const keys = document.querySelectorAll(".edit-keys button");
+const clicksUsed = byId("opens");
+const keys = [...document.querySelectorAll(".edit-keys button")];
 const conflicts = {BasicConflict:"conflictBasic",MineCountConflict:"conflictMine",ComponentConflict:"conflictComponent"};
 
 export function initAnalysis(host) {
@@ -52,8 +52,7 @@ export function initAnalysis(host) {
             const status = job ? "searching" : current.more ? "searchPaused" : null;
             updateText(byId("search-status"),[engine,kind,result.source,status && tr(status)].filter(Boolean).join(" · "));
             const count = nodes ?? queries;
-            updateText(byId("search-count"),nodes != null ? tr("nodeCount",formatCount(nodes)) :
-                queries != null ? tr("queryCount",queries) : "");
+            updateText(byId("search-count"),count != null ? tr("nodeCount",formatCount(count)) : "");
             updateText(byId("search-speed"), job && count && current.ms ? formatCount(Math.round(count*1000/current.ms))+"/s" : "");
             updateText(byId("search-depth"),completedDepth != null ? tr("completedDepth",completedDepth) :
                 totalLayouts != null ? tr("eligibleLayouts",eligibleLayouts,totalLayouts) : "");
@@ -156,14 +155,16 @@ export function initAnalysis(host) {
     async function load(board, keep = false, selected = -1) {
         const id = ++revision;
         cancel(!keep);
-        detail = null;
+        if (!keep || detail?.cell !== selected) detail = null;
         const probability = keep ? state.probability : await request("analysis/probability");
         if (id !== revision) return;
         state = {...board,board,probability,selected,playerFlags:new Set(board.flags),
             candidates:new Set(board.candidates)};
-        if (!keep || document.activeElement !== opens) opens.value = board.opens;
+        if (!keep || document.activeElement !== clicksUsed || board.flags.length !== Number(clicksUsed.min))
+            clicksUsed.value = board.opens + board.flags.length;
+        clicksUsed.min = board.flags.length;
         host.render();
-        if (selected >= 0) await select(selected);
+        if (selected >= 0 && !detail) await select(selected);
     }
     function edit(cell, value) {
         host.sequence(async () => {
@@ -194,17 +195,18 @@ export function initAnalysis(host) {
         brush = brush === key.dataset.value ? null : key.dataset.value;
         for (const item of keys) item.setAttribute("aria-pressed",String(item.dataset.value===brush));
     };
-    opens.onchange = () => {
-        if (opens.value && opens.checkValidity()) edit(opens.valueAsNumber,"opens");
-        else opens.value = state.opens;
+    clicksUsed.onchange = () => {
+        if (clicksUsed.value && clicksUsed.checkValidity()) edit(clicksUsed.valueAsNumber - state.flags.length,"opens");
+        else clicksUsed.value = state.opens + state.flags.length;
     };
     document.addEventListener("keydown",event=>{
         if (host.mode !== "analysis" || !state || event.ctrlKey || event.altKey || event.metaKey ||
             document.querySelector("dialog[open]") || event.target.matches("input:not([type=radio]),select,textarea")) return;
         const key = event.key.toUpperCase();
-        if (/^[0-8H?SMG]$/.test(key)) {
+        const value = key === "H" ? "?" : key === "F" ? "flag" : key;
+        if (keys.some(item => !item.hidden && item.dataset.value === value)) {
             const cell = event.target.matches(".cell") ? state.selected : hoveredCell >= 0 ? hoveredCell : state.selected;
-            if (cell >= 0) edit(cell,key==="H"?"?":key);
+            if (cell >= 0 && !(key === "F" && event.repeat)) edit(cell,value);
         } else if (event.key.startsWith("Arrow")) {
             event.preventDefault();
             const cell = state.selected >= 0 ? state.selected : Math.max(0,hoveredCell);
@@ -223,7 +225,7 @@ export function initAnalysis(host) {
             if (job) interrupt();
             job = null;
             resetSelection();
-            if (!isEfficiency() && brush === "flag") {
+            if (keys.some(key => key.hidden && key.dataset.value === brush)) {
                 brush = null;
                 for (const key of keys) key.setAttribute("aria-pressed","false");
             }

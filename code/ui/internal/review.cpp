@@ -1,6 +1,7 @@
 #include "ui/internal/review.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "algo/thrp_engine/base/click_plans.h"
 #include "algo/thrp_engine/dom/dom.h"
@@ -285,10 +286,14 @@ bool Review::local(const Board &board, const Position::State &position, const th
     return false;
 }
 
+Review::Difficulty Review::difficulty(int rows, int cols, int mines) const {
+    if (rows == 9 && cols == 9 && mines == 10) return Difficulty::Beginner;
+    if (rows == 16 && cols == 16 && mines == 40) return Difficulty::Intermediate;
+    return Difficulty::Unsupported;
+}
+
 template <class Result>
-void Review::grade(const thrp::Move &move, Result &result, double tolerance, bool probability) {
-    const double great = probability ? 0.05 : 1, inaccurate = probability ? 0.02 : 0.5;
-    const double mistake = probability ? 0.07 : 1, blunder = probability ? 0.15 : 2;
+void Review::grade(const thrp::Move &move, Result &result, double tolerance, const Thresholds &thresholds) {
     vector<Candidate> &moves = result.candidates;
     if (!moves.size) return;
     std::sort(moves.data, moves.data + moves.size, [](const Candidate &a, const Candidate &b) {
@@ -299,14 +304,17 @@ void Review::grade(const thrp::Move &move, Result &result, double tolerance, boo
         result.hasLoss = true;
         const double loss = moves[0].score - moves[i].score;
         result.loss = loss;
-        if (loss <= tolerance)
-            result.grade = moves.size > 1 && moves[0].score - moves[1].score >= great ? Grade::Great : Grade::Best;
-        else if (loss >= blunder) result.grade = Grade::Blunder;
-        else if (loss >= mistake) result.grade = Grade::Mistake;
-        else if (loss >= inaccurate) result.grade = Grade::Inaccurate;
-        else result.grade = Grade::Good;
+        result.grade = classify(loss, moves.size > 1 ? moves[0].score - moves[1].score : 0, tolerance, thresholds);
         return;
     }
+}
+
+Review::Grade Review::classify(long double loss, long double lead, double tolerance, const Thresholds &thresholds) {
+    if (loss <= tolerance) return lead >= thresholds.great ? Grade::Great : Grade::Best;
+    if (loss >= thresholds.blunder) return Grade::Blunder;
+    if (loss >= thresholds.mistake) return Grade::Mistake;
+    if (loss >= thresholds.inaccurate) return Grade::Inaccurate;
+    return Grade::Good;
 }
 
 void Review::analyze(Game &game, const thrp::Move &move, const ThrP::Config &config, EfficiencyResult &result) {
@@ -325,6 +333,9 @@ void Review::efficiency(Game &game, const thrp::Move &move, const ThrP::Config &
     const Cancellation::Check check;
     result = EfficiencyResult();
     const Position::State &position = game.position();
+    const Difficulty level = difficulty(position.board.cells.rows(), position.board.cells.cols(), position.board.totalMines);
+    if (level == Difficulty::Unsupported) return;
+    const Thresholds points = level == Difficulty::Beginner ? Thresholds{1, 0.2L, 0.5L, 1} : Thresholds{1, 0.5L, 1, 2};
     if (opening(position)) {
         result.grade = Grade::Opening;
         return;
@@ -398,16 +409,41 @@ void Review::efficiency(Game &game, const thrp::Move &move, const ThrP::Config &
     } else if (answer.engine == Engine::Network) {
         const vector<thrp::Network::Result::Score> &moves = answer.network->moves;
         for (int i = 0; i < moves.size; ++i) result.candidates.push_back({moves[i].move, true, moves[i].score});
-        grade(move, result, 0, false);
+        grade(move, result, 0, points);
     } else if (answer.engine == Engine::BruteForce) {
         const unsigned long long limit = config.exact->queryLimit;
         ThrP().advance(limit ? limit : ~0ULL, search, answer);
         search.clear();
-        const thrp::BruteForce::Result &exact = *answer.bruteForce;
-        if (exact.recommended < 0) return;
-        for (int i = 0; i < exact.moves.size; ++i)
-            result.candidates.push_back({exact.moves[i].move, true, (double)exact.moves[i].score});
-        grade(move, result, 1e-12, config.exact->scoring.mode == thrp::Scoring::Config::Mode::ThrP);
+        thrp::BruteForce::Result &exact = *answer.bruteForce;
+        if (!check.running() || exact.recommended < 0) return;
+        const thrp::BruteForce::Result::Move best = exact.moves[exact.recommended];
+        const bool probability = config.exact->scoring.mode == thrp::Scoring::Config::Mode::ThrP;
+        if (best.move == move) {
+            result.candidates.push_back({move, true, (double)best.score});
+            result.hasLoss = true;
+            result.loss = 0;
+            result.grade = Grade::Best;
+            return;
+        }
+        thrp::BruteForce solver;
+        if (!solver.startMoves(state, positions, {&move, 1}, *config.exact, search, exact)) return;
+        solver.advanceTo(limit ? limit : ~0ULL, best.completed, search, exact);
+        search.clear();
+        if (!check.running()) return;
+        if (exact.recommended < 0 || exact.moves[exact.recommended].completed != best.completed) {
+            result.candidates.push_back({best.move, true, (double)best.score});
+            return;
+        }
+        const thrp::BruteForce::Result::Move &played = exact.moves[exact.recommended];
+        const long double gap = probability ? (long double)(best.won - played.won) / exact.totalLayouts
+                                            : best.logDifference(played);
+        const long double loss = std::max(0.L, gap);
+        result.grade = classify(loss, std::abs(gap), 0, probability ? Thresholds{0.05L, 0.02L, 0.07L, 0.15L} : points);
+        result.hasLoss = true;
+        result.loss = (double)loss;
+        result.candidates.push_back({best.move, true, (double)best.score});
+        result.candidates.push_back({played.move, true, (double)played.score});
+        if (gap < 0) std::swap(result.candidates[0], result.candidates[1]);
     }
 }
 
@@ -480,7 +516,7 @@ void Review::analyze(Game &game, const thrp::Move &move, const WinRate::Config &
         }
         requested.push_back(move.cell);
     }
-    grade(move, result, 1e-9, true);
+    grade(move, result, 1e-9, {0.05, 0.02, 0.07, 0.15});
 }
 
 } // 命名空间 mss

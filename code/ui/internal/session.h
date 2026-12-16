@@ -60,7 +60,7 @@ struct Session {
     //   拖动不截断，只有新有效操作覆盖未来。play/analysis {} -> Board，play/editor {} -> Layout（未布雷时按当前规格独立随机布雷，保留原局）。
     //   短边超过 16 格时，终局 zini 与找盘命中的 dom 均返回 -1，表示未计算精确最少击数。
     //   play/result {} -> {zini}，仅终局可查询。
-    //   play/reviewer {} -> {length,rows,cols,mines}（须终局，载入复盘并定位到起点）。
+    //   play/reviewer {} -> {length,rows,cols,mines,efficiencySupported}（须终局，载入复盘并定位到起点）。
     //   play/eff/start {rows,cols,mines,seed,target:Ratio,extraClicks} -> Progress，续搜时以 nextSeed 启动。
     //   play/eff/advance {attemptBudget}、play/eff/progress {}、play/eff/stop {} -> Progress。
     //   Progress = {status:Searching|Found|Stopped,attempts,domCalls,nextSeed}，命中另带 {seed,opening,board:Layout,threeBV,dom}。
@@ -99,11 +99,11 @@ struct Session {
     //
     // Reviewer
     //   旧回放 legacy:true 可包含 playUntilNoSafe 和 idle，返回 ends 对应每个原始决策结束后的帧下标。
-    //   reviewer/load Replay | {fragment} -> {length,rows,cols,mines}，length 为决策手数。reviewer/frame {index} -> {board:Board,clicks,move?}，
+    //   reviewer/load Replay | {fragment} -> {length,rows,cols,mines,efficiencySupported}，length 为决策手数。reviewer/frame {index} -> {board:Board,clicks,move?}，
     // 0..length 为决策前帧，length 为末帧，浏览独立于评分进度。reviewer/next {mode:Efficiency|WinRate,config}
     //   -> {done,first,decision,board,clicks,endClicks,move,grade,loss?,candidates:[{move,score?}],engine}，结束时仅 {done:true}。
-    //   config 分别为 ThrConfig 或 WinConfig。每次 Review::next 和 analyze 只处理一手，停止请求即可取消。
-    //   效率附 proved,island:{kind,before?,spent?,after?}，胜率附 hasSafe,playedSafe。
+    //   config 分别为 ThrConfig 或 WinConfig。效率从末手向前评分，胜率从首手向后评分。每次处理一手，取消后重试同一手。
+    //   效率仅支持初中级。正分对零分时 loss 为字符串 "∞"。效率附 proved,island:{kind,before?,spent?,after?}，胜率附 hasSafe,playedSafe。
     //   reviewer/analysis {index} -> Board，复制当前帧决策前的可见局面、实旗和 opens。
     //
     // 分享与模型

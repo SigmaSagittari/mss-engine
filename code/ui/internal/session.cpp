@@ -81,10 +81,9 @@ struct Session::State {
     struct Replay {
         PlayState stream;
         std::unique_ptr<Game> scoring, browsing;
-        vector<int> frames;
-        vector<thrp::Move> moves;
-        int next, viewing;
-        Replay() : stream{}, next(0), viewing(0) {}
+        vector<Review::Frame> frames;
+        int scored, cursor, viewing;
+        Replay() : stream{}, scored(0), cursor(0), viewing(0) {}
     } review;
 
     int task;
@@ -900,33 +899,34 @@ struct Session::State {
     }
     bool loadReplay(const PlayState &s, JsonWriter &out, const vector<int> &ends) {
         std::unique_ptr<Game> trial(create(s));
+        trial->enableUndo();
         int hit = -1;
         for (int i = 0; i < s.actions.size; ++i)
             if (!apply(*trial, s.actions[i], hit)) return false;
         review.stream = s;
         review.frames.clear();
-        review.moves.clear();
-        review.next = review.viewing = 0;
+        review.scored = review.viewing = 0;
+        review.cursor = (int)s.actions.size;
         review.browsing.reset(create(s));
         review.browsing->enableUndo();
-        review.scoring.reset(create(s));
+        review.scoring = std::move(trial);
         trial.reset(create(s));
         Review::Frame frame;
         int first = 0;
         while (Review().next(*trial, s.actions, first, frame)) {
-            review.frames.push_back(frame.first);
-            review.moves.push_back(frame.move);
+            review.frames.push_back(frame);
             frame.move.apply(*trial);
             first = frame.decision + 1;
         }
-        review.frames.push_back((int)s.actions.size);
         out.object();
         if (ends.size) {
             out.key("ends"); out.array();
             for (int i = 0; i < ends.size; ++i) out.integer(ends[i]);
             out.end();
         }
-        out.key("length"); out.integer(review.frames.size - 1);
+        out.key("efficiencySupported");
+        out.boolean(Review().difficulty(s.rows, s.cols, s.mines) != Review::Difficulty::Unsupported);
+        out.key("length"); out.integer(review.frames.size);
         out.key("rows"); out.integer(s.rows);
         out.key("cols"); out.integer(s.cols);
         out.key("mines"); out.integer(s.mines);
@@ -977,17 +977,20 @@ struct Session::State {
         else if (!number(field("cursor"), s.cursor) || s.cursor > s.actions.size) return false;
         return loadReplay(s, out, ends);
     }
+    void seekReplay(Game &g, int &cursor, int end) {
+        int hit = -1;
+        while (cursor > end) {
+            g.undo();
+            --cursor;
+        }
+        while (cursor < end) apply(g, review.stream.actions[cursor++], hit);
+    }
     bool browse(bool copy, JsonWriter &out) {
         int index = 0;
-        if (!number(field("index"), index) || index >= review.frames.size) return false;
+        if (!number(field("index"), index) || index > review.frames.size) return false;
         Game &g = *review.browsing;
-        const int end = review.frames[index];
-        int hit = -1;
-        while (review.viewing > end) {
-            g.undo();
-            --review.viewing;
-        }
-        while (review.viewing < end) apply(g, review.stream.actions[review.viewing++], hit);
+        const int end = index == review.frames.size ? (int)review.stream.actions.size : review.frames[index].first;
+        seekReplay(g, review.viewing, end);
         if (copy) {
             set(visible(g));
             writeBoard(out, analysis.board);
@@ -995,8 +998,8 @@ struct Session::State {
             out.object();
             out.key("board"); writeBoard(out, visible(g));
             out.key("clicks"); out.integer(g.clicks());
-            if (index < review.moves.size) {
-                out.key("move"); writeMove(out, review.moves[index]);
+            if (index < review.frames.size) {
+                out.key("move"); writeMove(out, review.frames[index].move);
             }
             out.end();
         }
@@ -1008,7 +1011,9 @@ struct Session::State {
         out.key("engine"); out.string(name(r.engine));
         out.key("grade"); out.string(grades[(int)r.grade]);
         if (r.hasLoss) {
-            out.key("loss"); out.number(r.loss);
+            out.key("loss");
+            if (std::isinf(r.loss)) out.string("∞");
+            else out.number(r.loss);
         }
         out.key("candidates"); out.array();
         for (int i = 0; i < r.candidates.size; ++i) {
@@ -1028,6 +1033,7 @@ struct Session::State {
         ThrP::Config thr;
         WinRate::Config win;
         if (mode == "Efficiency") {
+            if (Review().difficulty(s.rows, s.cols, s.mines) == Review::Difficulty::Unsupported) return false;
             if (!thrConfig(field("config"), s.rows, s.cols, thr)) return false;
             if (thr.fallback() == ThrP::Config::Fallback::Network && (!model || !model->supports(s.rows, s.cols))) {
                 error = Error::ModelMismatch;
@@ -1035,13 +1041,13 @@ struct Session::State {
             }
         } else if (mode != "WinRate" || !winConfig(field("config"), win)) return false;
         Game &g = *review.scoring;
-        Review::Frame frame;
-        const bool more = Review().next(g, s.actions, review.next, frame);
+        const bool more = review.scored < review.frames.size;
         out.object();
         out.key("done"); out.boolean(!more);
         if (more) {
-            // next 已执行前置插拔旗。取消时从折叠后缀重试，保留本手决策前的局面。
-            review.next = frame.first;
+            const int index = mode == "Efficiency" ? (int)review.frames.size - 1 - review.scored : review.scored;
+            const Review::Frame &frame = review.frames[index];
+            seekReplay(g, review.cursor, frame.first);
             out.key("board"); writeBoard(out, visible(g));
             out.key("clicks"); out.integer(g.clicks());
             out.key("first"); out.integer(frame.first);
@@ -1074,10 +1080,10 @@ struct Session::State {
                 out.key("playedSafe"); out.boolean(r.playedSafe);
             }
             if (!running()) return false;
-            frame.move.apply(g);
+            seekReplay(g, review.cursor, frame.decision + 1);
             out.key("endClicks"); out.integer(g.clicks());
-            review.next = frame.decision + 1;
-        } else review.next = (int)s.actions.size;
+            ++review.scored;
+        }
         out.end();
         return true;
     }
