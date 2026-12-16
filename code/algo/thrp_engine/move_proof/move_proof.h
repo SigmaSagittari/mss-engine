@@ -34,7 +34,7 @@ struct MoveProof {
     template <class Graph>
     bool pays(Graph &graph, int center, int added, const DynamicBitset &used);
     template <class Graph>
-    bool witness(Graph &graph, int target, int center, int added, const DynamicBitset &used, unsigned bit, unsigned &prior);
+    bool witness(Graph &graph, int target, int added, const DynamicBitset &used, unsigned bit, unsigned &prior);
     template <class Graph>
     bool chord(Graph &graph, int center, const Position::State &position, Move &move);
     template <class Graph>
@@ -42,7 +42,8 @@ struct MoveProof {
     template <class Graph>
     bool localCheck(Graph &graph, const Position::State &position, Move &move);
     template <class Graph>
-    bool closed(Graph &graph, int start, vector<int> &queue, vector<int> &visited);
+    bool closed(Graph &graph, int start, const Position::State &position, DynamicBitset &island, DynamicBitset &visited,
+                vector<int> &queue);
     template <class Graph>
     bool isolatedIsland(Graph &graph, const Position::State &position, Move &move);
     template <class Test>

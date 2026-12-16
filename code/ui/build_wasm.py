@@ -18,7 +18,7 @@ def build(code, output):
     ui = code / "ui"
     compiler = shutil.which("em++") or "D:/codeenvset/emsdk/upstream/emscripten/em++.exe"
     sources = [p for folder in ("core", "game", "algo") for p in sorted((code / folder).rglob("*.cpp"))]
-    sources.extend(ui / "internal" / name for name in ("json.cpp", "codec.cpp", "session.cpp"))
+    sources.extend(ui / "internal" / name for name in ("json.cpp", "codec.cpp", "review.cpp", "session.cpp"))
     sources.append(ui / "wasm_entry.cpp")
     output.mkdir(parents=True, exist_ok=True)
     subprocess.run([

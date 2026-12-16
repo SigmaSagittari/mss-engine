@@ -1,6 +1,6 @@
 #pragma once
 
-#include "algo/cancellation.h"
+#include "core/cancellation.h"
 
 #include "algo/winrate_engine/bruteforce/bruteforce.h"
 #include "algo/winrate_engine/safe.h"

@@ -19,34 +19,39 @@ struct Cache::Shard {
     enum : std::uint32_t { blockBits = 16, blockSize = 1u << blockBits };
 
     template <typename T> struct Blocks {
-        vector<T *> data;
+        T *first;
+        vector<T *> extra;
         std::uint64_t capacity;
 
-        Blocks() : capacity(0) {}
+        Blocks() : first(nullptr), capacity(0) {}
         ~Blocks() {
-            for (int i = 0; i < data.size; ++i) ::operator delete(data[i]);
+            ::operator delete(first);
+            for (int i = 0; i < extra.size; ++i) ::operator delete(extra[i]);
         }
-        T &operator[](std::uint32_t id) { return data[id >> blockBits][id & (blockSize - 1)]; }
+        T *block(std::uint32_t id) { return id < blockSize ? first : extra[(id >> blockBits) - 1]; }
+        T &operator[](std::uint32_t id) { return block(id)[id & (blockSize - 1)]; }
 
         // 危险：新槽未初始化。桶由 rebuild 写入，节点和深度只读取 size 以内的记录。
-        bool reserve(std::uint64_t count, std::uint64_t &left) {
+        bool reserve(std::uint64_t count, std::uint64_t &left, bool depth = false) {
             while (capacity < count) {
                 const int index = capacity >> blockBits;
                 const std::uint64_t length = std::min<std::uint64_t>(count, blockSize);
-                const std::uint64_t bytes = sizeof(T) * length;
+                const std::uint64_t bytes = (sizeof(T) + depth) * length;
                 if (bytes > left) return false;
                 left -= bytes;
-                if (index == data.size && !data.push_back(nullptr, left)) {
+                if (index && !extra.push_back(nullptr, left)) {
                     left += bytes;
                     return false;
                 }
-                T *block = (T *)::operator new(bytes);
+                T *next = (T *)::operator new(bytes);
                 if (capacity && capacity < blockSize) {
-                    std::memcpy(block, data[0], sizeof(T) * capacity);
-                    ::operator delete(data[0]);
-                    left += sizeof(T) * capacity;
+                    std::memcpy(next, first, sizeof(T) * capacity);
+                    if (depth) std::memcpy(next + length, first + capacity, capacity);
+                    ::operator delete(first);
+                    left += (sizeof(T) + depth) * capacity;
                 }
-                data[index] = block;
+                if (index) extra[index - 1] = next;
+                else first = next;
                 capacity = (std::uint64_t)index * blockSize + length;
             }
             return true;
@@ -56,7 +61,12 @@ struct Cache::Shard {
     std::mutex mutex;
     Blocks<Node> nodes;
     Blocks<std::uint32_t> heads;
-    Blocks<unsigned char> depths;
+    // 限额模式把深度字节紧接在同块节点之后，增长时一起搬迁。
+    unsigned char &storedDepth(std::uint32_t id) {
+        Node *end = nodes.block(id) + std::min<std::uint64_t>(nodes.capacity, blockSize);
+        return ((unsigned char *)end)[id & (blockSize - 1)];
+    }
+
     std::uint32_t size, mask;
     int minDepth;
 
@@ -72,7 +82,7 @@ struct Cache::Shard {
     void rebuild() {
         const std::uint64_t count = mask + 1ULL;
         for (std::uint64_t i = 0; i < count; i += blockSize)
-            std::fill_n(heads.data[i >> blockBits], std::min<std::uint64_t>(blockSize, count - i), UINT32_MAX);
+            std::fill_n(heads.block(i), std::min<std::uint64_t>(blockSize, count - i), UINT32_MAX);
         for (std::uint32_t i = 0; i < size; ++i) {
             Node &node = nodes[i];
             std::uint32_t &head = heads[U128Hash()(node.key) & mask];
@@ -84,13 +94,13 @@ struct Cache::Shard {
     void compact() {
         // 跳过不会淘汰任何记录的门槛。深度仅影响留存，不参与胜线判定。
         int lowest = 255;
-        for (std::uint32_t i = 0; i < size; ++i) lowest = std::min(lowest, (int)depths[i]);
+        for (std::uint32_t i = 0; i < size; ++i) lowest = std::min(lowest, (int)storedDepth(i));
         minDepth = lowest + 1;
         std::uint32_t kept = 0;
         for (std::uint32_t i = 0; i < size; ++i) {
-            if (depths[i] < minDepth) continue;
+            if (storedDepth(i) < minDepth) continue;
             nodes[kept] = nodes[i];
-            depths[kept++] = depths[i];
+            storedDepth(kept++) = storedDepth(i);
         }
         size = kept;
         rebuild();
@@ -99,6 +109,7 @@ struct Cache::Shard {
 
 Cache::Cache(std::uint64_t memoryLimit, int threads)
     : shards(nullptr), mask(threads > 1 ? 255 : 0), left(memoryLimit ? memoryLimit : UINT64_MAX), limited(memoryLimit != 0) {
+    if (!mask) return;
     const std::uint64_t bytes = sizeof(Shard) * (mask + 1);
     if (left < bytes) return;
     left -= bytes;
@@ -130,7 +141,7 @@ bool Cache::grow(Shard &shard) {
         std::unique_lock<std::mutex> lock(allocation, std::defer_lock);
         if (mask) lock.lock();
         ok = size < UINT32_MAX && shard.heads.reserve(count, left) &&
-            (!limited || shard.depths.reserve(next, left)) && shard.nodes.reserve(next, left);
+            shard.nodes.reserve(next, left, limited);
     }
     if (!ok) {
         if (!size || !limited) {
@@ -146,7 +157,11 @@ bool Cache::grow(Shard &shard) {
 }
 
 void Cache::store(U128 key, int value, int depth) {
-    if (!shards) return;
+    if (!shards) {
+        if (mask || left < sizeof(Shard)) return;
+        left -= sizeof(Shard);
+        shards = new (::operator new(sizeof(Shard))) Shard;
+    }
     Shard &shard = shards[key.lo & mask];
     std::unique_lock<std::mutex> lock(shard.mutex, std::defer_lock);
     if (mask) lock.lock();
@@ -156,7 +171,7 @@ void Cache::store(U128 key, int value, int depth) {
         int &old = shard.nodes[id].value;
         if (value > 0 || (old < 0 && value > old)) {
             old = value;
-            if (limited && depth > shard.depths[id]) shard.depths[id] = depth;
+            if (limited && depth > shard.storedDepth(id)) shard.storedDepth(id) = depth;
         }
         return;
     }
@@ -166,7 +181,7 @@ void Cache::store(U128 key, int value, int depth) {
     }
     std::uint32_t &head = shard.heads[U128Hash()(key) & shard.mask];
     shard.nodes[shard.size] = {key, value, head};
-    if (limited) shard.depths[shard.size] = depth;
+    if (limited) shard.storedDepth(shard.size) = depth;
     head = shard.size++;
 }
 

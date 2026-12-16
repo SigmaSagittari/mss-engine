@@ -1,6 +1,6 @@
 #pragma once
 
-#include "algo/cancellation.h"
+#include "core/cancellation.h"
 
 #include "algo/thrp_engine/base/move.h"
 #include "algo/thrp_engine/bruteforce/bruteforce.h"

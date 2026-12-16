@@ -1,6 +1,6 @@
 #pragma once
 
-#include "algo/cancellation.h"
+#include "core/cancellation.h"
 
 #include "algo/thrp_engine/base/move.h"
 #include "algo/thrp_engine/base/ratio.h"
@@ -41,7 +41,7 @@ struct BruteForce {
         unsigned long long totalLayouts;    // 全部相容雷图数，作为评分分母。
         unsigned long long eligibleLayouts; // 达标的相容雷图数，收集完成后才发布。
         unsigned long long rootDomCalls;    // 根节点筛选调用精确 DOM 的次数。
-        unsigned long long queries;         // 自本次搜索开始累计的查询数。
+        unsigned long long queries;         // 累计首次查询的雷图与观测组合数，含方案表直接证出的余击。
         vector<Move> moves;
         vectorPool<Distribution> distributions;
         vectorPool<int> winsByExtraClicks;
@@ -53,7 +53,7 @@ struct BruteForce {
 
     // 独占已收集的雷图和续搜状态，开始新搜索或清池不影响已发布的快照。
     struct Pool {
-        Pool() : search(nullptr) {}
+        Pool() : search(nullptr), totalLayouts(0), rootDomCalls(0) {}
         Pool(const Pool &) = delete;
         Pool &operator=(const Pool &) = delete;
         ~Pool();
@@ -64,6 +64,7 @@ struct BruteForce {
         friend struct BruteForce;
         struct Search;
         Search *search; // 池独占搜索存储，析构时释放。
+        unsigned long long totalLayouts, rootDomCalls; // 零达标时只保留根筛统计，供 advance 重发。
     };
 
     // 合法数超过 jointLimit 时不接管。范围内优先联合筛选，零门槛计算全部相容雷图的 DOM。
@@ -109,7 +110,7 @@ struct BruteForce {
   private:
     struct Workspace;
     Workspace &getWorkspace();
-    bool collect(Pool::Search &search, Position::State &position, Position::Pool &positions);
+    bool collect(Pool &pool, Position::State &position, Position::Pool &positions, const Config &config, Result &result);
     void retain(Pool::Search &search, const Grid<char> &mines, int threeBV, int minimum);
     void reduce(Pool::Search &search);
     bool same(const Pool::Search &search, int cell, int digit);
