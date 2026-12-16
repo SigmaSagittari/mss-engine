@@ -44,9 +44,24 @@ void ClickPlans::masks(span<const int> cells, const DynamicBitset &unopened, con
     }
 }
 
-ClickPlans::Plan ClickPlans::makeChord(int center, int target, int hidden, int flagged) {
+Move ClickPlans::chordMove(int center, int target, int flagged) {
     const std::uint8_t add = target & ~flagged, remove = flagged & ~target;
-    return {{Move::Kind::Chord, center, add, remove}, (std::uint8_t)(hidden & ~target)};
+    return {Move::Kind::Chord, center, add, remove};
+}
+
+ClickPlans::Plan ClickPlans::makeChord(int center, int target, int hidden, int flagged) {
+    return {chordMove(center, target, flagged), (std::uint8_t)(hidden & ~target)};
+}
+
+ClickPlans::Plan ClickPlans::plan(const Topology &topology, const DynamicBitset &revealed, const DynamicBitset &flags,
+                                  const Move &move) {
+    if (move.kind == Move::Kind::Open) return open(move.cell);
+    const span<const int> near = topology.adjacent(move.cell);
+    int visible, flagged;
+    masks(near, revealed, flags, visible, flagged);
+    const int hidden = ((1 << near.size) - 1) & ~visible;
+    const int target = (flagged | move.addFlags) & ~move.removeFlags;
+    return {move, (std::uint8_t)(hidden & ~target)};
 }
 
 void ClickPlans::build(const Topology &topology, const probability::ObservedBoard::Result &board, Frontier &frontier) {

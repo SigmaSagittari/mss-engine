@@ -24,6 +24,7 @@
 #include <random>
 
 #include "core/assert.h"
+#include "core/compiler.h"
 
 namespace mss::ui {
 
@@ -251,6 +252,7 @@ void HttpServer::run(bool openBrowser) {
     if (openBrowser) ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     Connection::Queue queue;
     std::thread worker([&] {
+        FloatingPoint().initializeThread();
         for (;;) {
             Connection::Job job;
             {
