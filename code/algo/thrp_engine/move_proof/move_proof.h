@@ -18,12 +18,17 @@ struct MoveProof {
     bool analyze(const Position::State &position, const Position::ProbabilityResult &probability,
                  const probability::Probability::Pool &probabilities, Result &result);
 
+    bool localCheck(const Position::State &position, const DynamicBitset &hidden, const DynamicBitset &mines,
+                    const DynamicBitset &safe, const DynamicBitset &zeros, Move &move);
+
   private:
     struct Workspace;
     Workspace &getWorkspace();
     template <class Graph>
     bool prepare(Graph &graph, const Position::State &position, const Position::ProbabilityResult &probability,
                  const probability::Probability::Pool &probabilities);
+    template <class Graph>
+    bool prepareLocal(Graph &graph);
     template <class Graph>
     bool hasOutside(Graph &graph, int center);
     template <class Graph>

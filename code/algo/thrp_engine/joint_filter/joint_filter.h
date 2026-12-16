@@ -14,7 +14,7 @@ struct JointFilter {
         struct Layout {
             vectorPool<probability::ObservedBoard::CellId>::vector mines; // 本结果中该盘全部雷位的切片。
             int threeBV;
-            int clicks; // 精确最少总击数，零门槛时为 -1。
+            int clicks; // 精确最少总击数，含已用击数。
         };
 
         vector<Layout> layouts;

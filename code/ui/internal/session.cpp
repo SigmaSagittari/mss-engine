@@ -50,18 +50,21 @@ struct Session::State {
         bool hasWin, hasThr;
 
         Analysis() : board{}, error(Position::CheckError::None), hasWin(false), hasThr(false) {}
-        void invalidate(bool observation) {
+        void invalidate(bool observation, bool candidatesChanged) {
             exact.clear();
             thr.reset();
             hasThr = false;
             thrResult = {};
-            if (!observation) return;
-            anytime.clear();
-            win.reset();
-            riskPool.clear();
-            probability.reset();
-            hasWin = false;
-            winResult = {};
+            if (observation || candidatesChanged) {
+                anytime.clear();
+                win.reset();
+                hasWin = false;
+                winResult = {};
+            }
+            if (observation) {
+                riskPool.clear();
+                probability.reset();
+            }
         }
     } analysis;
 
@@ -291,13 +294,14 @@ struct Session::State {
         dimensions(out, b.rows, b.cols, b.mines);
         out.key("cells"); out.string(std::string(b.cells[0], b.rows * b.cols));
         out.key("flags"); writeBits(out, b.flags);
+        out.key("candidates"); writeBits(out, b.candidates);
         out.key("opens"); out.integer(b.opens);
         out.end();
     }
     AnalysisState visible(const Game &source) const {
         const Position::State &p = source.position();
         const int rows = p.board.cells.rows(), cols = p.board.cells.cols();
-        AnalysisState b{rows, cols, p.board.totalMines, Grid<char>(rows, cols, '?'), p.flags, p.opens};
+        AnalysisState b{rows, cols, p.board.totalMines, Grid<char>(rows, cols, '?'), p.flags, p.opens, {}};
         for (int i = 0; i < rows * cols; ++i) b.cells[0][i] = "012345678?MS"[(int)p.board.cells[0][i]];
         return b;
     }
@@ -500,23 +504,17 @@ struct Session::State {
         else if (mode == "Eff") b.scoring.mode = thrp::Scoring::Config::Mode::Eff;
         else if (mode == "Ceff") b.scoring.mode = thrp::Scoring::Config::Mode::Ceff;
         else return false;
-        return ratio(field(exact, "minThrP"), b.minThrP) && number(field(exact, "individualLimit"), b.individualLimit) &&
-               number(field(exact, "jointLimit"), b.jointLimit) && count(field(exact, "jointMemoryBytes"), b.jointMemoryBytes) &&
-               count(field(exact, "queryLimit"), b.queryLimit);
-    }
-
-    // 零门槛时引擎直接逐图枚举，先应用界面配置的接管上限。
-    void limitExact(ThrP::Config &cfg, Position::State &position, Position::Pool &pool) const {
-        if (!cfg.exact.hasValue() || cfg.exact->minThrP.numerator) return;
-        if (std::round(Position().countWays(position, pool)) > cfg.exact->jointLimit) cfg.exact.clear();
+        return ratio(field(exact, "minThrP"), b.minThrP) && number(field(exact, "jointLimit"), b.jointLimit) &&
+               count(field(exact, "jointMemoryBytes"), b.jointMemoryBytes) && count(field(exact, "queryLimit"), b.queryLimit);
     }
 
     void set(const AnalysisState &b) {
         const AnalysisState &old = analysis.board;
         const bool changed = b.rows != old.rows || b.cols != old.cols || b.mines != old.mines ||
                              !std::equal(b.cells[0], b.cells[0] + b.rows * b.cols, old.cells[0]);
-        if (changed || b.opens != old.opens || !(b.flags == old.flags))
-            analysis.invalidate(changed);
+        const bool candidatesChanged = !(b.candidates == old.candidates);
+        if (changed || candidatesChanged || b.opens != old.opens || !(b.flags == old.flags))
+            analysis.invalidate(changed, candidatesChanged);
         analysis.board = b;
     }
     bool edit(bool replace) {
@@ -524,7 +522,7 @@ struct Session::State {
         if (replace) {
             if (!spec(0, b.rows, b.cols, b.mines)) return false;
             const std::string cells = text(field("cells"));
-            if ((int)cells.size() != b.rows * b.cols || cells.find_first_not_of("?012345678MSG") != std::string::npos) return false;
+            if ((int)cells.size() != b.rows * b.cols || cells.find_first_not_of("?012345678MS") != std::string::npos) return false;
             b.cells.resize(b.rows, b.cols, '?');
             std::copy(cells.begin(), cells.end(), b.cells[0]);
         } else {
@@ -536,13 +534,14 @@ struct Session::State {
                     int cell = 0;
                     const std::string value = text(field(i, "value"));
                     if (!number(field(i, "cell"), cell) || cell >= b.rows * b.cols || value.size() != 1 ||
-                        value.find_first_not_of("?012345678MSG") != std::string::npos) return false;
+                        value.find_first_not_of("?012345678MS") != std::string::npos) return false;
                     b.cells[0][cell] = value[0];
                     if (value[0] >= '0' && value[0] <= '8') b.flags.reset(cell);
                 }
             }
         }
         const int size = b.rows * b.cols;
+        if (field("candidates") >= 0 && !bits(field("candidates"), size, b.candidates)) return false;
         if ((replace || field("flags") >= 0) && !bits(field("flags"), size, b.flags)) return false;
         if ((replace || field("opens") >= 0) && !number(field("opens"), b.opens)) return false;
         if (b.opens > (std::numeric_limits<int>::max)() - b.flags.popcount()) return false;
@@ -584,8 +583,10 @@ struct Session::State {
         const AnalysisState &b = analysis.board;
         const int size = b.rows * b.cols;
         if (id < 0) {
-            for (int i = 0; i < size; ++i)
-                if (b.cells[0][i] == 'G') requested.push_back(i);
+            b.candidates.forEachSetBit([&](int cell) {
+                if (!win || !probability::ObservedBoard().isNumber(analysis.probability.position->board.cells[0][cell]))
+                    requested.push_back(cell);
+            });
             return true;
         }
         if (input[id].kind != Json::Array) return false;
@@ -845,7 +846,6 @@ struct Session::State {
                 }
                 a.exact.clear();
                 start(a.thr);
-                limitExact(cfg, *a.thr.position, a.thr.pool);
                 if (network) ThrP().start(*a.thr.position, a.thr.pool, cfg, *model, requested, a.exact, a.thrResult);
                 else ThrP().start(*a.thr.position, a.thr.pool, cfg, requested, a.exact, a.thrResult);
                 a.hasThr = true;
@@ -1046,7 +1046,6 @@ struct Session::State {
             out.key("move"); writeMove(out, frame.move);
             if (mode == "Efficiency") {
                 Review::EfficiencyResult r;
-                if (g.clicks()) limitExact(thr, g.position(), g.positions());
                 if (thr.fallback() == ThrP::Config::Fallback::Network) Review().analyze(g, frame.move, thr, *model, r);
                 else Review().analyze(g, frame.move, thr, r);
                 rating(out, r);
@@ -1252,7 +1251,7 @@ struct Session::State {
             if (name != "auto" && name != "autoSA") return false;
             const Order order = name == "auto" ? Order::Auto : Order::AutoSA;
             if (order != config.shapeSolver.order) {
-                analysis.invalidate(true);
+                analysis.invalidate(true, false);
                 config.shapeSolver.order = order;
                 if (game) game->position().setShapeSolverConfig(config.shapeSolver);
             }
@@ -1378,7 +1377,7 @@ struct Session::State {
                 begin({editor.rows, editor.cols, editor.mines, PlayState::Source::Editor, {}, -1, editor.layout, {}, 0});
                 writePlay(out);
             } else {
-                AnalysisState b{editor.rows, editor.cols, editor.mines, Grid<char>(editor.rows, editor.cols, '?'), {}, 0};
+                AnalysisState b{editor.rows, editor.cols, editor.mines, Grid<char>(editor.rows, editor.cols, '?'), {}, 0, {}};
                 b.flags.resize(size);
                 set(b);
                 writeBoard(out, b);

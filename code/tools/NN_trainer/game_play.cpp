@@ -154,7 +154,7 @@ bool GamePlay::advance(Match &match, Turn &turn, InferReservoir::Input &input,
             continue;
         }
         if (state.mode == OpeningMode::Sample && position.remainingSafe() <= 20 && probability.totalWays <= 8) {
-            const thrp::BruteForce::Config config{{thrp::Scoring::Config::Mode::ThrP}, {1, 1}, 8, 8, 0, 500};
+            const thrp::BruteForce::Config config{{thrp::Scoring::Config::Mode::ThrP}, {1, 1}, 8, 0, 500};
             thrp::BruteForce::Result result;
             if (thrp::BruteForce().solve(position, positions, {}, config, result) && result.recommended >= 0) {
                 apply(result.moves[result.recommended].move, AutomaticSource::Endgame);

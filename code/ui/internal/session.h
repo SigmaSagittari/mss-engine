@@ -40,8 +40,8 @@ struct Session {
     //   Ratio = {numerator,denominator}。超出 JS 安全范围的计数和预算统一用十进制串。
     //   Action = {kind:open|chord|flag|unflag,cell}；Move = {kind:open|chord,cell,addFlags,removeFlags}，
     //   掩码位序同 Topology。flags、requested、opening 均为互异格号数组。
-    //   Board = {rows,cols,mines,cells,flags,opens}，cells 为行优先字符串，字符 ?012345678MSG。分析中默认全部旗已使用。
-    //   G 是指定分析的隐藏格，M/S 为强制雷/安全。Layout = {rows,cols,mines,layout}，layout 为行优先 01 串。
+    //   Board = {rows,cols,mines,cells,flags,opens,candidates?}，cells 为行优先字符串，字符 ?012345678MS。分析中默认全部旗已使用。
+    //   candidates 是独立的 G 标记格号数组，效率分析可指定数字格双击，M/S 为强制雷/安全。Layout = {rows,cols,mines,layout}，layout 为行优先 01 串。
     //   Replay = {rows,cols,mines,source,actions,cursor}，source 为 {seed,firstCell} 或 {layout}，
     //   未布雷 firstCell 为 null。actions 为 Action 数组，cursor 为已执行的原始操作数。
     //   Play = {board:Board,state:Running|Won|Lost,generated,cursor,length,clicks,actions:Action[]}，length 与 actions 均包含未来操作，按原始顺序记录 {kind,cell}。
@@ -67,8 +67,8 @@ struct Session {
     //   每次拒绝后通过 EffBoardGen 回调检查本批额度。play/eff/accept {} -> Play，采用命中雷图。
     //
     // Analysis
-    //   analysis/set Board -> Board，analysis/edit {changes?:[{cell,value}],flags?,opens?} -> Board。
-    //   仅实旗或 opens 改变时保留概率与胜率缓存，仅失效 ThrP。观测改变时结束旧搜索。
+    //   analysis/set Board -> Board，analysis/edit {changes?:[{cell,value}],flags?,opens?,candidates?} -> Board。
+    //   仅实旗或 opens 改变时仅失效 ThrP。G 改变时结束旧搜索并保留概率，观测改变时全部失效。
     //   analysis/probability {} -> {totalWays,mineProbability}，概率数组按格号排列，已揭格为 null。
     // 无解时附 checkError:None|BasicConflict|MineCountConflict|ComponentConflict。
     //   settings {shapeAlgo:auto|autoSA} -> {templateCount}
@@ -76,10 +76,10 @@ struct Session {
     //   analysis/winrate/start {config:WinConfig,requested?}、analysis/winrate/advance {nodeBudget}、
     //   analysis/winrate/stop {} -> WinResult。analysis/thrp/start {config:ThrConfig,requested?}、
     //   analysis/thrp/advance {queryBudget}、analysis/thrp/stop {} -> ThrResult。
-    //   省略 requested 时取 G 格，无 G 或显式 [] 时自动选招。指定 ThrP 格同时匹配单开格和双击中心。
+    //   省略 requested 时取 G 格（胜率仅取未揭格），无 G 或显式 [] 时自动选招。指定 ThrP 格同时匹配单开格和双击中心。
     //   WinConfig = {exact?:{layoutLimit,threads,rootMode,cacheMemoryLimit},
     //     anytime?:{rootWidth,secondWidth,deeperWidth,templatePrefix,risk?:{coarsePrefix,eventLimit},recommendationBudget?}}。
-    //   ThrConfig = {exact?:{scoring:ThrP|Eff|Ceff,minThrP:Ratio,individualLimit,jointLimit,jointMemoryBytes,queryLimit},
+    //   ThrConfig = {exact?:{scoring:ThrP|Eff|Ceff,minThrP:Ratio,jointLimit,jointMemoryBytes,queryLimit},
     //     fallback:None|JavaSafeEff|Network,winRate?:WinConfig}，JavaSafeEff 使用 winRate，Network 使用会话模型。
     //   两种搜索输出均含 {engine,searching,moves,recommended}，recommended 为 moves 下标数组，无推荐为 []。
     //   WinResult.engine = None|Safe|LowRisk|Anytime|BruteForce，moves 每项含 cell；LowRisk 附 safety，

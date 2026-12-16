@@ -45,8 +45,7 @@ bool MoveProof::prepare(Graph &graph, const Position::State &position, const Pos
     DynamicBitset &mines = graph.mines;
     DynamicBitset &hidden = graph.hidden;
     DynamicBitset &zeros = graph.zeros;
-    DynamicBitset &eligible = graph.eligible;
-    vector<Workspace::Payment> &payments = graph.payments;
+
     const probability::ObservedBoard::Result &board = position.board;
     topology.reset(board.cells.rows(), board.cells.cols());
     const int cells = topology.cellCount();
@@ -86,6 +85,28 @@ bool MoveProof::prepare(Graph &graph, const Position::State &position, const Pos
         for (int n : topology.adjacent(mine))
             zeros.reset(n);
     });
+    return prepareLocal(graph);
+}
+
+bool MoveProof::localCheck(const Position::State &position, const DynamicBitset &hidden, const DynamicBitset &mines,
+                           const DynamicBitset &safe, const DynamicBitset &zeros, Move &move) {
+    Workspace::Graph &graph = getWorkspace().graph;
+    graph.topology.reset(position.board.cells.rows(), position.board.cells.cols());
+    graph.mines = mines;
+    graph.safe = safe;
+    graph.zeros = zeros;
+    graph.frontier.hidden = hidden;
+    graph.hidden = graph.frontier.hidden;
+    graph.hidden.andNot(mines);
+    return prepareLocal(graph) && localCheck(graph, position, move);
+}
+
+template <class Graph>
+bool MoveProof::prepareLocal(Graph &graph) {
+    Topology &topology = graph.topology;
+    ClickPlans::Frontier &frontier = graph.frontier;
+    DynamicBitset &eligible = graph.eligible, &safe = graph.safe, &zeros = graph.zeros;
+    int cells = topology.cellCount();
     frontier.centers.resize(cells);
     frontier.centers.clear();
     eligible.resize(cells);
@@ -100,7 +121,7 @@ bool MoveProof::prepare(Graph &graph, const Position::State &position, const Pos
             frontier.centers.set(n);
     });
     frontier.centers.andNot(frontier.hidden);
-    payments.clear();
+    graph.payments.clear();
     return true;
 }
 
