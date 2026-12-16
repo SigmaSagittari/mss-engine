@@ -601,7 +601,8 @@ int PlanTable::scan(Cancellation *task, const Topology &topology, const signed c
                     const DynamicBitset &used, const Result &result, const Pool &pool, Cost *costs) {
     using Mask = Workspace::Mask;
     const int infinity = 3 * topology.cellCount() + 1;
-    Workspace &workspace = getWorkspace();
+    vector<Workspace::Projection> &projections = getWorkspace().projection;
+    vector<Workspace::Bucket> &buckets = getWorkspace().buckets;
     if constexpr (Estimate)
         for (int c : pool.borders.span(result.borders)) costs[c] = {infinity, infinity};
     int total = 0, checked = 0;
@@ -611,8 +612,8 @@ int PlanTable::scan(Cancellation *task, const Topology &topology, const signed c
         Workspace::Projection local{};
         Workspace::Projection *projection = &local;
         if (width > 1) {
-            workspace.projection.resize(width);
-            projection = workspace.projection.data;
+            projections.resize(width);
+            projection = projections.data;
             std::fill_n(projection, width, Workspace::Projection{});
         }
         for (int i = 0; i < region.cells.count; ++i) {
@@ -634,7 +635,6 @@ int PlanTable::scan(Cancellation *task, const Topology &topology, const signed c
         if constexpr (Estimate) {
             if (width == 1) {
                 // 同价首招取并集，最后按费用递增逐格写一次。
-                vector<Workspace::Bucket> &buckets = workspace.buckets;
                 const int size = 2 * region.cells.count + 2;
                 if (buckets.size < size) {
                     const int old = buckets.size;
@@ -660,7 +660,7 @@ int PlanTable::scan(Cancellation *task, const Topology &topology, const signed c
         for (Pool::Plan plan : pool.plans.span(region.plans)) {
             if constexpr (Cancellable)
                 if (!(++checked & 255) && !task->running()) {
-                    if (prices) workspace.buckets.clear();
+                    if (prices) buckets.clear();
                     return -1;
                 }
             const Mask *data = pool.masks.data + plan.offset;

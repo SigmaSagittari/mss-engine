@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include "core/algorithm/neighbors.h"
 #include "game/game.h"
@@ -46,10 +47,12 @@ int main(int argc, char **argv) {
     using Anytime = winrate::AnytimeSearch;
     using namespace thrp;
 #ifndef MSS_017
-    if (argc == 2 && !std::strcmp(argv[1], "generate")) {
+    if ((argc == 2 || argc == 3) && !std::strcmp(argv[1], "generate")) {
+        int scale = argc == 3 ? std::atoi(argv[2]) : 1;
+        assert_(scale > 0 && scale <= 2147483647 / 50, "无效倍数");
         for (int stream = 0; stream < 2; ++stream) for (int d = 0; d < 3; ++d) {
             int rows = d ? 16 : 9, cols = d == 2 ? 30 : rows, mines = d == 2 ? 99 : d ? 40 : 10;
-            int maxGames = stream ? 40 : 50 - 10 * d;
+            int maxGames = (stream ? 40 : 50 - 10 * d) * scale;
             U128 next{(unsigned)(77 + 1000 * d), 1};
             for (int i = 0; i < maxGames; ++i) {
                 assert_(Clock::now() - start < std::chrono::seconds(seconds), "生成超时");
@@ -114,10 +117,9 @@ int main(int argc, char **argv) {
     cache.store({256, 0}, -9, 3);
     cache.store({256, 0}, -6, 3);
     assert_(cache.find({0, 0}) == 0 && cache.find({1, 0}) == 2 && cache.find({256, 0}) == -6, "淘汰错误");
-#else
-    (void)argc;
-    (void)argv;
 #endif
+    // 长局整批超时时，按轮回放同一局。各项仍保留原定采样次数。
+    int round = argc == 3 && !std::strcmp(argv[1], "round") ? std::atoi(argv[2]) : 0;
     int stream, d, i, first;
     unsigned long long lo, hi;
     char bits[481];
@@ -130,7 +132,7 @@ int main(int argc, char **argv) {
         game.play(first % cols, first / cols);
         int cell, kind, add, remove;
         for (int h = 1; ; ++h) {
-            assert_(Clock::now() - start < std::chrono::seconds(seconds), "回放超时");
+            if (Clock::now() - start >= std::chrono::seconds(seconds)) return 124;
             assert_(std::scanf("%d", &cell) == 1, "操作流截断");
             if (cell < 0) break;
             assert_(std::scanf("%d%d%d", &kind, &add, &remove) == 3, "操作不完整");
@@ -145,31 +147,32 @@ int main(int argc, char **argv) {
                 long double ways = pr.totalWays;
                 if (stream != 1) emit("Probability", counters.elapsed(t), true, std::llround(std::log(ways) * 1e8L));
                 if (stream == 1 && ways > 20000) {
-                    Anytime::Config cfg{6, 3, 1, 100, {}, {}};
-                    cfg.risk = Anytime::Config::Risk{100, 15};
-                    Anytime::Pool pool;
+                    if (round <= 1) {
+                        Anytime::Config cfg{6, 3, 1, 100, {}, {}};
+                        cfg.risk = Anytime::Config::Risk{100, 15};
+                        Anytime::Pool pool;
 #ifdef MSS_017
-                    winrate::WinRateResult r;
+                        winrate::WinRateResult r;
 #else
-                    Anytime::Result r;
+                        Anytime::Result r;
 #endif
-                    long long times[7];
-                    for (long long &ns : times) {
-                        t = Clock::now();
-                        Anytime().start(p, q, cfg, {}, pool, r);
-                        Anytime().advance(p, q, 500, pool, r);
-                        ns = counters.elapsed(t);
+                        long long total = 0;
+                        for (int j = 0; j < 7; ++j) {
+                            t = Clock::now();
+                            Anytime().start(p, q, cfg, {}, pool, r);
+                            Anytime().advance(p, q, 500, pool, r);
+                            total += counters.elapsed(t);
 #ifdef MSS_017
-                        pool.clear(q);
+                            pool.clear(q);
 #endif
+                        }
+#ifdef MSS_017
+                        int best = r.recommendedFirst;
+#else
+                        int best = r.recommended;
+#endif
+                        emit("Anytime", total / 7.0, r.nodes > 0, best < 0 ? -1 : r.moves[best].cell, r.nodes, r.completedDepth);
                     }
-#ifdef MSS_017
-                    int best = r.recommendedFirst;
-#else
-                    int best = r.recommended;
-#endif
-                    std::sort(times, times + 7);
-                    emit("Anytime", times[3], r.nodes > 0, best < 0 ? -1 : r.moves[best].cell, r.nodes, r.completedDepth);
                 } else if (stream == 1) {
                     int reference = -1;
                     for (int mode = 0; mode < 5; ++mode) {
@@ -184,11 +187,13 @@ int main(int argc, char **argv) {
                         Exact::Config cfg{20001, threads, Exact::Config::RootMode::Best, bytes[mode]};
 #endif
                         int reps = ways < 4096 ? 21 : 11;
-                        vector<long long> samples;
+                        if (round > reps) break;
+                        if (round) reps = 1;
+                        long long total = 0;
                         for (int j = 0; j < reps; ++j) {
                             t = Clock::now();
                             bool solved = Exact().solve(p, q, {}, cfg, r);
-                            samples.push_back(counters.elapsed(t));
+                            total += counters.elapsed(t);
                             assert_(solved && r.layouts == std::llround(ways) && r.moves.size, "残局枚举差异");
                             int score = r.moves[0].wins * 512 + r.moves[0].cell;
                             if (reference < 0) reference = score;
@@ -196,8 +201,7 @@ int main(int argc, char **argv) {
                             if (d == 2 && i == 34 && h == 171)
                                 assert_(r.layouts == 15210 && score == 11190 * 512 + 379, "回归盘变化");
                         }
-                        std::sort(samples.data, samples.data + reps);
-                        emit(names[mode], samples[reps / 2], r.nodes > 0, reference, r.nodes, r.layouts);
+                        emit(names[mode], (double)total / reps, r.nodes > 0, reference, r.nodes, r.layouts);
                     }
                 } else {
                     if (!stream) {

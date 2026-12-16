@@ -291,7 +291,14 @@ struct JointFilter::Workspace {
     struct Level {
         vector<Group> groups;
         vector<Visit<Money>> visits;
-        unsigned long long release() { return groups.release() + visits.release(); }
+        vector<std::uint32_t> packed;
+        mss::size_t size() const { return visits.size + packed.size; }
+        Visit<Money> at(mss::size_t i) const {
+            if (!packed.size) return visits[i];
+            const std::uint32_t v = packed[i];
+            return {v & 0xffffffu, (int)(v >> 24) - 128};
+        }
+        unsigned long long release() { return groups.release() + visits.release() + packed.release(); }
     };
     struct Range {
         mss::size_t begin, end;
@@ -1333,6 +1340,17 @@ bool JointFilter::solve(Cancellation *task, const Graph &g, const Diagram &bv, D
         }
         return true;
     };
+    // 同层重复查询同一状态时直接读取已算好的边，跨层复用仍由 next 核对投影。
+    auto edge = [&](unsigned state, Cell cell, const Workspace::FrontierStep::Layer &layer, Transition &result) {
+        if (state < geometry.transitions.size) {
+            const Workspace::FrontierStep::Cache &cache = geometry.transitions[state];
+            if (cache.epoch == layer.rank + 1 && cache.edges[(int)cell].cost >= 0) {
+                result = cache.edges[(int)cell];
+                return true;
+            }
+        }
+        return next(geometry, state, cell, layer, result, memoryLeft);
+    };
     auto choices = [&](const Action &action, const Move &move, unsigned state, long long balance, Transition(&out)[2], int &n) {
         n = 0;
         const Workspace::FrontierStep::Layer &layer = geometry.layers[action.at];
@@ -1343,12 +1361,12 @@ bool JointFilter::solve(Cancellation *task, const Graph &g, const Diagram &bv, D
             return true;
         }
         Transition skip;
-        if (!next(geometry, state, move.skip, layer, skip, memoryLeft)) return false;
+        if (!edge(state, move.skip, layer, skip)) return false;
 
         if (weights.click * skip.cost <= available) out[n++] = skip;
         if (move.take != Cell::Passive && available >= weights.click) {
             Transition take;
-            if (!next(geometry, state, move.take, layer, take, memoryLeft)) return false;
+            if (!edge(state, move.take, layer, take)) return false;
             ++take.cost;
             if (weights.click * take.cost <= available) {
                 if (n && skip.state == take.state)
@@ -1378,7 +1396,7 @@ bool JointFilter::solve(Cancellation *task, const Graph &g, const Diagram &bv, D
                 const Move &move = group.moves[bit];
                 link = links.origins[source].previous[bit];
                 for (mss::size_t at = group.begin; at < group.end; ++at) {
-                    const Visit visit = from.visits[at];
+                    const Visit visit = from.at(at);
                     long long balance = visit.balance + weights.bv * move.gain;
                     Transition next[2];
                     int n;
@@ -1401,6 +1419,14 @@ bool JointFilter::solve(Cancellation *task, const Graph &g, const Diagram &bv, D
                 }
             }
             to.groups[i] = {begin, pending.size, layouts[i].frontier, {}};
+        }
+        // 正余额不超过全盘 3BV 权重，负余额由尚能取得的 3BV 抵偿。两列都放得下才压缩。
+        const long long bound = weights.bv * (bv.root.value + bv.nodes[bv.root.node].maximum);
+        if (bound <= 127 && geometry.states.size <= (1u << 24)) {
+            if (!to.packed.resize(pending.size, memoryLeft)) return false;
+            for (mss::size_t i = 0; i < pending.size; ++i)
+                to.packed[i] = pending[i].state | ((std::uint32_t)(pending[i].balance + 128) << 24);
+            return true;
         }
         if (!to.visits.resize(pending.size, memoryLeft)) return false;
         std::copy_n(pending.data, pending.size, to.visits.data);
@@ -1435,7 +1461,7 @@ bool JointFilter::solve(Cancellation *task, const Graph &g, const Diagram &bv, D
             const mss::size_t begin = heads.answers.size;
             if (ranges[0] || ranges[1]) {
                 for (mss::size_t at = group.begin; at < group.end; ++at) {
-                    const Visit visit = from.visits[at];
+                    const Visit visit = from.at(at);
                     Edge edges[2]{};
                     for (int bit = 0; bit < branches; ++bit) {
                         if (!ranges[bit]) continue;
@@ -1504,7 +1530,7 @@ bool JointFilter::solve(Cancellation *task, const Graph &g, const Diagram &bv, D
         Level &from = history[i], &to = history[i + 1];
         if (!prepare(i & 1, a, from.groups)) return false;
         if (!forward(a, from, to, i & 1)) return false;
-        if (!to.visits.size) {
+        if (!to.size()) {
             memoryLeft += pending.release();
             return true;
         }
@@ -1513,20 +1539,20 @@ bool JointFilter::solve(Cancellation *task, const Graph &g, const Diagram &bv, D
     links.release(memoryLeft);
     Level &last = history[count];
     Answers &terminal = answers[count & 1];
-    if (!terminal.answers.resize(last.visits.size, memoryLeft) || !terminal.ranges.resize(last.groups.size, memoryLeft)) return false;
-    for (mss::size_t i = 0; i < last.visits.size; ++i)
-        terminal.answers[i] = {last.visits[i], {1, 0}};
+    if (!terminal.answers.resize(last.size(), memoryLeft) || !terminal.ranges.resize(last.groups.size, memoryLeft)) return false;
+    for (mss::size_t i = 0; i < last.size(); ++i)
+        terminal.answers[i] = {last.at(i), {1, 0}};
     for (mss::size_t i = 0; i < last.groups.size; ++i) {
         const Group &group = last.groups[i];
         terminal.ranges[i] = {group.begin, group.end, group.bv};
     }
-    memoryLeft += last.groups.release() + last.visits.release();
+    memoryLeft += last.release();
     for (int i = count - 1; i >= 0; --i) {
         const Action &a = scan[i];
         Level &from = history[i];
         Answers &heads = answers[i & 1], &tails = answers[(i + 1) & 1];
         if (!restore(a, from, tails, heads)) return false;
-        memoryLeft += from.groups.release() + from.visits.release();
+        memoryLeft += from.release();
         if (!heads.answers.size) return true;
     }
     output.root = answers[0].answers[0].clicks;

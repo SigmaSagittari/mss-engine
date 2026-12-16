@@ -672,12 +672,14 @@ int Dom::component(Stop *task, Graph &graph, Search &search, const Component &pa
     vector<unsigned long long> &merged = step.merged;
     vector<int> &buckets = step.buckets;
     // 允许用 a 替换 b 时，先扣除 b 能靠未覆盖数字和已付旗追回的最大差额。
-    auto dominates = [&](const Workspace::Layer &layer, const Workspace::Entry &a, const Workspace::Entry &b, int width) {
+    auto dominates = []<class Width>(const Workspace::Layer &layer, const Workspace::Entry &a, const Workspace::Entry &b, Width width) {
         const unsigned long long *x = layer.data.data + a.offset, *y = layer.data.data + b.offset;
         int gap = b.cost - a.cost;
         for (int w = 0; w < width; ++w) {
             if (x[width + w] != y[width + w]) return false;
-            gap -= CountBits()(y[w] & ~x[w]);
+            const unsigned long long missing = y[w] & ~x[w];
+            if (!gap && missing) return false;
+            gap -= CountBits()(missing);
             if (gap < 0) return false;
         }
         const unsigned long long *left = x + 2 * width, *right = y + 2 * width;
@@ -700,7 +702,7 @@ int Dom::component(Stop *task, Graph &graph, Search &search, const Component &pa
         return true;
     };
 
-    auto insert = [&](Workspace::Layer &layer, Workspace::Entry entry, int width) {
+    auto insert = [&]<class Width>(Workspace::Layer &layer, Workspace::Entry entry, Width width) {
         unsigned long long *data = layer.data.data + entry.offset;
         unsigned long long key = 0;
         for (int w = 0; w < width; ++w) {

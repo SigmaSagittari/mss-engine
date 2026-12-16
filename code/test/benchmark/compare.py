@@ -1,4 +1,4 @@
-"""python compare.py OLD NEW  （源码目录或已插桩的 checkup 可执行文件）"""
+"""python compare.py OLD NEW [--scale 10]  （源码目录或已插桩的 checkup 可执行文件）"""
 import argparse
 import concurrent.futures
 import math
@@ -92,7 +92,7 @@ def summary(values, speed=False):
                                           ordered[0 if speed else -1]))
 
 
-def report(results, out):
+def report(results, out, scale=1):
     old, new = results
     groups = defaultdict(list)
     worst, regressions, mismatches = [], [], []
@@ -133,33 +133,41 @@ def report(results, out):
         paired = [(a[0]/b[0], name, board, a[0]/1000, b[0]/1000)
                   for board, a, b in entries if a and b and min(a[0], b[0]) > 0 and name != "JavaSafeEff未配对"]
         speeds = [v[0] for v in paired]
-        if speeds and statistics.median(speeds) < 1:
-            regressions.append((statistics.median(speeds), name))
+        # 均值比较固定在相同盘面，保留建表或估价未发生的零耗时。逐手比值只取非零对。
+        matched = [(a[0], b[0]) for _, a, b in entries if a and b and name != "JavaSafeEff未配对"]
+        means = [statistics.fmean(column) / 1000 for column in zip(*matched)] if matched else [
+            statistics.fmean(v[0] for v in side) / 1000 if side else None for side in sides]
+        ratio = means[0] / means[1] if matched and means[1] else None
+        middle = statistics.median(speeds) if speeds else None
+        if (ratio is not None and ratio < 1) or (middle is not None and middle < 1):
+            regressions.append((name, ratio, middle))
         # 原始模块才入榜。同一盘的派生分组不重复排名，超时另报。
         worst.extend(row for row in paired if (name, row[2]) in old and (name, row[2]) in new
                      and old[name, row[2]][1] and new[name, row[2]][1] and row[0] < 1
                      and ("Timeout", row[2]) not in old and ("Timeout", row[2]) not in new)
         origin = "PlanTable" if name == "双方建表且未超时" else name.split("<")[0]
         boards = {board for board, _, _ in entries}
-        rows.append([name, *rates, *times, str(len(speeds)), summary(speeds, True),
+        rows.append([name, *rates, str(len(matched)), *(f"{v:.3f}" if v is not None else "—" for v in means),
+                     f"{ratio:.4f}" if ratio is not None else "—", *times, str(len(speeds)), summary(speeds, True),
                      str(sum(x < 1 for x in speeds)), str(sum(m[0] == origin and m[1] in boards for m in mismatches))])
     (out / "regressions.tsv").write_text("ratio\tmodule\tboard\told_us\tnew_us\n" + "".join(
         "\t".join(map(str, row)) + "\n" for row in sorted(worst) if row[0] < 1))
-    print("|退化项|中位加速比|\n|---|---:|")
-    for ratio, name in sorted(regressions):
-        print(f"|{name}|{ratio:.4f}×|")
+    print("|退化项|均值加速比|中位加速比|\n|---|---:|---:|")
+    for name, ratio, middle in sorted(regressions, key=lambda row: row[1] if row[1] is not None else math.inf):
+        print("|" + name + "|" + "|".join(f"{v:.4f}×" if v is not None else "—" for v in (ratio, middle)) + "|")
     print("\n|最差加速比 Top-5（至少一侧 ≥10 μs）|盘面|旧 μs|新 μs|加速比|\n|---|---|---:|---:|---:|")
     for ratio, name, board, a, b in sorted(row for row in worst if max(row[3:]) >= 10)[:5]:
-        print(f"|{name}|{board}|{a:.3f}|{b:.3f}|{ratio:.4f}×|")
+        print(f"|{name}|{board}|{a:.3f}|{b:.3f}|{ratio:.5g}×|")
     print("\n|增时 Top-5|盘面|旧 ms|新 ms|增加 ms|\n|---|---|---:|---:|---:|")
     for _, name, board, a, b in sorted(worst, key=lambda row: row[3] - row[4])[:5]:
         print(f"|{name}|{board}|{a/1000:.6f}|{b/1000:.6f}|{(b-a)/1000:.6f}|")
-    print("\n|模块|旧 n·有效率|新 n·有效率|旧 μs 中/P90/最差|新 μs 中/P90/最差|配对|加速比 中/P90/最差|<1×|输出差异|")
-    print("|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+    print("\n|模块|旧 n·有效率|新 n·有效率|均值配对|旧均值 μs|新均值 μs|均值加速比|旧 μs 中/P90/最差|新 μs 中/P90/最差|非零配对|加速比 中/P90/最差|<1×|输出差异|")
+    print("|---|" + "---:|" * 12)
     for row in rows:
         print("|" + "|".join(row) + "|")
     print("必猜中局", len({b.split('-')[0] for b, _, _ in groups["Anytime"]}), len(groups["Anytime"]))
-    print("效率流 Beg 9×9/10 200%×50、Int 16×16/40 180%×40、Exp 16×30/99 160%×30。胜率流各 40 局。")
+    print(f"效率流 Beg 9×9/10 200%×{50*scale}、Int 16×16/40 180%×{40*scale}、Exp 16×30/99 160%×{30*scale}。胜率流各 {40*scale} 局。")
+    print("均值加速比为配对总耗时之比。无配对时单列各自均值。分位数按各侧实际记录统计。")
     print("种子 (77+1000×难度,1)，效率连续取 nextSeed，胜率逐局加序号，局号从 0 开始。")
     print("0.17 限额栏使用无上限 4T。Network 比较候选与特征生成。计时为零的未建表项仍计样本。")
     for item in mismatches:
@@ -172,18 +180,57 @@ def report(results, out):
     return mismatches
 
 
+def replay(exe, batch, path):
+    try:
+        return subprocess.check_output([exe], input="".join(batch), text=True, timeout=1860)
+    except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
+        if isinstance(error, subprocess.CalledProcessError) and error.returncode != 124:
+            raise
+        if not all(game.startswith("1 ") for game in batch):
+            raise
+        print(path, "胜率批次超时，逐局分轮重跑", file=sys.stderr, flush=True)
+    rows = []
+    for index, game in enumerate(batch):
+        timings, outputs = defaultdict(list), {}
+        for turn in range(1, 22):
+            raw = subprocess.check_output([exe, "round", str(turn)], input=game, text=True, timeout=1860)
+            if not raw:
+                break
+            path.with_suffix(f".{index}.{turn}.log").write_text(raw)
+            for line in raw.splitlines():
+                name, board, ns, *record = line.split()
+                key = name, board
+                if key in outputs and record[:2] != outputs[key][:2]:
+                    raise ValueError("分轮输出差异 " + line)
+                timings[key].append(float(ns))
+                outputs[key] = record
+        for key, values in timings.items():
+            record = outputs[key]
+            expected = 1 if key[0] == "Anytime" else 21 if int(record[-1]) < 4096 else 11
+            if len(values) != expected:
+                raise ValueError(f"{key} 采样次数错误")
+            rows.append(" ".join((*key, f"{statistics.fmean(values):.3f}", *record)) + "\n")
+    return "".join(rows)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("old", type=Path)
     parser.add_argument("new", type=Path)
     parser.add_argument("--out", type=Path, default=Path("checkup-results"))
+    parser.add_argument("--scale", type=int, default=1, help="各难度对局数倍数，连续生成新种子，固定回归盘只计一次")
     args = parser.parse_args()
+    if not 1 <= args.scale <= 2147483647 // 50:
+        parser.error("无效倍数")
     args.out.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory() as directory:
         exes = [build(p, Path(directory) / str(i)) for i, p in enumerate((args.old, args.new))]
-        games = subprocess.check_output([exes[1], "generate"], text=True, timeout=1860).splitlines(True)
+        command = [exes[1], "generate"]
+        if args.scale != 1:
+            command.append(str(args.scale))
+        games = subprocess.check_output(command, text=True, timeout=1860).splitlines(True)
         (args.out / "games.txt").write_text("".join(games))
-        targets = [(s, d, i) for s in range(2) for d in range(3) for i in range(40 if s else 50-10*d)]
+        targets = [(s, d, i) for s in range(2) for d in range(3) for i in range((40 if s else 50-10*d) * args.scale)]
         if [tuple(map(int, g.split()[:3])) for g in games] != targets + [(2, 0, 0)]:
             raise ValueError("未完成指定对局")
         results = [{}, {}]
@@ -191,8 +238,9 @@ def main():
             batch = games[offset:offset+10]
             for side in ((0, 1) if offset % 20 == 0 else (1, 0)):
                 print(offset, side, file=sys.stderr, flush=True)
-                raw = subprocess.check_output([exes[side]], input="".join(batch), text=True, timeout=1860)
-                (args.out / f"{side}-{offset}.txt").write_text(raw)
+                path = args.out / f"{side}-{offset}.txt"
+                raw = replay(exes[side], batch, path)
+                path.write_text(raw)
                 for line in raw.splitlines():
                     name, board, ns, *record = line.split()
                     if (name, board) in results[side]:
@@ -200,7 +248,7 @@ def main():
                     results[side][name, board] = (float(ns), *map(int, record))
                 if not any(k == "Root" and v[0] for (k, _), v in results[side].items()):
                     raise ValueError("缺少分段计时，请直接传两个源码目录")
-        diff = report(results, args.out)
+        diff = report(results, args.out, args.scale)
         (args.out / "diff.txt").write_text("".join(f"{v}\n" for v in diff))
         if diff:
             sys.exit(f"{len(diff)} 项输出差异，见 {args.out}/diff.txt")

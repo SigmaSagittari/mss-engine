@@ -1052,8 +1052,8 @@ bool BruteForce::tighten(Cancellation *task, Pool::Search &s, Grid<char> &mines,
             s.sharedQuery = (a.pending && children[a.pending - 1].observation == entry.observation) ||
                             (a.pending + 1 < a.children.count && children[a.pending + 1].observation == entry.observation);
         }
-        // 后续批次还要重用已有雷图，首次出现共享查询即可就地启表。
-        if (!s.tables.size && s.sharedQuery && s.prefix < s.order.size) s.enableTables();
+        // 共享观测在当前批次就会产生子局面，根查询和子局面复用同一张表。
+        if (!s.tables.size && s.sharedQuery) s.enableTables();
         const signed char *digits = s.digits.data.data + layout.digits.offset;
         using Coverage = PlanTable::Result::Coverage;
         if (s.tables.size && s.tables[layout.rank].coverage == Coverage::Unbuilt)
