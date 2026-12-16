@@ -499,7 +499,7 @@ void BruteForce::generate(Cancellation *task, Pool::Search &s) {
         } else if (candidate.pending < 0 && candidate.guaranteed + f.slack >= f.upper && candidate.possible == f.maxWins) {
             // 若每个观测都只剩一张图，总分和胜局数均已触顶。仍按正常路径扣账和回放。
             bool separate = true;
-            const auto children = s.cases.span(candidate.children);
+            const span<const Workspace::Case> children{s.cases.data.data + candidate.children.offset, (int)candidate.children.count};
             for (int j = 1; j < candidate.children.count; ++j)
                 if (children[j].observation == children[j - 1].observation) {
                     separate = false;

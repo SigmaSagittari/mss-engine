@@ -237,7 +237,10 @@ int main(int argc, char **argv) {
                         JavaSafeEff::Result java;
                         t = Clock::now();
                         bool ok = JavaSafeEff().analyze(p, q, pr, {}, java);
-                        emit("JavaSafeEff", counters.elapsed(t), ok, ok ? java.move.cell : -1);
+                        const long long javaTime = counters.elapsed(t);
+                        const bool safe = ok && java.source == JavaSafeEff::Result::Source::SafeEff;
+                        // 第四个数值列标记实际走过的 WinRate 后备路径，空返回也保留。
+                        emit("JavaSafeEff", javaTime, safe, ok ? java.move.cell : -1, !safe);
                         Review::EfficiencyResult review;
                         t = Clock::now();
                         Review().analyze(game, Move(kind ? Move::Kind::Chord : Move::Kind::Open, cell, add, remove),
@@ -260,8 +263,11 @@ int main(int argc, char **argv) {
                         BruteForce().start(p, q, {}, {{Scoring::Config::Mode::Eff}, {gate, 100}, 100000, 256 << 20, budget}, pool, r);
                         counters.root = counters.elapsed(counters.start);
                         // 查询之间可展开大量节点。到时保留已发布批次，另列超时盘。
-                        Clock::time_point deadline = Clock::now() + std::chrono::seconds(60);
-                        bool completed = BruteForce().advance(budget, pool, r, [&] { return Clock::now() < deadline; });
+                        bool completed = true;
+                        if (pool.searching()) {
+                            Clock::time_point deadline = Clock::now() + std::chrono::seconds(60);
+                            completed = BruteForce().advance(budget, pool, r, [&] { return Clock::now() < deadline; });
+                        }
                         long long eligible = r.eligibleLayouts;
                         int best = r.recommended < 0 ? -1 : r.moves[r.recommended].move.cell;
 #endif
@@ -273,7 +279,8 @@ int main(int argc, char **argv) {
                         emit("JointFilter", counters.joint, eligible > 0, eligible);
                         emit("PlanTable", counters.tables, counters.builds, counters.complete, counters.optimum, counters.builds);
                         emit("Estimate", counters.pricing, counters.scans > 0, 0, counters.scans);
-                        emit("Search", total - counters.root - counters.tables, counters.nodes > 0, best, counters.nodes, counters.dom);
+                        if (counters.nodes)
+                            emit("Search", total - counters.root - counters.tables, true, best, counters.nodes, counters.dom);
                         emit("ThrP", total, counters.nodes > 0, eligible, r.queries, best);
                         if (stream == 2) assert_(eligible == 138 && std::llround(ways) == 95004, "原盘达标数变化");
                     }

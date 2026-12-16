@@ -99,6 +99,19 @@ def report(results, out):
         if name == "Timeout":
             mismatches.append((name, board, a, b))
             continue
+        if name == "Search" and not (a and b and a[1] and b[1]):
+            if bool(a and a[1]) != bool(b and b[1]):
+                mismatches.append((name, board, a, b))
+            continue
+        if name == "JavaSafeEff" and a and b and not (a[1] and b[1]):
+            if a[1] != b[1]:
+                mismatches.append((name, board, a[2:], b[2:]))
+            # 0.17 无必安时直接返回，单列后备耗时，保留原始记录供核查。
+            if b[3]:
+                groups["JavaSafeEff回退"].append((board, None, (b[0], int(b[2] >= 0), *b[2:])))
+            else:
+                groups["JavaSafeEff未配对"].append((board, a, b))
+            continue
         if a is None or b is None:
             if not (a is None and (name == "Review" or name == "Network" and not board.startswith("Int"))):
                 raise ValueError(f"漏测 {key}")
@@ -107,8 +120,6 @@ def report(results, out):
         groups[name].append((board, a, b))
         if name in ("1T", "4T", "16MiB", "256MiB", "1MiB") and b[4] < 4096:
             groups[name + "<4096"].append((board, a, b))
-        if name == "Search" and a[1] and b[1]:
-            groups["Search有效"].append((board, a, b))
         if name == "PlanTable" and a[1] and b[1] and ("Timeout", board) not in new:
             groups["双方建表且未超时"].append((board, a, b))
     rows = []
@@ -117,23 +128,29 @@ def report(results, out):
         rates = [f"{len(s)}·{sum(v[1] for v in s)/len(s):.1%}" if s else "—" for s in sides]
         times = [summary([v[0]/1000 for v in s]) for s in sides]
         paired = [(a[0]/b[0], name, board, a[0]/1000, b[0]/1000)
-                  for board, a, b in entries if a and b and min(a[0], b[0]) > 0]
+                  for board, a, b in entries if a and b and min(a[0], b[0]) > 0 and name != "JavaSafeEff未配对"]
         speeds = [v[0] for v in paired]
         if speeds and statistics.median(speeds) < 1:
             regressions.append((statistics.median(speeds), name))
-        if (name, entries[0][0]) in new:
-            worst.extend(paired)
-        origin = {"Search有效": "Search", "双方建表且未超时": "PlanTable"}.get(name, name.split("<")[0])
+        # 原始模块才入榜。同一盘的派生分组不重复排名，超时另报。
+        worst.extend(row for row in paired if (name, row[2]) in old and (name, row[2]) in new
+                     and old[name, row[2]][1] and new[name, row[2]][1] and row[0] < 1
+                     and ("Timeout", row[2]) not in old and ("Timeout", row[2]) not in new)
+        origin = "PlanTable" if name == "双方建表且未超时" else name.split("<")[0]
         boards = {board for board, _, _ in entries}
         rows.append([name, *rates, *times, str(len(speeds)), summary(speeds, True),
                      str(sum(x < 1 for x in speeds)), str(sum(m[0] == origin and m[1] in boards for m in mismatches))])
     (out / "regressions.tsv").write_text("ratio\tmodule\tboard\told_us\tnew_us\n" + "".join(
         "\t".join(map(str, row)) + "\n" for row in sorted(worst) if row[0] < 1))
-    print("|退化项|盘面|旧 μs|新 μs|加速比|\n|---|---|---:|---:|---:|")
+    print("|退化项|中位加速比|\n|---|---:|")
     for ratio, name in sorted(regressions):
-        print(f"|{name}|中位|—|—|{ratio:.4f}×|")
-    for ratio, name, board, a, b in sorted(worst)[:5]:
+        print(f"|{name}|{ratio:.4f}×|")
+    print("\n|最差加速比 Top-5（至少一侧 ≥10 μs）|盘面|旧 μs|新 μs|加速比|\n|---|---|---:|---:|---:|")
+    for ratio, name, board, a, b in sorted(row for row in worst if max(row[3:]) >= 10)[:5]:
         print(f"|{name}|{board}|{a:.3f}|{b:.3f}|{ratio:.4f}×|")
+    print("\n|增时 Top-5|盘面|旧 ms|新 ms|增加 ms|\n|---|---|---:|---:|---:|")
+    for _, name, board, a, b in sorted(worst, key=lambda row: row[3] - row[4])[:5]:
+        print(f"|{name}|{board}|{a/1000:.6f}|{b/1000:.6f}|{(b-a)/1000:.6f}|")
     print("\n|模块|旧 n·有效率|新 n·有效率|旧 μs 中/P90/最差|新 μs 中/P90/最差|配对|加速比 中/P90/最差|<1×|输出差异|")
     print("|---|---:|---:|---:|---:|---:|---:|---:|---:|")
     for row in rows:
