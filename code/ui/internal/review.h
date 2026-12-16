@@ -25,6 +25,9 @@ struct Review {
 
     enum class Grade { Opening, Great, Best, Good, Inaccurate, Mistake, Blunder, Unknown };
 
+    enum class Difficulty { Beginner, Intermediate, Unsupported };
+    Difficulty difficulty(int rows, int cols, int mines) const;
+
     struct Candidate {
         thrp::Move move;
         bool hasScore;
@@ -47,7 +50,7 @@ struct Review {
         Grade grade; // 首手 clicks() == 0 且全盘隐藏时直接判 Opening。
         bool proved; // 玩家该手是否已证优。
         Island island;
-        // 有候选对比分时，loss 为最高分减玩家得分。孤岛击数损失单独见 island。
+        // Eff、Ceff 使用 log2 分差，网络使用输出分差，ThrP 使用达标概率差。孤岛击数损失单独见 island。
         bool hasLoss;
         double loss; // 仅 hasLoss 时读取。
         vector<Candidate> candidates;
@@ -121,8 +124,12 @@ struct Review {
     int cost(const Board &board, const Position::State &position, const DynamicBitset &island);
     template <class Board>
     bool local(const Board &board, const Position::State &position, const thrp::Move &move);
+    struct Thresholds {
+        long double great, inaccurate, mistake, blunder;
+    };
     template <class Result>
-    void grade(const thrp::Move &move, Result &result, double tolerance, bool probability);
+    void grade(const thrp::Move &move, Result &result, double tolerance, const Thresholds &thresholds);
+    Grade classify(long double loss, long double lead, double tolerance, const Thresholds &thresholds);
 };
 
 } // 命名空间 mss
