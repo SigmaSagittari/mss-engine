@@ -1,6 +1,6 @@
 #pragma once
 
-#include "algo/cancellation.h"
+#include "core/cancellation.h"
 
 #include "algo/thrp_engine/thrp.h"
 #include "algo/winrate_engine/winrate.h"

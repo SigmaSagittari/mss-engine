@@ -256,7 +256,7 @@ int main(int argc, char **argv) {
     using namespace mss::znt_sampler;
     using mss::assert_;
     auto number = [](const char *s) {
-        Count value;
+        Count value{};
         const char *end = s + std::strlen(s);
         auto [ptr, ec] = std::from_chars(s, end, value);
         assert_(ec == std::errc{} && ptr == end, "参数必须是非负整数");

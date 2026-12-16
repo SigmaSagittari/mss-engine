@@ -145,6 +145,7 @@ struct Session::State {
         snapshotTask.exchange(0, std::memory_order_acquire);
         const int detail = snapshotDetail.load(std::memory_order_relaxed);
 #endif
+        if (!win) ThrP().advance(0, analysis.exact, analysis.thrResult);
         publish(win, detail);
     }
 
@@ -866,12 +867,14 @@ struct Session::State {
             } else {
                 unsigned long long queries = 0;
                 if (!count(field("queryBudget"), queries)) return false;
-                while (queries && a.exact.searching() && running()) {
-                    const unsigned long long batch = std::min(queries, 2048ULL);
-                    ThrP().advance(batch, a.exact, a.thrResult);
-                    queries -= batch;
-                    if (task && queries && a.exact.searching()) respond(false);
-                }
+                // 沿用内核的取消检查点，只在收到前端请求时复制已发布的结果。
+                auto poll = [&] {
+                    if (!running()) return false;
+                    if (task) respond(false);
+                    return true;
+                };
+                Cancellation sampling(poll);
+                if (queries && a.exact.searching()) ThrP().advance(queries, a.exact, a.thrResult);
             }
         } else if (op == "stop") {
             if (win) {

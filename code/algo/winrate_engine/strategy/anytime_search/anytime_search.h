@@ -1,6 +1,6 @@
 #pragma once
 
-#include "algo/cancellation.h"
+#include "core/cancellation.h"
 
 #include "algo/winrate_engine/strategy/anytime_search/selection/selection.h"
 #include "core/datastructure/vector_pool.h"

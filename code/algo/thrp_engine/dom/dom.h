@@ -25,12 +25,16 @@ struct Dom {
     // 覆写为从当前局面解完该岛的最少击数操作序列，格号沿用原盘。
     void plan(const Position::State &position, const DynamicBitset &island, const DynamicBitset &mines, vector<Move> &moves);
 
+    // 已知整盘精确最优总击数时，只还原第一招。取消时返回空招。
+    Move first(const Position::State &position, const DynamicBitset &mines, int minimum);
+
   private:
+    enum class Trace { None, First, All };
     struct Workspace;
     Workspace &getWorkspace();
     template <class Graph>
     void build(Graph &graph, const Grid<char> *layout, const Position::State *position, const DynamicBitset *island,
-               const DynamicBitset *islandMines);
+               const DynamicBitset *knownMines);
     template <class Graph>
     bool linked(Graph &graph, int a, int b);
     template <class Graph>
@@ -52,9 +56,9 @@ struct Dom {
     template <class Graph, class Component, class Search>
     int schedule(Graph &graph, Search &search, const Component &part);
     template <bool Cancellable, class Stop, class Graph, class Component, class Search>
-    int component(Stop *task, Graph &graph, Search &search, const Component &part, int limit, bool record);
+    int component(Stop *task, Graph &graph, Search &search, const Component &part, int limit, Trace trace);
     template <class Graph>
-    int solve(Graph &graph, int budget, bool record);
+    int solve(Graph &graph, int budget, Trace trace);
     template <class Graph>
     void replay(Graph &graph, DynamicBitset &flags, vector<Move> &moves);
 };

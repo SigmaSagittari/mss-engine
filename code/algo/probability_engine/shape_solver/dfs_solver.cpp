@@ -1,6 +1,6 @@
 #include "algo/probability_engine/shape_solver/dfs_solver.h"
 
-#include "algo/cancellation.h"
+#include "core/cancellation.h"
 #include <algorithm>
 #include <limits>
 

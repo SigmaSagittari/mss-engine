@@ -2,7 +2,7 @@
 
 #include <string>
 
-#include "algo/review/review.h"
+#include "ui/internal/review.h"
 
 namespace mss::ui {
 

@@ -39,7 +39,7 @@ struct JointFilter::Workspace {
         unsigned root;
         int width, knownBV;
 
-        void release(unsigned long long &memoryLeft) {
+        void release(std::uint64_t &memoryLeft) {
             memoryLeft +=
                 fixed.release() + expires.release() + groups.release() + variables.release() + steps.release() + nodes.release();
         }
@@ -54,7 +54,7 @@ struct JointFilter::Workspace {
         vector<int> queue, cells, delta, live, slot;
         vector<Uses> uses;
         vector<Variable> vars;
-        void release(unsigned long long &memoryLeft) {
+        void release(std::uint64_t &memoryLeft) {
             memoryLeft += keep.release() + seen.release() + covered.release() + queue.release() + cells.release() + delta.release() +
                           live.release() + slot.release() + uses.release() + vars.release();
         }
@@ -72,11 +72,10 @@ struct JointFilter::Workspace {
     struct Placement {
         struct Level {
             mss::size_t begin, end;
-            unsigned feasible;
             int branch;
             unsigned *slot;
             Graph::Node node;
-            Level() : begin(0), end(0), feasible(0), branch(-1), slot(nullptr), node{} {}
+            Level() : begin(0), end(0), branch(-1), slot(nullptr), node{} {}
         };
         struct Equation {
             int need, free, first, last;
@@ -89,7 +88,7 @@ struct JointFilter::Workspace {
         std::deque<Memo> memo;
         vector<int> active;
 
-        void release(unsigned long long &memoryLeft) {
+        void release(std::uint64_t &memoryLeft) {
             memoryLeft += memo.size() * sizeof(memo[0]);
             for (Memo &layer : memo)
                 memoryLeft += layer.release();
@@ -167,7 +166,7 @@ struct JointFilter::Workspace {
             // minima 按雷图取两个点击数函数的最小值，limits 按剩余预算筛选雷图。
             vector<Workspace::DecisionDiagram::Cached> minima, limits;
 
-            void release(unsigned long long &memoryLeft) {
+            void release(std::uint64_t &memoryLeft) {
                 memoryLeft += stack.release() + index.release() + minima.release() + limits.release();
             }
         };
@@ -175,14 +174,14 @@ struct JointFilter::Workspace {
         vector<Node> nodes;
         Tables tables;
         Edge root;
-        bool reset(unsigned long long &memoryLeft) {
+        bool reset(std::uint64_t &memoryLeft) {
             root = {};
             if (!nodes.resize(2, memoryLeft)) return false;
             nodes[0] = {{{0, 0}, {0, 0}}, std::numeric_limits<int>::max(), 0, 0};
             nodes[1] = {{{1, 0}, {1, 0}}, std::numeric_limits<int>::max(), 0, 0};
             return true;
         }
-        void release(unsigned long long &memoryLeft) {
+        void release(std::uint64_t &memoryLeft) {
             tables.release(memoryLeft);
             memoryLeft += nodes.release();
         }
@@ -211,11 +210,17 @@ struct JointFilter::Workspace {
         vector<unsigned long long> masks;
         vector<Layer> layers;
         vector<Cache> transitions;
-        int epoch, words;
+        int words;
         vectorPool<unsigned long long> terms;
         vector<vectorPool<unsigned long long>::vector> states;
-        FlatHashTable<U128, unsigned, U128Hash> index;
-        void release(unsigned long long &memoryLeft) {
+        // 探测槽只存状态号，冲突时直接比较池内的完整前沿。
+        vector<unsigned> index;
+        unsigned long long hash(const unsigned long long *row, int length) const {
+            unsigned long long h = length;
+            for (int i = 0; i < length; ++i) h = (h ^ row[i]) * 0x9e3779b97f4a7c15ULL;
+            return splitmix64(h);
+        }
+        void release(std::uint64_t &memoryLeft) {
             memoryLeft += masks.release() + layers.release() + shown.release() + transitions.release() + terms.data.release() +
                           states.release() + index.release();
         }
@@ -223,9 +228,19 @@ struct JointFilter::Workspace {
     using Cell = FrontierStep::Cell;
     using Transition = FrontierStep::Transition;
 
-    // 每层仅为当前路径保留一张雷位图，回溯后可由下一分支覆盖。
+    struct LayoutHash {
+        U128 key(unsigned legal, unsigned frontier, const unsigned long long *bits, int words) const {
+            if (words <= 1) return {words ? bits[0] : 0, ((std::uint64_t)legal << 32) | frontier};
+            U128Hasher hash;
+            hash.mix(legal, frontier);
+            for (int w = 0; w < words; ++w) hash.mix(bits[w]);
+            return hash.finalize();
+        }
+        std::uint64_t operator()(U128 key) const { return splitmix64(key.lo ^ (key.hi * 0x9e3779b97f4a7c15ULL)); }
+    };
+
     struct Walk {
-        using Memo = FlatHashTable<U128, Edge, U128Hash>;
+        using Memo = FlatHashTable<U128, Edge, LayoutHash>;
         struct Frame {
             unsigned legal, frontier;
             Edge *slot;
@@ -235,7 +250,7 @@ struct JointFilter::Workspace {
         vector<Frame> stack;
         vector<unsigned long long> bits;
         std::deque<Memo> memo;
-        void release(unsigned long long &memoryLeft) {
+        void release(std::uint64_t &memoryLeft) {
             memoryLeft += memo.size() * sizeof(memo[0]);
             for (Memo &layer : memo)
                 memoryLeft += layer.release();
@@ -276,7 +291,14 @@ struct JointFilter::Workspace {
     struct Level {
         vector<Group> groups;
         vector<Visit<Money>> visits;
-        unsigned long long release() { return groups.release() + visits.release(); }
+        vector<std::uint32_t> packed;
+        mss::size_t size() const { return visits.size + packed.size; }
+        Visit<Money> at(mss::size_t i) const {
+            if (!packed.size) return visits[i];
+            const std::uint32_t v = packed[i];
+            return {v & 0xffffffu, (int)(v >> 24) - 128};
+        }
+        unsigned long long release() { return groups.release() + visits.release() + packed.release(); }
     };
     struct Range {
         mss::size_t begin, end;
@@ -296,14 +318,14 @@ struct JointFilter::Workspace {
     struct Clicks {
         vector<Action> scan;
         vector<mss::size_t> index[2];
-        void release(unsigned long long &memoryLeft) { memoryLeft += scan.release() + index[0].release() + index[1].release(); }
+        void release(std::uint64_t &memoryLeft) { memoryLeft += scan.release() + index[0].release() + index[1].release(); }
     } clicks;
     template <class Money>
     struct History {
         std::deque<Level<Money>> layers;
         vector<Visit<Money>> pending;
         Answers<Money> answers[2];
-        void release(unsigned long long &memoryLeft) {
+        void release(std::uint64_t &memoryLeft) {
             memoryLeft += layers.size() * sizeof(layers[0]);
             for (Level<Money> &layer : layers)
                 memoryLeft += layer.release();
@@ -324,8 +346,8 @@ struct JointFilter::Workspace {
         vector<Layout> layouts[2];
         vector<mss::size_t> sources;
         vector<Source> origins;
-        FlatHashTable<U128, mss::size_t, U128Hash> ids;
-        void release(unsigned long long &memoryLeft) {
+        vector<mss::size_t> ids;
+        void release(std::uint64_t &memoryLeft) {
             memoryLeft += layouts[0].release() + layouts[1].release() + sources.release() + origins.release() + ids.release() +
                           pools[0].release() + pools[1].release();
         }
@@ -341,7 +363,7 @@ struct JointFilter::Workspace {
 
 template <bool Cancellable, class Graph, class Placement>
 bool JointFilter::place(Cancellation *task, Graph &g, Placement &p, const probability::ObservedBoard::Result &board, const vector<int> &status,
-                        unsigned long long &memoryLeft) {
+                        std::uint64_t &memoryLeft) {
     using Level = Workspace::Placement::Level;
     using Equation = Workspace::Placement::Equation;
     vector<Equation> &equations = p.equations;
@@ -422,7 +444,6 @@ bool JointFilter::place(Cancellation *task, Graph &g, Placement &p, const probab
                     ++equations[c].free;
                 }
             l.node.next[l.branch] = result;
-            if (result) l.feasible |= 1U << l.branch;
         }
         if (++l.branch == 2) {
             l.branch = -1;
@@ -455,7 +476,8 @@ bool JointFilter::place(Cancellation *task, Graph &g, Placement &p, const probab
 
 // 已揭零区若仍接触未揭格，整块参加连通性计算。其余已完成的 3BV 直接计入根边权。
 template <class Graph, class Ordering>
-bool JointFilter::order(Graph &g, Ordering &o, const vector<int> &state, unsigned long long &memoryLeft) {
+bool JointFilter::order(Graph &g, Ordering &o, const vector<int> &state, const Position::State &position, Ratio minThrP,
+                        std::uint64_t &memoryLeft) {
     using Variable = Workspace::Variable;
     const int n = (int)state.size, rows = g.topology.rows(), cols = g.topology.cols();
     vector<char> &keep = o.keep, &seen = o.seen, &covered = o.covered;
@@ -469,6 +491,7 @@ bool JointFilter::order(Graph &g, Ordering &o, const vector<int> &state, unsigne
     cells.clear();
     g.fixed.clear();
     g.knownBV = 0;
+    int maximum = n - position.board.totalMines;
     auto hidden = [&](int i) {
         return state[i] == (int)probability::ObservedBoard::CellState::Hidden ||
                state[i] == (int)probability::ObservedBoard::CellState::ForcedSafe;
@@ -488,10 +511,18 @@ bool JointFilter::order(Graph &g, Ordering &o, const vector<int> &state, unsigne
             if (!queue.push_back(i, memoryLeft)) return false;
             seen[i] = 1;
             bool touches = false;
+            ++maximum;
             for (int k = 0; k < queue.size; ++k) {
                 touches |= keep[queue[k]];
+                if (!covered[queue[k]]) {
+                    --maximum;
+                    covered[queue[k]] = 1;
+                }
                 for (int j : g.topology.adjacent(queue[k])) {
-                    covered[j] = 1;
+                    if (!covered[j]) {
+                        --maximum;
+                        covered[j] = 1;
+                    }
                     if (!state[j] && !seen[j]) {
                         seen[j] = 1;
                         if (!queue.push_back(j, memoryLeft)) return false;
@@ -504,6 +535,11 @@ bool JointFilter::order(Graph &g, Ordering &o, const vector<int> &state, unsigne
             else
                 ++g.knownBV;
         }
+    // 每个已揭零区至多贡献一个 3BV，边缘格不再单计。后续揭零只会降低这个上界。
+    if (!minThrP.reached(maximum, position.clicks() + (position.remainingSafe() > 0))) {
+        g.steps.clear();
+        return true;
+    }
     for (int i = 0; i < n; ++i)
         if (state[i] > 0 && state[i] <= 8) {
             if (!keep[i])
@@ -551,7 +587,8 @@ bool JointFilter::order(Graph &g, Ordering &o, const vector<int> &state, unsigne
         for (int i = 0; i < length; ++i) {
             live += delta[i];
             width = std::max(width, live);
-            work += (unsigned long long)(live)*live;
+            // 越靠后，需衔接的前驱越多。同宽时优先让前沿尽早收窄。
+            work += (unsigned long long)live * live * (length + i);
         }
         if (d && (width > g.width || (width == g.width && work >= best))) continue;
         best = work;
@@ -578,7 +615,7 @@ bool JointFilter::order(Graph &g, Ordering &o, const vector<int> &state, unsigne
 // 每个位从第一次使用保留到最后一次使用。已扫过且未来影响完全相同的变量只需保留雷数。
 template <class Graph, class Ordering>
 bool JointFilter::schedule(Graph &g, Ordering &o, const vector<int> &state, const Position::State &position,
-                           unsigned long long &memoryLeft) {
+                           std::uint64_t &memoryLeft) {
     using Step = Workspace::Step;
     using Variable = Workspace::Variable;
     using Uses = Workspace::Ordering::Uses;
@@ -656,7 +693,8 @@ bool JointFilter::schedule(Graph &g, Ordering &o, const vector<int> &state, cons
 }
 
 template <bool Cancellable, class Graph>
-bool JointFilter::build(Cancellation *task, Graph &g, vector<int> &state, const Position::State &position, unsigned long long &memoryLeft) {
+bool JointFilter::build(Cancellation *task, Graph &g, vector<int> &state, Position::State &position,
+                        Position::Pool &positions, Ratio minThrP, std::uint64_t &memoryLeft) {
     const probability::ObservedBoard::Result &board = position.board;
     int rows = board.cells.rows(), cols = board.cells.cols(), n = rows * cols;
     if (!g.topology.reset(rows, cols, memoryLeft) || !g.rank.resize(n, memoryLeft) || !state.resize(n, memoryLeft)) return false;
@@ -669,26 +707,28 @@ bool JointFilter::build(Cancellation *task, Graph &g, vector<int> &state, const 
         if (mark == probability::Basic::Mark::F) state[i] = (int)probability::ObservedBoard::CellState::ForcedMine;
         if (mark == probability::Basic::Mark::S) state[i] = (int)probability::ObservedBoard::CellState::ForcedSafe;
     }
-    for (;;) {
-        if (!order(g, ordering, state, memoryLeft) || !place<Cancellable>(task, g, p, board, state, memoryLeft)) return false;
-        if (!g.root) return true;
-        bool forced = false;
-        for (int i = 0; i < (int)g.variables.size; ++i) {
-            unsigned mask = p.levels[i].feasible;
-            if (mask == 3) continue;
-            state[g.variables[i].cell] = mask == 2 ? (int)probability::ObservedBoard::CellState::ForcedMine
-                                                   : (int)probability::ObservedBoard::CellState::ForcedSafe;
-            forced = true;
+    // 排序前先合并全局雷数推导出的确定格。只在根筛摆法上限的整数范围内使用概率端点。
+    if (position.basic.marks.rows()) {
+        const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
+        if (probability.totalWays > 0 && probability.totalWays <= std::numeric_limits<int>::max()) {
+            using Cell = probability::ObservedBoard::CellState;
+            Position().safeCells(position, probability, positions.probabilities, [&](int c) { state[c] = (int)Cell::ForcedSafe; });
+            Position().mineCells(position, probability, positions.probabilities, [&](int c) { state[c] = (int)Cell::ForcedMine; });
         }
-        p.release(memoryLeft);
-        if (!forced) break;
-        memoryLeft += g.nodes.release();
     }
+    if (!order(g, ordering, state, position, minThrP, memoryLeft)) return false;
+    if (!g.steps.size && position.remainingSafe() > 0) {
+        g.root = 0;
+        return true;
+    }
+    if (!place<Cancellable>(task, g, p, board, state, memoryLeft)) return false;
+    if (!g.root) return true;
+    p.release(memoryLeft);
     return schedule(g, ordering, state, position, memoryLeft);
 }
 
 template <class Diagram, class Edge>
-bool JointFilter::choice(Diagram &diagram, int variable, Edge safe, Edge mine, Edge &result, unsigned long long &memoryLeft) {
+bool JointFilter::choice(Diagram &diagram, int variable, Edge safe, Edge mine, Edge &result, std::uint64_t &memoryLeft) {
     vector<Workspace::DecisionDiagram::Node> &nodes = diagram.nodes;
     if (safe == mine) {
         result = safe;
@@ -718,7 +758,7 @@ bool JointFilter::choice(Diagram &diagram, int variable, Edge safe, Edge mine, E
 // 按雷图取两条策略的较小击数，或按 3BV 后缀和当前余额裁剪。
 template <bool filter, bool Cancellable, class Diagram, class Edge, class Weights>
 bool JointFilter::apply(Cancellation *task, Diagram &diagram, Edge a, Edge b, const Diagram &other, long long balance, Weights weights, Edge &answer,
-                        unsigned long long &memoryLeft) {
+                        std::uint64_t &memoryLeft) {
     using Node = Workspace::DecisionDiagram::Node;
     using Pair = Workspace::DecisionDiagram::Pair;
     using Frame = Workspace::DecisionDiagram::Frame;
@@ -819,10 +859,9 @@ bool JointFilter::apply(Cancellation *task, Diagram &diagram, Edge a, Edge b, co
 }
 
 template <class Graph, class Frontier>
-bool JointFilter::project(const Graph &g, bool clicks, Frontier &geometry, unsigned long long &memoryLeft) {
+bool JointFilter::project(const Graph &g, bool clicks, Frontier &geometry, std::uint64_t &memoryLeft) {
     using Layer = Workspace::FrontierStep::Layer;
     vector<Layer> &layers = geometry.layers;
-    geometry.epoch = 0;
     if (!layers.resize(g.steps.size, memoryLeft)) return false;
     std::fill_n(layers.data, layers.size, Layer{});
     int count = 0, width = 0;
@@ -875,10 +914,10 @@ bool JointFilter::project(const Graph &g, bool clicks, Frontier &geometry, unsig
 
 template <class Frontier, class Cell, class Layer, class Transition>
 bool JointFilter::next(Frontier &geometry, unsigned state, Cell cell, const Layer &layer, Transition &result,
-                       unsigned long long &memoryLeft) {
+                       std::uint64_t &memoryLeft) {
     using Cache = Workspace::FrontierStep::Cache;
     vector<Cache> &transitions = geometry.transitions;
-    int epoch = geometry.epoch;
+    int epoch = layer.rank + 1;
     if (state >= transitions.size) {
         mss::size_t first = transitions.size;
         if (!transitions.resize(geometry.states.size, memoryLeft)) return false;
@@ -887,9 +926,13 @@ bool JointFilter::next(Frontier &geometry, unsigned state, Cell cell, const Laye
     }
     Cache &cache = transitions[state];
     if (cache.epoch != epoch) {
+        // 同一前沿的转移只依赖三张投影位图。几何相同的扫描层共用结果。
+        const unsigned long long *masks = geometry.masks.data;
+        const mss::size_t stride = 3 * geometry.words;
+        if (!cache.epoch || (stride && !std::equal(masks + layer.offset, masks + layer.offset + stride,
+                                                   masks + (cache.epoch - 1) * stride)))
+            for (Transition &t : cache.edges) t.cost = -1;
         cache.epoch = epoch;
-        for (Transition &t : cache.edges)
-            t.cost = -1;
     }
     Transition &t = cache.edges[(int)cell];
     if (t.cost < 0 && !compute(geometry, state, cell, layer, t, memoryLeft)) return false;
@@ -900,7 +943,7 @@ bool JointFilter::next(Frontier &geometry, unsigned state, Cell cell, const Laye
 // 直接在池尾生成下一行，重复状态只回退尾指针。
 template <class Frontier, class Cell, class Layer, class Transition>
 bool JointFilter::compute(Frontier &geometry, unsigned id, Cell cell, const Layer &l, Transition &result,
-                          unsigned long long &memoryLeft) {
+                          std::uint64_t &memoryLeft) {
     const bool active = cell == Cell::Active || cell == Cell::RevealedCenter;
     if (!geometry.words) {
         result = {0, cell == Cell::Number || cell == Cell::Active};
@@ -1022,21 +1065,31 @@ bool JointFilter::compute(Frontier &geometry, unsigned id, Cell cell, const Laye
             }
         }
         part.count = words + kept * stride;
-        U128Hasher hash;
-        for (mss::size_t i = 0; i < part.count; ++i)
-            hash.mix(reachable[i]);
-        unsigned *slot = geometry.index.getOrInsert(hash.finalize(), memoryLeft);
-        if (!slot) return false;
-        if (*slot)
-            terms.pop_back(part);
-        else {
-            if (states.size > std::numeric_limits<unsigned>::max()) return false;
-            *slot = states.size;
-            terms.data.size = part.offset + part.count;
-            if (!states.push_back(part, memoryLeft)) return false;
+        vector<unsigned> &index = geometry.index;
+        if (index.size < 2 * states.size) {
+            if (!index.resize(std::max<mss::size_t>(64, 2 * index.size), memoryLeft)) return false;
+            std::fill_n(index.data, index.size, 0);
+            for (mss::size_t i = 1; i < states.size; ++i) {
+                const vectorPool<unsigned long long>::vector key = states[i];
+                mss::size_t at = geometry.hash(terms.data.data + key.offset, key.count) & (index.size - 1);
+                while (index[at]) at = (at + 1) & (index.size - 1);
+                index[at] = i;
+            }
         }
-        result = {*slot, cost};
-        return true;
+        mss::size_t at = geometry.hash(reachable, part.count) & (index.size - 1);
+        while (unsigned known = index[at]) {
+            const vectorPool<unsigned long long>::vector key = states[known];
+            if (part.count == key.count && std::equal(reachable, reachable + part.count, terms.data.data + key.offset)) {
+                terms.pop_back(part);
+                result = {known, cost};
+                return true;
+            }
+            at = (at + 1) & (index.size - 1);
+        }
+        if (states.size > std::numeric_limits<unsigned>::max()) return false;
+        result = {index[at] = (unsigned)states.size, cost};
+        terms.data.size = part.offset + part.count;
+        return states.push_back(part, memoryLeft);
     };
     if (geometry.words == 1) return advance(std::integral_constant<int, 1>{});
     return advance(geometry.words);
@@ -1077,7 +1130,7 @@ int JointFilter::digit(const Step &s, const unsigned long long *p) {
 }
 
 template <bool Cancellable, class Graph, class Walk, class Frontier, class Diagram>
-bool JointFilter::measure(Cancellation *task, const Graph &g, Walk &walk, Frontier &geometry, Diagram &bv, unsigned long long &memoryLeft) {
+bool JointFilter::measure(Cancellation *task, const Graph &g, Walk &walk, Frontier &geometry, Diagram &bv, std::uint64_t &memoryLeft) {
     using Edge = Workspace::Edge;
     using Cell = Workspace::Cell;
     using Frame = typename Walk::Frame;
@@ -1085,10 +1138,10 @@ bool JointFilter::measure(Cancellation *task, const Graph &g, Walk &walk, Fronti
     vector<unsigned long long> &bits = walk.bits;
     int words = (g.width + 63) / 64;
     mss::size_t length = g.steps.size + g.variables.size;
-    unsigned long long bytes = length * sizeof(walk.memo[0]);
+    unsigned long long bytes = g.steps.size * sizeof(walk.memo[0]);
     if (bytes > memoryLeft) return false;
     memoryLeft -= bytes;
-    walk.memo.resize(length);
+    walk.memo.resize(g.steps.size);
     if (!stack.resize(length + 1, memoryLeft) || !bits.resize((length + 1) * words, memoryLeft) || !bv.reset(memoryLeft)) return false;
     mss::size_t depth = 0;
     stack[0] = {g.root, 0, nullptr, {}, 0, 0, 0, 0};
@@ -1121,16 +1174,16 @@ bool JointFilter::measure(Cancellation *task, const Graph &g, Walk &walk, Fronti
         }
         const Workspace::Step &s = g.steps[at];
         if (!f.phase) {
-            U128Hasher hash;
-            hash.mix(legal, frontier);
-            for (int w = 0; w < words; ++w)
-                hash.mix(p[w]);
-            f.slot = walk.memo[depth].getOrInsert(hash.finalize(), memoryLeft);
-            if (!f.slot) return false;
-            if (f.slot->node) {
-                result = *f.slot;
-                --depth;
-                continue;
+            // 同格内逐个引入雷位时，新增位仍在前沿，分支尚未汇合。只在跨格投影后查重。
+            f.slot = nullptr;
+            if (at && v == g.steps[at - 1].end) {
+                f.slot = walk.memo[at].getOrInsert(Workspace::LayoutHash().key(legal, frontier, p, words), memoryLeft);
+                if (!f.slot) return false;
+                if (f.slot->node) {
+                    result = *f.slot;
+                    --depth;
+                    continue;
+                }
             }
             if (v < s.end) {
                 f.phase = 1;
@@ -1140,7 +1193,6 @@ bool JointFilter::measure(Cancellation *task, const Graph &g, Walk &walk, Fronti
                 const Workspace::FrontierStep::Layer &l = geometry.layers[at];
                 if (l.rank >= 0) {
                     int d = digit(s, p);
-                    geometry.epoch = at + 1;
                     if (!next(geometry, frontier, d < 0 ? Cell::Passive : d ? Cell::Number : Cell::Active, l, t, memoryLeft))
                         return false;
                 }
@@ -1155,7 +1207,7 @@ bool JointFilter::measure(Cancellation *task, const Graph &g, Walk &walk, Fronti
             // 不为非法布雷分支复制多字切片。
             if (!g.nodes[legal].next[1]) {
                 if (!choice(bv, v, result, Edge{}, result, memoryLeft)) return false;
-                *f.slot = result;
+                if (f.slot) *f.slot = result;
                 --depth;
                 continue;
             }
@@ -1170,7 +1222,7 @@ bool JointFilter::measure(Cancellation *task, const Graph &g, Walk &walk, Fronti
             if (!choice(bv, v, f.safe, result, result, memoryLeft)) return false;
         } else
             result.value += f.cost;
-        *f.slot = result;
+        if (f.slot) *f.slot = result;
         --depth;
     }
     bv.root = result;
@@ -1180,7 +1232,7 @@ bool JointFilter::measure(Cancellation *task, const Graph &g, Walk &walk, Fronti
 
 template <class Money, bool Cancellable, class Graph, class Diagram, class Links, class History>
 bool JointFilter::solve(Cancellation *task, const Graph &g, const Diagram &bv, Diagram &output, Links &links, History &storage, int spent, Ratio minThrP,
-                        unsigned long long &memoryLeft) {
+                        std::uint64_t &memoryLeft) {
     using Action = Workspace::Action;
     using Layout = typename Links::Layout;
     using Move = Workspace::Move;
@@ -1224,7 +1276,10 @@ bool JointFilter::solve(Cancellation *task, const Graph &g, const Diagram &bv, D
         bits.clear();
         after.clear();
         sources.clear();
-        links.ids.clear();
+        // 每个前驱至多两个后继。按层一次分配索引，直接用后继行校验冲突。
+        const std::uint64_t slots = std::bit_ceil((std::uint64_t)before.size << (1 + (action.variable >= 0)));
+        if (!links.ids.resize(slots, memoryLeft)) return false;
+        std::fill_n(links.ids.data, slots, 0);
         if (!origins.resize(before.size, memoryLeft)) return false;
         const Workspace::Step &s = g.steps[action.at];
         for (mss::size_t i = 0; i < before.size; ++i) {
@@ -1263,24 +1318,38 @@ bool JointFilter::solve(Cancellation *task, const Graph &g, const Diagram &bv, D
                 }
                 for (int j = action.at + 1; j <= action.through; ++j)
                     carry(g, mines, j);
-                U128Hasher hash;
-                hash.mix(next.legal, next.frontier);
-                for (int w = 0; w < words; ++w)
-                    hash.mix(mines[w]);
-                mss::size_t *id = links.ids.getOrInsert(hash.finalize(), memoryLeft);
-                if (!id) return false;
-                if (!*id) {
-                    *id = after.size + 1;
+                Workspace::LayoutHash hash;
+                mss::size_t slot = hash(hash.key(next.legal, next.frontier, mines, words)) & (slots - 1);
+                while (mss::size_t id = links.ids[slot]) {
+                    const Layout &row = after[id - 1];
+                    if (row.legal == next.legal && row.frontier == next.frontier &&
+                        (!words || std::equal(mines, mines + words, bits.data + (id - 1) * words))) break;
+                    slot = (slot + 1) & (slots - 1);
+                }
+                mss::size_t &id = links.ids[slot];
+                if (!id) {
+                    id = after.size + 1;
                     if (!after.push_back(next, memoryLeft) || !sources.push_back(0, memoryLeft)) return false;
                 } else
                     bits.size = mark;
-                move.destination = *id;
-                mss::size_t &head = sources[*id - 1];
+                move.destination = id;
+                mss::size_t &head = sources[id - 1];
                 origins[i].previous[bit] = head;
                 head = 2 * i + bit + 1;
             }
         }
         return true;
+    };
+    // 同层重复查询同一状态时直接读取已算好的边，跨层复用仍由 next 核对投影。
+    auto edge = [&](unsigned state, Cell cell, const Workspace::FrontierStep::Layer &layer, Transition &result) {
+        if (state < geometry.transitions.size) {
+            const Workspace::FrontierStep::Cache &cache = geometry.transitions[state];
+            if (cache.epoch == layer.rank + 1 && cache.edges[(int)cell].cost >= 0) {
+                result = cache.edges[(int)cell];
+                return true;
+            }
+        }
+        return next(geometry, state, cell, layer, result, memoryLeft);
     };
     auto choices = [&](const Action &action, const Move &move, unsigned state, long long balance, Transition(&out)[2], int &n) {
         n = 0;
@@ -1292,12 +1361,12 @@ bool JointFilter::solve(Cancellation *task, const Graph &g, const Diagram &bv, D
             return true;
         }
         Transition skip;
-        if (!next(geometry, state, move.skip, layer, skip, memoryLeft)) return false;
+        if (!edge(state, move.skip, layer, skip)) return false;
 
         if (weights.click * skip.cost <= available) out[n++] = skip;
         if (move.take != Cell::Passive && available >= weights.click) {
             Transition take;
-            if (!next(geometry, state, move.take, layer, take, memoryLeft)) return false;
+            if (!edge(state, move.take, layer, take)) return false;
             ++take.cost;
             if (weights.click * take.cost <= available) {
                 if (n && skip.state == take.state)
@@ -1327,7 +1396,7 @@ bool JointFilter::solve(Cancellation *task, const Graph &g, const Diagram &bv, D
                 const Move &move = group.moves[bit];
                 link = links.origins[source].previous[bit];
                 for (mss::size_t at = group.begin; at < group.end; ++at) {
-                    const Visit visit = from.visits[at];
+                    const Visit visit = from.at(at);
                     long long balance = visit.balance + weights.bv * move.gain;
                     Transition next[2];
                     int n;
@@ -1350,6 +1419,14 @@ bool JointFilter::solve(Cancellation *task, const Graph &g, const Diagram &bv, D
                 }
             }
             to.groups[i] = {begin, pending.size, layouts[i].frontier, {}};
+        }
+        // 正余额不超过全盘 3BV 权重，负余额由尚能取得的 3BV 抵偿。两列都放得下才压缩。
+        const long long bound = weights.bv * (bv.root.value + bv.nodes[bv.root.node].maximum);
+        if (bound <= 127 && geometry.states.size <= (1u << 24)) {
+            if (!to.packed.resize(pending.size, memoryLeft)) return false;
+            for (mss::size_t i = 0; i < pending.size; ++i)
+                to.packed[i] = pending[i].state | ((std::uint32_t)(pending[i].balance + 128) << 24);
+            return true;
         }
         if (!to.visits.resize(pending.size, memoryLeft)) return false;
         std::copy_n(pending.data, pending.size, to.visits.data);
@@ -1384,7 +1461,7 @@ bool JointFilter::solve(Cancellation *task, const Graph &g, const Diagram &bv, D
             const mss::size_t begin = heads.answers.size;
             if (ranges[0] || ranges[1]) {
                 for (mss::size_t at = group.begin; at < group.end; ++at) {
-                    const Visit visit = from.visits[at];
+                    const Visit visit = from.at(at);
                     Edge edges[2]{};
                     for (int bit = 0; bit < branches; ++bit) {
                         if (!ranges[bit]) continue;
@@ -1452,9 +1529,8 @@ bool JointFilter::solve(Cancellation *task, const Graph &g, const Diagram &bv, D
         const Action &a = scan[i];
         Level &from = history[i], &to = history[i + 1];
         if (!prepare(i & 1, a, from.groups)) return false;
-        ++geometry.epoch;
         if (!forward(a, from, to, i & 1)) return false;
-        if (!to.visits.size) {
+        if (!to.size()) {
             memoryLeft += pending.release();
             return true;
         }
@@ -1463,21 +1539,20 @@ bool JointFilter::solve(Cancellation *task, const Graph &g, const Diagram &bv, D
     links.release(memoryLeft);
     Level &last = history[count];
     Answers &terminal = answers[count & 1];
-    if (!terminal.answers.resize(last.visits.size, memoryLeft) || !terminal.ranges.resize(last.groups.size, memoryLeft)) return false;
-    for (mss::size_t i = 0; i < last.visits.size; ++i)
-        terminal.answers[i] = {last.visits[i], {1, 0}};
+    if (!terminal.answers.resize(last.size(), memoryLeft) || !terminal.ranges.resize(last.groups.size, memoryLeft)) return false;
+    for (mss::size_t i = 0; i < last.size(); ++i)
+        terminal.answers[i] = {last.at(i), {1, 0}};
     for (mss::size_t i = 0; i < last.groups.size; ++i) {
         const Group &group = last.groups[i];
         terminal.ranges[i] = {group.begin, group.end, group.bv};
     }
-    memoryLeft += last.groups.release() + last.visits.release();
+    memoryLeft += last.release();
     for (int i = count - 1; i >= 0; --i) {
         const Action &a = scan[i];
         Level &from = history[i];
         Answers &heads = answers[i & 1], &tails = answers[(i + 1) & 1];
-        ++geometry.epoch;
         if (!restore(a, from, tails, heads)) return false;
-        memoryLeft += from.groups.release() + from.visits.release();
+        memoryLeft += from.release();
         if (!heads.answers.size) return true;
     }
     output.root = answers[0].answers[0].clicks;
@@ -1485,7 +1560,7 @@ bool JointFilter::solve(Cancellation *task, const Graph &g, const Diagram &bv, D
 }
 
 template <bool Cancellable, class Graph, class Diagram>
-bool JointFilter::collect(Cancellation *task, const Graph &g, const Diagram &bv, const Diagram &output, Result &result, unsigned long long &memoryLeft) {
+bool JointFilter::collect(Cancellation *task, const Graph &g, const Diagram &bv, const Diagram &output, Result &result, std::uint64_t &memoryLeft) {
     using Frame = Workspace::Frame;
     using Edge = Workspace::Edge;
     vector<Frame> &stack = getWorkspace().path;
@@ -1533,7 +1608,7 @@ bool JointFilter::collect(Cancellation *task, const Graph &g, const Diagram &bv,
 
 template <bool Cancellable, class Graph, class Walk, class Links>
 bool JointFilter::evaluate(Cancellation *task, const Graph &g, Walk &walk, Links &links, int spent, Ratio minThrP, Result &result,
-                           unsigned long long &memoryLeft) {
+                           std::uint64_t &memoryLeft) {
 
     Workspace::DecisionDiagram &bv = getWorkspace().bv, &output = getWorkspace().output;
     Workspace::FrontierStep &geometry = getWorkspace().geometry;
@@ -1569,7 +1644,7 @@ MSS_NOINLINE JointFilter::Workspace &JointFilter::getWorkspace() {
     return workspace;
 }
 
-bool JointFilter::filter(Position::State &position, Position::Pool &, Ratio minThrP, unsigned long long jointMemoryBytes,
+bool JointFilter::filter(Position::State &position, Position::Pool &positions, Ratio minThrP, unsigned long long jointMemoryBytes,
                          Result &result) {
     assert_(minThrP.denominator > 0, "ThrP 门槛须有限");
     result.layouts.release();
@@ -1581,9 +1656,9 @@ bool JointFilter::filter(Position::State &position, Position::Pool &, Ratio minT
     // 仅复用尺寸相同的邻接表、格号与观测缓冲，按原分配字节数计入本次预算。
     if (graph.topology.rows() != board.cells.rows() || graph.topology.cols() != board.cells.cols() || retained > jointMemoryBytes)
         getWorkspace().discard();
-    unsigned long long memoryLeft = jointMemoryBytes - retained;
+    std::uint64_t memoryLeft = jointMemoryBytes - retained;
     const bool ok = Cancellation::Check().dispatch([&]<bool Cancellable>(Cancellation *task) {
-        const bool built = build<Cancellable>(task, graph, state, position, memoryLeft);
+        const bool built = build<Cancellable>(task, graph, state, position, positions, minThrP, memoryLeft);
         getWorkspace().ordering.release(memoryLeft);
         getWorkspace().placement.release(memoryLeft);
         if (!built || !graph.root) return built;
