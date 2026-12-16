@@ -100,7 +100,7 @@ function render() {
         const seconds = clock();
         if (play.finished) {
             const ratio = n => play.clicks ? (100 * n / play.clicks).toFixed(2) + "%" : "—";
-            items.push(["3BV", play.threeBV], [tr("solvedBv"), play.solvedThreeBV],
+            items.push(["3BV", play.solvedThreeBV + "/" + play.threeBV],
                 ["3BV/s", seconds ? (play.solvedThreeBV / seconds).toFixed(3) : "—"],
                 ["ThrP", ratio(play.solvedThreeBV)], ["ZiNi", play.zini >= 0 ? play.zini : "—"],
                 ["ZiNi/CLS", play.zini >= 0 && play.clicks ? (play.zini / play.clicks).toFixed(3) : "—"]);

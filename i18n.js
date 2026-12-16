@@ -33,7 +33,6 @@ const messages = {
     badImport: ["导入失败，请检查链接、盘面或回放数据。", "Import failed. Check the link, board or replay data.", "Không thể nhập. Kiểm tra liên kết, bàn hoặc bản ghi."],
     copiedLink: ["链接已复制", "Link copied", "Đã sao chép liên kết"],
     queriesLimit: ["查询额度（0 不限）", "Query limit (0 unlimited)", "Giới hạn truy vấn (0 vô hạn)"],
-    solvedBv: ["已解 3BV", "Solved 3BV", "3BV đã giải"],
     reviewer: ["复盘", "Reviewer", "Xem lại"],
     reviewOpen: ["导入复盘", "Open in Reviewer", "Xem lại ván này"],
     reviewBrowse: ["选择文件", "Browse files", "Chọn tệp"],
