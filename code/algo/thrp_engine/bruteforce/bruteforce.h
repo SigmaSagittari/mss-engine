@@ -5,6 +5,7 @@
 #include "algo/thrp_engine/base/move.h"
 #include "algo/thrp_engine/base/ratio.h"
 #include "algo/thrp_engine/base/scoring.h"
+#include "core/datastructure/span.h"
 #include "core/datastructure/vector.h"
 #include "core/datastructure/vector_pool.h"
 #include "game/position.h"
@@ -35,6 +36,13 @@ struct BruteForce {
             int completed, won;
             bool reachedUpperBound;
             vectorPool<Distribution>::vector distribution; // 属于本结果的 distributions。
+
+            // 同一局面、配置和批次下的 log2 分差。两招均为零时平分，单方为零时分差无穷。
+            long double logDifference(const Move &other) const;
+
+          private:
+            friend struct BruteForce;
+            std::uint64_t lo, hi;
         };
 
         Completion completion;
@@ -97,6 +105,11 @@ struct BruteForce {
         const bool accepted = start(position, positions, requested, config, pool, result);
         return accepted && !task.cancelled();
     }
+    // 直接评估当前局面的完整合法招法，双击保留原始插拔旗掩码。空列表自动选招。
+    bool startMoves(Position::State &position, Position::Pool &positions, span<const Move> requested,
+                    const Config &config, Pool &pool, Result &result);
+    // 复算同一局面的指定招时，最多推进到原搜索已发布的雷图批次。
+    void advanceTo(unsigned long long queryBudget, int completed, Pool &pool, Result &result);
     // queryBudget 是本批新增查询额度，0 不推进。覆写 result。
     void advance(unsigned long long queryBudget, Pool &pool, Result &result);
     template <class KeepRunning>
@@ -108,8 +121,11 @@ struct BruteForce {
     }
 
   private:
+    struct Fixed;
     struct Workspace;
     Workspace &getWorkspace();
+    void startMoves(Pool::Search &search, span<const Move> requested);
+    bool initialize(Position::State &position, Position::Pool &positions, const Config &config, Pool &pool, Result &result);
     bool collect(Pool &pool, Position::State &position, Position::Pool &positions, const Config &config, Result &result);
     void retain(Pool::Search &search, const Grid<char> &mines, int threeBV, int minimum);
     void reduce(Pool::Search &search);
@@ -120,14 +136,14 @@ struct BruteForce {
     void generate(Cancellation *task, Pool::Search &search);
     U128 identity(const Pool::Search &search, int id);
     void buildPlans(Pool::Search &search, int id);
-    long double score(Pool::Search &search, int id, int clicks);
+    Fixed score(Pool::Search &search, int id, int clicks);
     template <class Plan>
     bool survives(const Pool::Search &search, const Plan &plan, int id);
     template <bool Cancellable>
     void extend(Cancellation *task, Pool::Search &search);
-    long double discount(Pool::Search &search, mss::size_t first, int count, int &wins);
+    Fixed discount(Pool::Search &search, mss::size_t first, int count, int &wins);
     template <bool Cancellable>
-    void begin(Cancellation *task, Pool::Search &search, mss::size_t first, int count, long double need);
+    void begin(Cancellation *task, Pool::Search &search, mss::size_t first, int count, Fixed need);
     void reveal(Pool::Search &search, int id);
     void undo(Pool::Search &search);
     template <bool Cancellable>

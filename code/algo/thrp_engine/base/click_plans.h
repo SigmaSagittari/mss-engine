@@ -42,6 +42,8 @@ struct ClickPlans {
     // 按当前观测覆写前沿。玩家旗不改变可见数字。
     void build(const Topology &topology, const probability::ObservedBoard::Result &board, Frontier &frontier);
     Plan open(probability::ObservedBoard::CellId cell);
+    Move chordMove(int center, int target, int flagged);
+    Plan plan(const Topology &topology, const DynamicBitset &revealed, const DynamicBitset &flags, const Move &move);
     // center 须在前沿中。目标旗均为未揭邻格，数量与中心数字一致，且至少留一格可开。
     Plan chord(const Topology &topology, const Frontier &frontier, const DynamicBitset &flags,
                probability::ObservedBoard::CellId center, std::uint8_t targetFlags);

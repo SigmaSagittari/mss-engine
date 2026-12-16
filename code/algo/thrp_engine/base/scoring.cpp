@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <iterator>
 #include <limits>
+#include <numeric>
 
 #include "core/assert.h"
 #include "core/datastructure/bit_mask.h"
@@ -95,7 +96,11 @@ long double Scoring::score(const Config &config, const Board &board, int clicks,
     assert_(minThrP.denominator > 0, "门槛须有限");
     if (clicks == 0 || !minThrP.reached(board.threeBV, clicks)) return 0;
     if (config.mode == Config::Mode::ThrP) return 1;
-    if (config.mode == Config::Mode::Eff) return std::exp2(20.0L * (board.threeBV - clicks) / clicks);
+    if (config.mode == Config::Mode::Eff) {
+        const int delta = board.threeBV - clicks;
+        const int divisor = std::gcd(delta, clicks);
+        return std::exp2(20.0L * (delta / divisor) / (clicks / divisor));
+    }
     return ceff(board, 100LL * board.threeBV, clicks);
 }
 
