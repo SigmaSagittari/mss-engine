@@ -72,11 +72,10 @@ struct JointFilter::Workspace {
     struct Placement {
         struct Level {
             mss::size_t begin, end;
-            unsigned feasible;
             int branch;
             unsigned *slot;
             Graph::Node node;
-            Level() : begin(0), end(0), feasible(0), branch(-1), slot(nullptr), node{} {}
+            Level() : begin(0), end(0), branch(-1), slot(nullptr), node{} {}
         };
         struct Equation {
             int need, free, first, last;
@@ -438,7 +437,6 @@ bool JointFilter::place(Cancellation *task, Graph &g, Placement &p, const probab
                     ++equations[c].free;
                 }
             l.node.next[l.branch] = result;
-            if (result) l.feasible |= 1U << l.branch;
         }
         if (++l.branch == 2) {
             l.branch = -1;
@@ -471,7 +469,8 @@ bool JointFilter::place(Cancellation *task, Graph &g, Placement &p, const probab
 
 // 已揭零区若仍接触未揭格，整块参加连通性计算。其余已完成的 3BV 直接计入根边权。
 template <class Graph, class Ordering>
-bool JointFilter::order(Graph &g, Ordering &o, const vector<int> &state, std::uint64_t &memoryLeft) {
+bool JointFilter::order(Graph &g, Ordering &o, const vector<int> &state, const Position::State &position, Ratio minThrP,
+                        std::uint64_t &memoryLeft) {
     using Variable = Workspace::Variable;
     const int n = (int)state.size, rows = g.topology.rows(), cols = g.topology.cols();
     vector<char> &keep = o.keep, &seen = o.seen, &covered = o.covered;
@@ -485,6 +484,7 @@ bool JointFilter::order(Graph &g, Ordering &o, const vector<int> &state, std::ui
     cells.clear();
     g.fixed.clear();
     g.knownBV = 0;
+    int maximum = n - position.board.totalMines;
     auto hidden = [&](int i) {
         return state[i] == (int)probability::ObservedBoard::CellState::Hidden ||
                state[i] == (int)probability::ObservedBoard::CellState::ForcedSafe;
@@ -504,10 +504,18 @@ bool JointFilter::order(Graph &g, Ordering &o, const vector<int> &state, std::ui
             if (!queue.push_back(i, memoryLeft)) return false;
             seen[i] = 1;
             bool touches = false;
+            ++maximum;
             for (int k = 0; k < queue.size; ++k) {
                 touches |= keep[queue[k]];
+                if (!covered[queue[k]]) {
+                    --maximum;
+                    covered[queue[k]] = 1;
+                }
                 for (int j : g.topology.adjacent(queue[k])) {
-                    covered[j] = 1;
+                    if (!covered[j]) {
+                        --maximum;
+                        covered[j] = 1;
+                    }
                     if (!state[j] && !seen[j]) {
                         seen[j] = 1;
                         if (!queue.push_back(j, memoryLeft)) return false;
@@ -520,6 +528,11 @@ bool JointFilter::order(Graph &g, Ordering &o, const vector<int> &state, std::ui
             else
                 ++g.knownBV;
         }
+    // 每个已揭零区至多贡献一个 3BV，边缘格不再单计。后续揭零只会降低这个上界。
+    if (!minThrP.reached(maximum, position.clicks() + (position.remainingSafe() > 0))) {
+        g.steps.clear();
+        return true;
+    }
     for (int i = 0; i < n; ++i)
         if (state[i] > 0 && state[i] <= 8) {
             if (!keep[i])
@@ -673,7 +686,8 @@ bool JointFilter::schedule(Graph &g, Ordering &o, const vector<int> &state, cons
 }
 
 template <bool Cancellable, class Graph>
-bool JointFilter::build(Cancellation *task, Graph &g, vector<int> &state, const Position::State &position, std::uint64_t &memoryLeft) {
+bool JointFilter::build(Cancellation *task, Graph &g, vector<int> &state, Position::State &position,
+                        Position::Pool &positions, Ratio minThrP, std::uint64_t &memoryLeft) {
     const probability::ObservedBoard::Result &board = position.board;
     int rows = board.cells.rows(), cols = board.cells.cols(), n = rows * cols;
     if (!g.topology.reset(rows, cols, memoryLeft) || !g.rank.resize(n, memoryLeft) || !state.resize(n, memoryLeft)) return false;
@@ -686,21 +700,23 @@ bool JointFilter::build(Cancellation *task, Graph &g, vector<int> &state, const 
         if (mark == probability::Basic::Mark::F) state[i] = (int)probability::ObservedBoard::CellState::ForcedMine;
         if (mark == probability::Basic::Mark::S) state[i] = (int)probability::ObservedBoard::CellState::ForcedSafe;
     }
-    for (;;) {
-        if (!order(g, ordering, state, memoryLeft) || !place<Cancellable>(task, g, p, board, state, memoryLeft)) return false;
-        if (!g.root) return true;
-        bool forced = false;
-        for (int i = 0; i < (int)g.variables.size; ++i) {
-            unsigned mask = p.levels[i].feasible;
-            if (mask == 3) continue;
-            state[g.variables[i].cell] = mask == 2 ? (int)probability::ObservedBoard::CellState::ForcedMine
-                                                   : (int)probability::ObservedBoard::CellState::ForcedSafe;
-            forced = true;
+    // 排序前先合并全局雷数推导出的确定格。只在根筛摆法上限的整数范围内使用概率端点。
+    if (position.basic.marks.rows()) {
+        const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
+        if (probability.totalWays > 0 && probability.totalWays <= std::numeric_limits<int>::max()) {
+            using Cell = probability::ObservedBoard::CellState;
+            Position().safeCells(position, probability, positions.probabilities, [&](int c) { state[c] = (int)Cell::ForcedSafe; });
+            Position().mineCells(position, probability, positions.probabilities, [&](int c) { state[c] = (int)Cell::ForcedMine; });
         }
-        p.release(memoryLeft);
-        if (!forced) break;
-        memoryLeft += g.nodes.release();
     }
+    if (!order(g, ordering, state, position, minThrP, memoryLeft)) return false;
+    if (!g.steps.size && position.remainingSafe() > 0) {
+        g.root = 0;
+        return true;
+    }
+    if (!place<Cancellable>(task, g, p, board, state, memoryLeft)) return false;
+    if (!g.root) return true;
+    p.release(memoryLeft);
     return schedule(g, ordering, state, position, memoryLeft);
 }
 
@@ -1602,7 +1618,7 @@ MSS_NOINLINE JointFilter::Workspace &JointFilter::getWorkspace() {
     return workspace;
 }
 
-bool JointFilter::filter(Position::State &position, Position::Pool &, Ratio minThrP, unsigned long long jointMemoryBytes,
+bool JointFilter::filter(Position::State &position, Position::Pool &positions, Ratio minThrP, unsigned long long jointMemoryBytes,
                          Result &result) {
     assert_(minThrP.denominator > 0, "ThrP 门槛须有限");
     result.layouts.release();
@@ -1616,7 +1632,7 @@ bool JointFilter::filter(Position::State &position, Position::Pool &, Ratio minT
         getWorkspace().discard();
     std::uint64_t memoryLeft = jointMemoryBytes - retained;
     const bool ok = Cancellation::Check().dispatch([&]<bool Cancellable>(Cancellation *task) {
-        const bool built = build<Cancellable>(task, graph, state, position, memoryLeft);
+        const bool built = build<Cancellable>(task, graph, state, position, positions, minThrP, memoryLeft);
         getWorkspace().ordering.release(memoryLeft);
         getWorkspace().placement.release(memoryLeft);
         if (!built || !graph.root) return built;

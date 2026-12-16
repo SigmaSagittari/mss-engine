@@ -41,11 +41,13 @@ struct JointFilter {
     bool place(Cancellation *task, Graph &g, Placement &p, const probability::ObservedBoard::Result &board, const vector<int> &status,
                std::uint64_t &memoryLeft);
     template <class Graph, class Ordering>
-    bool order(Graph &g, Ordering &o, const vector<int> &state, std::uint64_t &memoryLeft);
+    bool order(Graph &g, Ordering &o, const vector<int> &state, const Position::State &position, Ratio minThrP,
+               std::uint64_t &memoryLeft);
     template <class Graph, class Ordering>
     bool schedule(Graph &g, Ordering &o, const vector<int> &state, const Position::State &position, std::uint64_t &memoryLeft);
     template <bool Cancellable, class Graph>
-    bool build(Cancellation *task, Graph &g, vector<int> &state, const Position::State &position, std::uint64_t &memoryLeft);
+    bool build(Cancellation *task, Graph &g, vector<int> &state, Position::State &position, Position::Pool &positions,
+               Ratio minThrP, std::uint64_t &memoryLeft);
     template <class Diagram, class Edge>
     bool choice(Diagram &diagram, int variable, Edge safe, Edge mine, Edge &result, std::uint64_t &memoryLeft);
     template <bool filter, bool Cancellable, class Diagram, class Edge, class Weights>

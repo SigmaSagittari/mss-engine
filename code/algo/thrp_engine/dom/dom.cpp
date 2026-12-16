@@ -100,7 +100,7 @@ MSS_NOINLINE Dom::Workspace &Dom::getWorkspace() {
 
 template <class Graph>
 void Dom::build(Graph &graph, const Grid<char> *layout, const Position::State *position, const DynamicBitset *island,
-                const DynamicBitset *islandMines) {
+                const DynamicBitset *knownMines) {
     Topology &topology = graph.topology;
     ClickPlans::Frontier &frontier = graph.frontier;
     DynamicBitset &mines = graph.mines;
@@ -124,10 +124,10 @@ void Dom::build(Graph &graph, const Grid<char> *layout, const Position::State *p
         frontier.centers.clear();
     }
     if (island) {
-        assert_(island->size() == cells && islandMines->size() == cells, "孤岛位集与盘面尺寸不同");
+        assert_(island->size() == cells && knownMines->size() == cells, "孤岛位集与盘面尺寸不同");
         island->forEachSetBit([&](int cell) {
             assert_(frontier.hidden.test(cell), "孤岛只能包含未揭格");
-            if (islandMines->test(cell)) return;
+            if (knownMines->test(cell)) return;
             for (int n : topology.adjacent(cell))
                 assert_(!frontier.hidden.test(n) || island->test(n), "孤岛与岛外未揭格相邻");
         });
@@ -140,7 +140,9 @@ void Dom::build(Graph &graph, const Grid<char> *layout, const Position::State *p
                 }
         }
         frontier.hidden &= *island;
-        mines = *islandMines;
+        mines = *knownMines;
+    } else if (knownMines) {
+        mines = *knownMines;
     } else {
         mines.resize(cells);
         mines.clear();
@@ -654,7 +656,7 @@ int Dom::schedule(Graph &graph, Search &search, const Component &part) {
 }
 
 template <bool Cancellable, class Stop, class Graph, class Component, class Search>
-int Dom::component(Stop *task, Graph &graph, Search &search, const Component &part, int limit, bool record) {
+int Dom::component(Stop *task, Graph &graph, Search &search, const Component &part, int limit, Trace trace) {
     DynamicBitset &chosen = graph.chosen;
     vector<int> &order = graph.order;
     vector<int> &rank = graph.rank;
@@ -879,28 +881,39 @@ int Dom::component(Stop *task, Graph &graph, Search &search, const Component &pa
         else
             advance(*from, *to, width, limit, refund);
         if (!to->entries.size) return -1;
-        if (record)
+        if (trace != Trace::None)
             for (int j = 0; j < to->entries.size; ++j) {
                 Workspace::Entry &entry = to->entries[j];
                 if (entry.cost < 0 || !entry.selected) continue;
-                history.push_back({c, entry.previous});
-                entry.previous = history.size;
+                if (trace == Trace::First) {
+                    // 已揭中心按格号逆序出栈，未揭中心按格号顺序启动。各路径只保留最先执行的中心。
+                    const int last = (int)entry.previous - 1;
+                    if (last < 0 || (graph.frontier.hidden.test(c)
+                                         ? graph.frontier.hidden.test(last) && c < last
+                                         : graph.frontier.hidden.test(last) || c > last))
+                        entry.previous = c + 1;
+                } else {
+                    history.push_back({c, entry.previous});
+                    entry.previous = history.size;
+                }
             }
         std::swap(from, to);
     }
     const Workspace::Entry &bestEntry = from->entries[from->entries.size - 1];
-    if (record)
+    if (trace == Trace::First) {
+        if (bestEntry.previous) chosen.set(bestEntry.previous - 1);
+    } else if (trace != Trace::None)
         for (mss::size_t id = bestEntry.previous; id; id = history[id - 1].previous)
             chosen.set(history[id - 1].center);
     return bestEntry.cost;
 }
 
 template <class Graph>
-int Dom::solve(Graph &graph, int budget, bool record) {
+int Dom::solve(Graph &graph, int budget, Trace trace) {
     DynamicBitset &chosen = graph.chosen;
     vector<Workspace::Component> &parts = graph.parts;
     int &cells = graph.cells;
-    if (record) {
+    if (trace != Trace::None) {
         chosen.resize(cells);
         chosen.clear();
     }
@@ -920,7 +933,7 @@ int Dom::solve(Graph &graph, int budget, bool record) {
         for (int i = 0; i < parts.size; ++i) {
             const Workspace::Component &part = parts[i];
             pending -= part.lower;
-            const int cost = component<Cancellable>(task, graph, search, part, std::min(part.singles, budget - total - pending), record);
+            const int cost = component<Cancellable>(task, graph, search, part, std::min(part.singles, budget - total - pending), trace);
             if (cost < 0) return -1;
             total += cost;
         }
@@ -1016,7 +1029,7 @@ int Dom::minimum(const Grid<char> &mines, const Position::State &position) { ret
 int Dom::minimum(const Grid<char> &mines, int budget) {
     Workspace::Graph &graph = getWorkspace().graph;
     build(graph, &mines, nullptr, nullptr, nullptr);
-    return solve(graph, budget, false);
+    return solve(graph, budget, Trace::None);
 }
 
 int Dom::minimum(const Grid<char> &mines, const Position::State &position, int budget) {
@@ -1024,7 +1037,7 @@ int Dom::minimum(const Grid<char> &mines, const Position::State &position, int b
     if (budget >= 0 && paid > budget) return -1;
     Workspace::Graph &graph = getWorkspace().graph;
     build(graph, &mines, &position, nullptr, nullptr);
-    const int cost = solve(graph, budget < 0 ? -1 : budget - paid, false);
+    const int cost = solve(graph, budget < 0 ? -1 : budget - paid, Trace::None);
     return cost < 0 ? -1 : paid + cost;
 }
 
@@ -1034,7 +1047,7 @@ int Dom::plan(const Grid<char> &mines, int budget, vector<Move> &moves) {
     moves.clear();
     Workspace::Graph &graph = getWorkspace().graph;
     build(graph, &mines, nullptr, nullptr, nullptr);
-    const int cost = solve(graph, budget, true);
+    const int cost = solve(graph, budget, Trace::All);
     if (cost < 0) return -1;
     DynamicBitset &flags = getWorkspace().flags;
     flags.resize(graph.cells);
@@ -1043,11 +1056,40 @@ int Dom::plan(const Grid<char> &mines, int budget, vector<Move> &moves) {
     return cost;
 }
 
+Move Dom::first(const Position::State &position, const DynamicBitset &mines, int minimum) {
+    Workspace::Graph &graph = getWorkspace().graph;
+    build(graph, nullptr, &position, nullptr, &mines);
+    const DynamicBitset &hidden = graph.frontier.hidden;
+    if (solve(graph, minimum - position.clicks(), Trace::First) < 0) return {};
+    // 与 replay 的栈顺序一致，先用最后入栈的已揭中心，否则启动第一个未揭中心。
+    int center = -1;
+    graph.chosen.forEachSetBit([&](int c) {
+        if (!hidden.test(c)) center = c;
+    });
+    if (center >= 0) {
+        int target = 0;
+        const span<const int> near = graph.topology.adjacent(center);
+        for (int i = 0; i < near.size; ++i)
+            if (mines.test(near[i])) target |= 1 << i;
+        graph.frontier.centers.set(center);
+        return ClickPlans().chord(graph.topology, graph.frontier, position.flags, center, target).move;
+    }
+    if (graph.chosen.any()) {
+        center = graph.chosen.firstSetBit();
+        for (int n : graph.topology.adjacent(center))
+            if (graph.zeros.test(n) && hidden.test(n)) return ClickPlans().open(n).move;
+        return ClickPlans().open(center).move;
+    }
+    if (graph.zeros.any()) return ClickPlans().open(graph.zeros.firstSetBit()).move;
+    graph.frontier.hidden.andNot(mines);
+    return ClickPlans().open(graph.frontier.hidden.firstSetBit()).move;
+}
+
 void Dom::plan(const Position::State &position, const DynamicBitset &island, const DynamicBitset &mines, vector<Move> &moves) {
     moves.clear();
     Workspace::Graph &graph = getWorkspace().graph;
     build(graph, nullptr, &position, &island, &mines);
-    if (solve(graph, -1, true) < 0) return;
+    if (solve(graph, -1, Trace::All) < 0) return;
     DynamicBitset &flags = getWorkspace().flags;
     flags = position.flags;
     replay(graph, flags, moves);

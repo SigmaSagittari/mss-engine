@@ -47,10 +47,13 @@ def build(source, work):
     else:
         after("JointFilter::Result &filtered = getWorkspace().filtered;", " Clock::time_point filterStart = Clock::now();")
         after("config.jointMemoryBytes, filtered)) {", " counters.joint = counters.elapsed(filterStart);")
-        after("    }\n    for (int i = 0; i < filtered.layouts.size; ++i) {", "")
-        body = body.replace("    for (int i = 0; i < filtered.layouts.size; ++i) {",
-                            "    counters.joint = counters.elapsed(filterStart);\n    for (int i = 0; i < filtered.layouts.size; ++i) {")
-        after("Dom().plan(s.state, frontier.hidden, certain, sequence);", " ++counters.dom;")
+        end = "    if (!filtered.layouts.size)" if "if (!filtered.layouts.size)" in body else "    for (int i = 0; i < filtered.layouts.size; ++i)"
+        after("    }\n" + end, "")
+        body = body.replace(end, "    counters.joint = counters.elapsed(filterStart);\n" + end)
+        if "Dom().first(" in body:
+            after("Dom().first(s.state, certain, entry.minimum);", " ++counters.dom;")
+        else:
+            after("Dom().plan(s.state, frontier.hidden, certain, sequence);", " ++counters.dom;")
         body = body.replace("PlanTable().estimate(s.topology,", "auto pricing = Clock::now(); PlanTable().estimate(s.topology,")
         after("table, s.plans, target.data + quote.offset);",
               " counters.pricing += counters.elapsed(pricing); ++counters.scans;")

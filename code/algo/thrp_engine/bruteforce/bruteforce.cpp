@@ -98,7 +98,6 @@ struct BruteForce::Workspace {
         bool saved;
     };
     vector<PlanTable::Cost> costs;
-    vector<Move> sequence;
     vector<Quote> quotes;
     vector<int> partner;
     vector<int> wonAt;
@@ -138,7 +137,7 @@ struct BruteForce::Pool::Search {
     vectorPool<Workspace::Win> wins;
     Result published, batch;
     int prefix, root, old, linked;
-    Move previousMove;
+    Move firstMove, previousMove;
     long double previousScore;
     bool running, specified, sharedQuery;
 
@@ -180,15 +179,11 @@ BruteForce::Pool::~Pool() { clear(); }
 void BruteForce::Pool::clear() {
     delete search;
     search = nullptr;
+    totalLayouts = rootDomCalls = 0;
 }
 bool BruteForce::Pool::searching() const { return search && search->running; }
 
 void BruteForce::retain(Pool::Search &s, const Grid<char> &mines, int bv, int minimum) {
-    if (minimum < 0) {
-        ++s.published.rootDomCalls;
-        minimum = Dom().minimum(mines, s.state, Scoring().budget(bv, s.config.minThrP));
-    }
-    if (minimum < 0) return;
     vectorPool<signed char>::vector digits = s.digits.push_back();
     digits.count = s.topology.cellCount();
     s.digits.data.resize(digits.offset + digits.count);
@@ -204,26 +199,35 @@ void BruteForce::retain(Pool::Search &s, const Grid<char> &mines, int bv, int mi
     s.layouts.push_back({digits, bv, minimum, 0, minimum ? Ratio(bv, minimum) : Ratio(1, 0), {}});
 }
 
-bool BruteForce::collect(Pool::Search &s, Position::State &position, Position::Pool &positions) {
-    const Config &config = s.config;
+bool BruteForce::collect(Pool &pool, Position::State &position, Position::Pool &positions, const Config &config, Result &result) {
     Grid<char> &mines = getWorkspace().mines;
-    mines.resize(s.topology.rows(), s.topology.cols(), 0);
+    const int rows = position.board.cells.rows(), cols = position.board.cells.cols();
     JointFilter::Result &filtered = getWorkspace().filtered;
     const Cancellation::Check check;
     if (!config.jointMemoryBytes || !JointFilter().filter(position, positions, config.minThrP, config.jointMemoryBytes, filtered)) {
         if (!check.running()) return false;
+        mines.resize(rows, cols, 0);
         const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
-        for (int i = 0; i < s.topology.cellCount(); ++i)
+        for (int i = 0; i < rows * cols; ++i)
             if (position.basic.marks[0][i] == probability::Basic::Mark::F) mines[0][i] = 1;
         Position().mineCells(position, probability, positions.probabilities, [&](int cell) { mines[0][cell] = 1; });
         return Position().enumerate(position, positions, std::numeric_limits<int>::max(), [&](const vector<int> &placed) {
             for (int i = 0; i < placed.size; ++i)
                 mines[0][placed[i]] = 1;
-            retain(s, mines, ThreeBV().threeBV(mines), -1);
+            const int bv = ThreeBV().threeBV(mines);
+            ++result.rootDomCalls;
+            const int minimum = Dom().minimum(mines, position, Scoring().budget(bv, config.minThrP));
+            if (minimum >= 0) {
+                if (!pool.search) pool.search = new Pool::Search(position, config);
+                retain(*pool.search, mines, bv, minimum);
+            }
             for (int i = 0; i < placed.size; ++i)
                 mines[0][placed[i]] = 0;
         });
     }
+    if (!filtered.layouts.size) return true;
+    pool.search = new Pool::Search(position, config);
+    mines.resize(rows, cols, 0);
     for (int i = 0; i < filtered.layouts.size; ++i) {
         if (!(i & 15) && !check.running()) {
             filtered.layouts.release();
@@ -233,7 +237,7 @@ bool BruteForce::collect(Pool::Search &s, Position::State &position, Position::P
         const JointFilter::Result::Layout &layout = filtered.layouts[i];
         for (int cell : filtered.mines.span(layout.mines))
             mines[0][cell] = 1;
-        retain(s, mines, layout.threeBV, layout.clicks);
+        retain(*pool.search, mines, layout.threeBV, layout.clicks);
         for (int cell : filtered.mines.span(layout.mines))
             mines[0][cell] = 0;
     }
@@ -261,18 +265,20 @@ bool BruteForce::start(Position::State &position, Position::Pool &positions, con
     }
     if (!ways) return true;
     if (ways > config.jointLimit) return false;
-    pool.search = new Pool::Search(position, config);
-    Pool::Search &s = *pool.search;
-    if (!collect(s, position, positions)) {
+    if (!collect(pool, position, positions, config, result)) {
         pool.clear();
         return false;
     }
-    s.published.totalLayouts = (unsigned long long)ways;
-    s.published.eligibleLayouts = s.layouts.size;
-    if (!s.layouts.size) {
-        result = s.published;
+    result.totalLayouts = (unsigned long long)ways;
+    if (!pool.search) {
+        pool.totalLayouts = result.totalLayouts;
+        pool.rootDomCalls = result.rootDomCalls;
         return true;
     }
+    Pool::Search &s = *pool.search;
+    s.published.totalLayouts = result.totalLayouts;
+    s.published.rootDomCalls = result.rootDomCalls;
+    s.published.eligibleLayouts = s.layouts.size;
     std::sort(s.order.data, s.order.data + s.order.size, [&](int a, int b) {
         Ratio x = s.layouts[a].ratio, y = s.layouts[b].ratio;
         return x == y ? a < b : x > y;
@@ -343,15 +349,14 @@ void BruteForce::generate(Cancellation *task, Pool::Search &s) {
             if (entry.minimum == s.rootPaid + s.hiddenSafe)
                 f.selected = ClickPlans().open(safeCells.firstSetBit()).move;
             else if (!MoveProof().localCheck(s.state, frontier.hidden, certain, safeCells, zeros, f.selected)) {
-                vector<Move> &sequence = getWorkspace().sequence;
-                Dom().plan(s.state, frontier.hidden, certain, sequence);
+                f.selected = Dom().first(s.state, certain, entry.minimum);
                 if constexpr (Cancellable)
                     if (task->cancelled()) {
                         f.phase = Workspace::Frame::Phase::Generate;
                         return;
                     }
-                f.selected = sequence[0];
             }
+            s.firstMove = f.selected;
             f.best.score = entry.upper;
             s.wins.push_back(f.best.wins, {entry.id, entry.minimum});
             f.phase = Workspace::Frame::Phase::Done;
@@ -831,17 +836,15 @@ void BruteForce::group(Cancellation *task, Pool::Search &s) {
     bool zero = single && !(s.specified && s.stack.size == 1);
     long double upper = 0;
     const int cell = a.plan.move.cell;
-    // 小表只在同一帧内共享估价。大表跨批次按已揭格和已付旗复用。
+    // 按雷图、已揭格和已付旗跨批次复用估价。缓存满后新结果只在当前帧内共享。
     auto price = [&](int id, const PlanTable::Result &table, Workspace::Quote &quote) {
-        quote.saved = table.planCount >= 32 && s.prices.size < (1 << 20);
-        U128 key;
-        if (quote.saved) {
-            key = identity(s, id);
-            if (const int *offset = s.priceIndex.find(key)) {
-                quote.offset = *offset;
-                return;
-            }
+        const U128 key = identity(s, id);
+        if (const int *offset = s.priceIndex.find(key)) {
+            quote.saved = true;
+            quote.offset = *offset;
+            return;
         }
+        quote.saved = s.prices.size < (1 << 20);
         vector<PlanTable::Cost> &target = quote.saved ? s.prices : costs;
         quote.offset = target.size;
         target.resize(quote.offset + s.topology.cellCount());
@@ -1058,6 +1061,9 @@ bool BruteForce::tighten(Cancellation *task, Pool::Search &s, Grid<char> &mines,
         if (s.tables.size && s.tables[layout.rank].coverage == Coverage::Complete) {
             int left = PlanTable().minimum(s.topology, digits, s.revealed, s.state.usedFlags, s.tables[layout.rank], s.plans);
             if (left >= 0 && (budget < 0 || paid + left <= budget)) minimum = paid + left;
+        } else if (s.stack.size == 1 && !layout.rank && a.plan.move == s.firstMove) {
+            // 单图时已证出这招可以达到根最优值。后续批次沿用该证据，查询仍照常扣账。
+            minimum = layout.minimum;
         } else {
             for (int i = 0; i < s.rootHidden.size; ++i) {
                 const int cell = s.rootHidden[i];
@@ -1230,7 +1236,12 @@ void BruteForce::complete(Pool::Search &s) {
 }
 
 void BruteForce::advance(unsigned long long queryBudget, Pool &pool, Result &result) {
-    if (!pool.search) return;
+    if (!pool.search) {
+        result = Result{};
+        result.totalLayouts = pool.totalLayouts;
+        result.rootDomCalls = pool.rootDomCalls;
+        return;
+    }
     Pool::Search &s = *pool.search;
     using Frame = Workspace::Frame;
     Grid<char> &mines = getWorkspace().mines;

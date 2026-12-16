@@ -177,6 +177,13 @@ PlanTable::Result PlanTable::build(const Topology &topology, const signed char *
                     if (task->cancelled()) result.coverage = Coverage::Unbuilt;
                 return result;
             }
+            // 仅方案真正使用的中心需要检查剩余目标。
+            if (width == 1) {
+                std::uint64_t centers = 0;
+                for (Pool::Plan plan : pool.plans.span(plans)) centers |= pool.masks[plan.offset + 1];
+                for (int j = 0; j < part.size; ++j)
+                    if (!(centers & (std::uint64_t{1} << j))) pool.cells.data[group.cells.offset + j].flags = -1;
+            }
             result.planCount += plans.count;
             optimum -= least;
             pool.regions.push_back(result.regions, group);
@@ -594,21 +601,26 @@ int PlanTable::scan(Cancellation *task, const Topology &topology, const signed c
                     const DynamicBitset &used, const Result &result, const Pool &pool, Cost *costs) {
     using Mask = Workspace::Mask;
     const int infinity = 3 * topology.cellCount() + 1;
-    vector<Workspace::Projection> &projection = getWorkspace().projection;
+    Workspace &workspace = getWorkspace();
     if constexpr (Estimate)
         for (int c : pool.borders.span(result.borders)) costs[c] = {infinity, infinity};
     int total = 0, checked = 0;
     for (const Pool::Region &region : pool.regions.span(result.regions)) {
         const Pool::Cell *cells = pool.cells.data.data + region.cells.offset;
         const int width = (region.cells.count + 63) / 64;
-        projection.resize(width);
-        std::fill_n(projection.data, width, Workspace::Projection{});
+        Workspace::Projection local{};
+        Workspace::Projection *projection = &local;
+        if (width > 1) {
+            workspace.projection.resize(width);
+            projection = workspace.projection.data;
+            std::fill_n(projection, width, Workspace::Projection{});
+        }
         for (int i = 0; i < region.cells.count; ++i) {
             const int c = cells[i].id;
             const Mask bit = Mask{1} << (i % 64);
             Workspace::Projection &p = projection[i / 64];
-            if (revealed.test(c)) p.revealed |= bit;
-            if (used.test(c)) p.used |= bit;
+            p.revealed |= Mask(revealed.test(c)) << (i % 64);
+            p.used |= Mask(used.test(c)) << (i % 64);
             if (cells[i].flags >= 0)
                 for (int n : topology.adjacent(c))
                     if (digits[n] >= 0 && !revealed.test(n)) {
@@ -622,10 +634,14 @@ int PlanTable::scan(Cancellation *task, const Topology &topology, const signed c
         if constexpr (Estimate) {
             if (width == 1) {
                 // 同价首招取并集，最后按费用递增逐格写一次。
-                vector<Workspace::Bucket> &buckets = getWorkspace().buckets;
-                buckets.resize(2 * region.cells.count + 2);
+                vector<Workspace::Bucket> &buckets = workspace.buckets;
+                const int size = 2 * region.cells.count + 2;
+                if (buckets.size < size) {
+                    const int old = buckets.size;
+                    buckets.resize(size);
+                    std::fill_n(buckets.data + old, size - old, Workspace::Bucket{});
+                }
                 prices = buckets.data;
-                std::fill_n(prices, buckets.size, Workspace::Bucket{});
             }
         }
         auto price = [&](int word, Mask opens, Mask centers, int cost) {
@@ -643,7 +659,10 @@ int PlanTable::scan(Cancellation *task, const Topology &topology, const signed c
         };
         for (Pool::Plan plan : pool.plans.span(region.plans)) {
             if constexpr (Cancellable)
-                if (!(++checked & 255) && !task->running()) return -1;
+                if (!(++checked & 255) && !task->running()) {
+                    if (prices) workspace.buckets.clear();
+                    return -1;
+                }
             const Mask *data = pool.masks.data + plan.offset;
             if (width == 1) {
                 const Workspace::Projection &p = projection[0];
@@ -712,6 +731,7 @@ int PlanTable::scan(Cancellation *task, const Topology &topology, const signed c
                         costs[cells[std::countr_zero(bits)].id].chord = i - least;
                     opens |= prices[i].opens;
                     chords |= prices[i].chords;
+                    prices[i] = {};
                 }
             } else for (int i = 0; i < region.cells.count; ++i) {
                 Cost &v = costs[cells[i].id];

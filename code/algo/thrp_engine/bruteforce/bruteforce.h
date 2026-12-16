@@ -53,7 +53,7 @@ struct BruteForce {
 
     // 独占已收集的雷图和续搜状态，开始新搜索或清池不影响已发布的快照。
     struct Pool {
-        Pool() : search(nullptr) {}
+        Pool() : search(nullptr), totalLayouts(0), rootDomCalls(0) {}
         Pool(const Pool &) = delete;
         Pool &operator=(const Pool &) = delete;
         ~Pool();
@@ -64,6 +64,7 @@ struct BruteForce {
         friend struct BruteForce;
         struct Search;
         Search *search; // 池独占搜索存储，析构时释放。
+        unsigned long long totalLayouts, rootDomCalls; // 零达标时只保留根筛统计，供 advance 重发。
     };
 
     // 合法数超过 jointLimit 时不接管。范围内优先联合筛选，零门槛计算全部相容雷图的 DOM。
@@ -109,7 +110,7 @@ struct BruteForce {
   private:
     struct Workspace;
     Workspace &getWorkspace();
-    bool collect(Pool::Search &search, Position::State &position, Position::Pool &positions);
+    bool collect(Pool &pool, Position::State &position, Position::Pool &positions, const Config &config, Result &result);
     void retain(Pool::Search &search, const Grid<char> &mines, int threeBV, int minimum);
     void reduce(Pool::Search &search);
     bool same(const Pool::Search &search, int cell, int digit);
