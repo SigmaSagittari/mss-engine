@@ -18,20 +18,23 @@ export function winConfig() {
         layoutLimit:value("endgame-candidate-limit"),
         threads:byId("endgame-multithread").checked ? value("endgame-max-threads") : 1,
         rootMode:byId("endgame-check-all-moves").value === "all" ? "All" : "Best",
-        cacheMemoryLimit:256 * 1024 * 1024
+        cacheMemoryLimit:value("endgame-cache-memory-limit") * 1048576
     };
     return config;
 }
 
+export function isBeginner(board) {
+    return board.rows === 9 && board.cols === 9 && board.mines === 10;
+}
+
 export function thrConfig(board, info) {
-    const beginner = board.rows === 9 && board.cols === 9 && board.mines === 10;
-    const prefix = beginner ? "thrp-" : "thrp-cus-";
+    const prefix = isBeginner(board) ? "thrp-" : "thrp-cus-";
     const exact = {
         scoring:byId("thrp-score-table").value,
         minThrP:{numerator:value(prefix+"min-percent"),denominator:100},
         jointLimit:value(prefix+"candidate-limit"),
         jointMemoryBytes:value(prefix+"root-memory-limit") * 1048576,
-        queryLimit:Math.min(value(prefix+"dom-limit"), value("thrp-query-limit") || Infinity)
+        queryLimit:value(prefix+"dom-limit")
     };
     const network = byId("thrp-strategy").value === "nn" && info.modelLoaded &&
         board.rows === info.modelRows && board.cols === info.modelCols;

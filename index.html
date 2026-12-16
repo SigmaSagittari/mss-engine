@@ -94,9 +94,12 @@
                 <legend data-i18n="editCell"></legend>
                 <div class="edit-keys" data-i18n-aria-label="cellContents">
                     <button data-value="0">0</button><button data-value="1">1</button><button data-value="2">2</button><button data-value="3">3</button><button data-value="4">4</button><button data-value="5">5</button><button data-value="6">6</button><button data-value="7">7</button><button data-value="8">8</button>
-                    <button data-value="?"><span data-i18n="unknown"></span> <kbd>H</kbd></button><button data-value="S"><span data-i18n="safe"></span> <kbd>S</kbd></button><button data-value="M"><span data-i18n="mine"></span> <kbd>M</kbd></button><button data-value="G"><span data-i18n="candidate"></span> <kbd>G</kbd></button>
-                    <button data-value="flag" data-efficiency-only>⚑</button>
-                    <label data-efficiency-only>Opens <input type="number" min="0" id="opens"></label>
+                    <button data-value="?"><span data-i18n="unknown"></span> <kbd>H</kbd></button>
+                    <button data-value="S" data-winrate-only><span data-i18n="safe"></span> <kbd>S</kbd></button>
+                    <button data-value="M" data-winrate-only><span data-i18n="mine"></span> <kbd>M</kbd></button>
+                    <button data-value="G"><span data-i18n="candidate"></span> <kbd>G</kbd></button>
+                    <button data-value="flag" data-efficiency-only><span data-i18n="domFlag"></span> <kbd>F</kbd></button>
+                    <label data-efficiency-only><span data-i18n="clicksUsed"></span> <input type="number" min="0" max="2147483647" id="opens"></label>
                 </div>
             </fieldset>
         </section>
@@ -333,6 +336,7 @@
                         <div class="settings-row"><h3 data-i18n="bruteForce"></h3><label class="settings-check"><input id="endgame-enabled" type="checkbox"><span data-i18n="enable"></span></label></div>
                         <div id="brute-settings" class="settings-stack">
                             <label class="settings-row"><span data-i18n="belowLayouts"></span><input id="endgame-candidate-limit" type="number" min="1" step="1" value="1000"></label>
+                            <label class="settings-row"><span data-i18n="cacheMemoryLimit"></span><input id="endgame-cache-memory-limit" type="number" min="0" max="2147483647" step="1" value="2560"></label>
                             <label class="settings-row"><span data-i18n="scoringScope"></span><select id="endgame-check-all-moves"><option value="best" data-i18n="bestOnly"></option><option value="all" data-i18n="allCandidates"></option></select></label>
                             <label class="settings-row"><span data-i18n="multithreading"></span><input id="endgame-multithread" type="checkbox" ></label>
                             <label class="settings-row" id="endgame-max-threads-row"><span data-i18n="threadLimit"></span><input id="endgame-max-threads" type="number" min="1" max="2147483647" step="1" value="1"></label>
@@ -363,7 +367,6 @@
                         </select></label>
                         <p class="settings-caption" id="thrp-goal-eff-hint" data-i18n="thrpGoalEffTip"></p>
                     </section>
-                    <label class="settings-row"><span data-i18n="queriesLimit"></span><input id="thrp-query-limit" type="number" min="0" value="0"></label>
                     <section class="settings-group">
                         <label class="settings-row"><span data-i18n="thrpStrategy"></span><select id="thrp-strategy" aria-describedby="thrp-nn-hint">
                             <option value="nn" selected>Network</option>
@@ -377,7 +380,7 @@
                             <label class="settings-row"><span data-i18n="thrpMinPercent"></span><input id="thrp-min-percent" name="minThrPPercent" type="number" min="1" max="2147483647" step="1" value="200"></label>
                             <label class="settings-row"><span data-i18n="thrpCandidateLimit"></span><input id="thrp-candidate-limit" name="candidateLimit" type="number" min="1" max="2147483647" step="1" value="10000000"></label>
                             <label class="settings-row"><span data-i18n="thrpRootMemoryLimit"></span><input id="thrp-root-memory-limit" name="rootMemoryMiB" type="number" min="1" max="2147483647" step="1" value="2560"></label>
-                            <label class="settings-row"><span data-i18n="thrpDomLimit"></span><input id="thrp-dom-limit" name="domLimit" type="number" min="1" max="2147483647" step="1" value="1000000"></label>
+                            <label class="settings-row"><span data-i18n="thrpDomLimit"></span><input id="thrp-dom-limit" name="domLimit" type="number" min="0" max="2147483647" step="1" value="0"></label>
                         </div>
                     </section>
                     <section class="settings-group">
@@ -386,7 +389,7 @@
                             <label class="settings-row"><span data-i18n="thrpMinPercent"></span><input id="thrp-cus-min-percent" name="cusMinThrPPercent" type="number" min="0" max="2147483647" step="1" value="0"></label>
                             <label class="settings-row"><span data-i18n="thrpCandidateLimit"></span><input id="thrp-cus-candidate-limit" name="cusCandidateLimit" type="number" min="1" max="2147483647" step="1" value="16"></label>
                             <label class="settings-row"><span data-i18n="thrpRootMemoryLimit"></span><input id="thrp-cus-root-memory-limit" name="cusRootMemoryMiB" type="number" min="1" max="2147483647" step="1" value="2560"></label>
-                            <label class="settings-row"><span data-i18n="thrpDomLimit"></span><input id="thrp-cus-dom-limit" name="cusDomLimit" type="number" min="1" max="2147483647" step="1" value="1000000"></label>
+                            <label class="settings-row"><span data-i18n="thrpDomLimit"></span><input id="thrp-cus-dom-limit" name="cusDomLimit" type="number" min="0" max="2147483647" step="1" value="0"></label>
                         </div>
                         <p class="settings-caption" data-i18n="thrpCusRule"></p>
                     </section>

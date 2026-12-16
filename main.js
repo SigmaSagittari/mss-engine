@@ -2,7 +2,7 @@ import {request} from "./api.js";
 import {byId, textElement, updateText} from "./view.js";
 import {tr, formatCount} from "./i18n.js";
 import {displayBoard} from "./board.js";
-import {initSettings} from "./settings.js";
+import {initSettings, isEfficiency} from "./settings.js";
 import {initNewGame} from "./new_game.js";
 import {initEditor} from "./editor.js";
 
@@ -117,7 +117,7 @@ function render() {
         if (analyzing) {
             byId("board-count-row").hidden = false;
             byId("board-count").textContent = formatCount(state.probability.totalWays);
-            items.push(["CLS",state.opens + state.flags.length]);
+            if (!isEfficiency()) items.push(["CLS",state.opens + state.flags.length]);
         } else items.push(["CLS",state.clicks]);
     }
     metrics(items);

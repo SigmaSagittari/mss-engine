@@ -8,6 +8,7 @@ const templatePrefix = byId("template-prefix");
 const shapeAlgo = byId("shape-algo");
 const bruteEnabled = byId("endgame-enabled");
 const endgameCandidateLimit = byId("endgame-candidate-limit");
+const endgameCacheMemoryLimit = byId("endgame-cache-memory-limit");
 const endgameCheckAllMoves = byId("endgame-check-all-moves");
 const endgameMultithread = byId("endgame-multithread");
 const endgameMaxThreads = byId("endgame-max-threads");
@@ -35,7 +36,7 @@ function updateThrPStrategy() {
 function updatePolicySettings() {
     byId("brute-settings").hidden = !bruteEnabled.checked;
     byId("endgame-max-threads-row").hidden = !endgameMultithread.checked;
-    for (const input of [endgameCandidateLimit, endgameCheckAllMoves, endgameMultithread]) input.disabled = !bruteEnabled.checked;
+    for (const input of [endgameCandidateLimit, endgameCacheMemoryLimit, endgameCheckAllMoves, endgameMultithread]) input.disabled = !bruteEnabled.checked;
     endgameMaxThreads.disabled = !bruteEnabled.checked || !endgameMultithread.checked;
 }
 function isEfficiency() {
@@ -58,6 +59,7 @@ function selectEnvironment(name) {
     const efficiency = isEfficiency();
     document.title = efficiency ? "MSS · Efficiency" : "MSS · Winrate";
     for (const element of document.querySelectorAll("[data-efficiency-only]")) element.hidden = !efficiency;
+    for (const element of document.querySelectorAll("[data-winrate-only]")) element.hidden = efficiency;
     byId("settings-category-thrp").disabled = !efficiency;
     byId("settings-category-" + (efficiency ? "thrp" : "winrate")).checked = true;
     setLocalizedText(byId("settings-tab-winrate"), efficiency ? "fallbackSolver" : "winrateSolver");
