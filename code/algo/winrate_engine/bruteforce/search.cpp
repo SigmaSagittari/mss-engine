@@ -471,25 +471,22 @@ template <bool Single, bool Cancellable> int BruteForce::Search::Kernel<Single, 
     }
     if (safeCount) {
         groupSafeConfigs(session, configs, count, safeCount, layer);
-        // 全部必安格的数字都相同时，布局集合与缓存键不变，直接在本层继续猜测。
-        if (layer.safeGroupList.size > 1) {
-            std::sort(layer.safeGroupList.data, layer.safeGroupList.data + layer.safeGroupList.size, [](const Workspace::SafeGroup &left, const Workspace::SafeGroup &right) {
-                if (left.count != right.count)
-                    return left.count > right.count;
-                return left.offset < right.offset;
-            });
-            auto bySafeCells = [&](int i) {
-                const Workspace::SafeGroup &group = layer.safeGroupList[i];
-                return std::pair{layer.safeGroupConfigs.data.data + group.offset, (int)group.count};
-            };
-            const int wins = evaluateGroups(session, layer.safeGroupList.size, count, depth, height, bySafeCells, [need] { return need; });
-            std::copy_n(saved, words, session.unopened);
-            parentHeight = std::max(parentHeight, height + 1);
-            if constexpr (Cancellable)
-                if (session.stopped) return -count;
-            if (wins > -count && wins != 0) cache.store(key, wins, height);
-            return wins;
-        }
+        std::sort(layer.safeGroupList.data, layer.safeGroupList.data + layer.safeGroupList.size, [](const Workspace::SafeGroup &left, const Workspace::SafeGroup &right) {
+            if (left.count != right.count)
+                return left.count > right.count;
+            return left.offset < right.offset;
+        });
+        auto bySafeCells = [&](int i) {
+            const Workspace::SafeGroup &group = layer.safeGroupList[i];
+            return std::pair{layer.safeGroupConfigs.data.data + group.offset, (int)group.count};
+        };
+        const int wins = evaluateGroups(session, layer.safeGroupList.size, count, depth, height, bySafeCells, [need] { return need; });
+        std::copy_n(saved, words, session.unopened);
+        parentHeight = std::max(parentHeight, height + 1);
+        if constexpr (Cancellable)
+            if (session.stopped) return -count;
+        if (wins > -count && wins != 0) cache.store(key, wins, height);
+        return wins;
     }
 
     vector<int> &order = orderCandidates(session, configs, count, depth);
@@ -506,15 +503,11 @@ template <bool Single, bool Cancellable> int BruteForce::Search::Kernel<Single, 
         const int wins = score(session, configs, count, candidate, count - deaths[candidate], depth, height, [target] { return target; });
         if (wins < 0) {
             if constexpr (Cancellable)
-                if (session.stopped) {
-                    std::copy_n(saved, words, session.unopened);
-                    return -count;
-                }
+                if (session.stopped) return -count;
             upper = std::max(upper, -wins);
         } else if (wins > best) best = wins;
     }
     parentHeight = std::max(parentHeight, height + 1);
-    if (safeCount) std::copy_n(saved, words, session.unopened);
     if (best >= need) {
         cache.store(key, best, height);
         return best;

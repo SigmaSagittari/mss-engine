@@ -141,6 +141,10 @@ struct BruteForce::Pool::Search {
     long double previousScore;
     bool running, specified, sharedQuery;
 
+    void enableTables() {
+        while (tables.size < prefix) tables.push_back({});
+    }
+
     Search(const Position::State &position, const Config &config)
         : config(config), state(position.board, position.config()), rootPaid(position.clicks()), hiddenSafe(0), prefix(1),
           root(0), old(0), linked(0), previousScore(0), running(false), specified(false), sharedQuery(false) {
@@ -149,6 +153,7 @@ struct BruteForce::Pool::Search {
         state.opens = position.opens;
         state.flags = position.flags;
         state.usedFlags = position.usedFlags;
+        rootFlags = position.usedFlags;
         revealed.resize(topology.cellCount());
         for (int i = 0; i < topology.cellCount(); ++i)
             if (probability::ObservedBoard().isNumber(cells[0][i])) revealed.set(i);
@@ -669,23 +674,9 @@ void BruteForce::begin(Cancellation *task, Pool::Search &s, mss::size_t first, i
 
 template <bool Cancellable>
 void BruteForce::prepareActions(Cancellation *task, Pool::Search &s) {
-    // 出现共享余击查询且确实展开子局面后，才启用方案表。沿路径扣除新付的旗以还原根旗集。
-    const bool enable = s.stack.size >= 2 && s.sharedQuery;
-    if (enable && !s.tables.size) {
-        s.rootFlags = s.state.usedFlags;
-        for (int i = 0; i < s.changes.size; ++i) {
-            if (!s.changes[i].fresh) continue;
-            const Workspace::Frame &parent = s.stack[i];
-            int center = s.actions.span(parent.actions)[parent.index].plan.move.cell;
-            int bit = 1;
-            for (int n : s.topology.adjacent(center)) {
-                if (s.changes[i].fresh & bit) s.rootFlags.reset(n);
-                bit <<= 1;
-            }
-        }
-    }
-    if (enable || s.tables.size) {
-        while (s.tables.size < s.prefix) s.tables.push_back({});
+    // 共享观测展开子局面，或根层已启用方案表。后续批次只追加新雷图。
+    if (s.tables.size || (s.stack.size > 1 && s.sharedQuery)) {
+        s.enableTables();
         vector<Workspace::Quote> &quotes = getWorkspace().quotes;
         quotes.resize(s.stack[s.stack.size - 1].cases.count);
         std::fill_n(quotes.data, quotes.size, Workspace::Quote{-1, false});
@@ -1023,6 +1014,10 @@ bool BruteForce::tighten(Cancellation *task, Pool::Search &s, Grid<char> &mines,
         }
         --remaining;
         ++s.published.queries;
+        // 未启表时每次未命中都要跑一次 DOM。根层累计超过逐格单开一轮的工作量，
+        // 从当前查询起按需建表，不再等待进入子层。跨批次和续搜共用累计值。
+        if (!s.tables.size && s.stack.size == 1 && s.published.queries > (unsigned long long)s.rootHidden.size)
+            s.enableTables();
         if (!s.sharedQuery) {
             const Workspace::Case *children = s.cases.data.data + a.children.offset;
             s.sharedQuery = (a.pending && children[a.pending - 1].observation == entry.observation) ||

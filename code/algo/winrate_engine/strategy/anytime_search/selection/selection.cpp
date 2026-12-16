@@ -28,17 +28,12 @@ void Selection::filter(const Position::State &position, const Position::Probabil
     accepted.clear();
     const int end = cells.size;
     int dead = end, rangeEnd = 0;
-    long double floor = 0.0L;
     probability::Observe::Result deadObservation;
     for (int i = 0; i < end; ++i) {
         const Candidate::Cell &cell = cells[i];
         if (i == rangeEnd) {
             if (accepted.size >= 2) break;
             while (rangeEnd < end && cells[rangeEnd].range == cell.range) ++rangeEnd;
-        }
-        // 深层同档按雷率递增。已有两招且满分上界也落选时，后续格无需逐一求数字分布。
-        if constexpr (!Root) {
-            if (accepted.size >= 2 && LiteEval::Bound{floor, 0.0L}.below(1.0L - cell.mine, 1.0L)) break;
         }
         // 根只统计保留的招。深层已受支配的活格仍计入扩围门槛，并参与互换判定。
         if (cell.removed) {
@@ -71,9 +66,7 @@ void Selection::filter(const Position::State &position, const Position::Probabil
         if (!cell.removed) {
             // 仅第一招可支配后续档次，兜底档不做支配消去。
             const int stop = fallback ? i + 1 : accepted.size >= 2 ? rangeEnd : end;
-            span<Candidate::Cell> later(cells.data + i + 1, stop - i - 1);
-            if constexpr (Root) accept(candidate, later);
-            else floor = accept(candidate, later);
+            accept(candidate, span<Candidate::Cell>(cells.data + i + 1, stop - i - 1));
         }
         if (fallback && (!Root || accepted.size >= 2)) break;
     }
@@ -164,9 +157,6 @@ void Selection::deep(Position::State &position, Position::Pool &positions, const
     filter<false>(position, probability, probabilities, list, accepted, false, result.nodes,
                   [&](Candidate::Move &candidate, span<Candidate::Cell> later) {
         evaluate(position, positions, probability, candidate, frontier, later, branches, width, {}, result);
-        if (result.moves.size < width) return 0.0L;
-        const AnytimeTree::Move &last = result.moves[width - 1];
-        return last.value * last.progressMultiplier;
     });
 }
 
