@@ -170,7 +170,6 @@ dialog::backdrop { background: #17203366; }
 .settings-row select, .settings-row input[type=number], .search-widths input { min-width: 0; width: 100%; }
 .settings-row input[type=checkbox] { justify-self: start; width: 18px; height: 18px; margin-inline-start: 0; }
 #settings-interaction:not(:has(#long-press-flag:checked)) #long-press-duration-row { display: none; }
-#settings-thrp:not(:has(#thrp-score-table option[value="goal-eff"]:checked)) #thrp-goal-eff-hint { display: none; }
 .search-widths { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; border: 0; padding: 0; margin: 0; }
 .search-widths label { display: grid; gap: 5px; color: var(--muted); font-size: 13px; }
 

@@ -29,9 +29,10 @@ export function isBeginner(board) {
 
 export function thrConfig(board, info) {
     const prefix = isBeginner(board) ? "thrp-" : "thrp-cus-";
+    const scoring = byId("thrp-score-table").value;
     const exact = {
-        scoring:byId("thrp-score-table").value,
-        minThrP:{numerator:value(prefix+"min-percent"),denominator:100},
+        scoring,
+        minThrP:{numerator:value(scoring === "ThrP" ? "thrp-target-percent" : prefix+"min-percent"),denominator:100},
         jointLimit:value(prefix+"candidate-limit"),
         jointMemoryBytes:value(prefix+"root-memory-limit") * 1048576,
         queryLimit:value(prefix+"dom-limit")

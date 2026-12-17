@@ -411,13 +411,14 @@ void Review::efficiency(Game &game, const thrp::Move &move, const ThrP::Config &
         for (int i = 0; i < moves.size; ++i) result.candidates.push_back({moves[i].move, true, moves[i].score});
         grade(move, result, 0, points);
     } else if (answer.engine == Engine::BruteForce) {
+        result.scoring = answer.bruteForce->scoring;
         const unsigned long long limit = config.exact->queryLimit;
         ThrP().advance(limit ? limit : ~0ULL, search, answer);
         search.clear();
         thrp::BruteForce::Result &exact = *answer.bruteForce;
         if (!check.running() || exact.recommended < 0) return;
         const thrp::BruteForce::Result::Move best = exact.moves[exact.recommended];
-        const bool probability = config.exact->scoring.mode == thrp::Scoring::Config::Mode::ThrP;
+        const bool probability = result.scoring.probability();
         if (best.move == move) {
             result.candidates.push_back({move, true, (double)best.score});
             result.hasLoss = true;

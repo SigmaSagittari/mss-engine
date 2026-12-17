@@ -360,12 +360,17 @@
                 <section id="settings-thrp" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-thrp">
                     <section class="settings-group">
                         <h3 data-i18n="thrpScoring"></h3>
-                        <label class="settings-row"><span data-i18n="thrpScoreTable"></span><select id="thrp-score-table">
-                            <option value="Eff" selected>Eff</option>
+                        <label class="settings-row"><span data-i18n="thrpScoreTable"></span><select id="thrp-score-table" aria-describedby="thrp-score-hint">
+                            <option value="Eff" selected data-i18n="thrpScoreExponential"></option>
                             <option value="Ceff" data-i18n="thrpScoreCeff"></option>
-                            <option value="ThrP">ThrP</option>
+                            <option value="ThrP" data-i18n="thrpScoreTarget"></option>
+                            <option value="ZiniMatch">Zini Match</option>
                         </select></label>
-                        <p class="settings-caption" id="thrp-goal-eff-hint" data-i18n="thrpGoalEffTip"></p>
+                        <label class="settings-row" hidden><span data-i18n="thrpMinPercent"></span><input id="thrp-target-percent" type="number" min="0" max="2147483647" step="1" value="200"></label>
+                        <p class="settings-caption" id="thrp-score-hint">
+                            <span id="thrp-score-description"></span>
+                            <a id="thrp-ceff-help" href="https://minesweeper.online/help/c-eff" target="_blank" rel="noopener noreferrer" data-i18n="thrpCeffHelp" hidden></a>
+                        </p>
                     </section>
                     <section class="settings-group">
                         <label class="settings-row"><span data-i18n="thrpStrategy"></span><select id="thrp-strategy" aria-describedby="thrp-nn-hint">

@@ -264,7 +264,7 @@ int main(int argc, char **argv) {
 #else
                         BruteForce::Pool pool;
                         BruteForce::Result r;
-                        BruteForce().start(p, q, {}, {{Scoring::Config::Mode::Eff}, {gate, 100}, 100000, 256 << 20, budget}, pool, r);
+                        BruteForce().start(p, q, {}, {{Scoring::Config::Mode::ExpScore}, {gate, 100}, 100000, 256 << 20, budget}, pool, r);
                         counters.root = counters.elapsed(counters.start);
                         // 查询之间可展开大量节点。到时保留已发布批次，另列超时盘。
                         bool completed = true;

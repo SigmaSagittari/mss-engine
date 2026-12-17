@@ -500,9 +500,10 @@ struct Session::State {
         if (exact < 0) return true;
         thrp::BruteForce::Config &b = out.exact.emplace();
         const std::string mode = text(field(exact, "scoring"));
-        if (mode == "ThrP") b.scoring.mode = thrp::Scoring::Config::Mode::ThrP;
-        else if (mode == "Eff") b.scoring.mode = thrp::Scoring::Config::Mode::Eff;
+        if (mode == "ThrP") b.scoring.mode = thrp::Scoring::Config::Mode::ThrpGoal;
+        else if (mode == "Eff") b.scoring.mode = thrp::Scoring::Config::Mode::ExpScore;
         else if (mode == "Ceff") b.scoring.mode = thrp::Scoring::Config::Mode::Ceff;
+        else if (mode == "ZiniMatch") b.scoring.mode = thrp::Scoring::Config::Mode::ZiniMatch;
         else return false;
         return ratio(field(exact, "minThrP"), b.minThrP) && number(field(exact, "jointLimit"), b.jointLimit) &&
                count(field(exact, "jointMemoryBytes"), b.jointMemoryBytes) && count(field(exact, "queryLimit"), b.queryLimit);
@@ -664,6 +665,10 @@ struct Session::State {
         const char *names[] = {"None", "MoveProof", "BruteForce", "JavaSafeEff", "Network"};
         return names[(int)engine];
     }
+    const char *name(thrp::Scoring::Config::Mode mode) const {
+        const char *names[] = {"Eff", "Ceff", "ThrP", "ZiniMatch"};
+        return names[(int)mode];
+    }
     void writeWin(JsonWriter &out, const int *detail) const {
         const WinRate::Result &r = analysis.winResult;
         out.object();
@@ -761,6 +766,8 @@ struct Session::State {
         } else if (r.engine == Eff::Network) recommended = r.network->recommended;
         else if (r.engine == Eff::BruteForce) {
             const Result &b = *r.bruteForce;
+            out.key("scoring"); out.string(name(b.scoring.mode));
+            out.key("minThrPPercent"); out.number(100.0 * b.minThrP.numerator / b.minThrP.denominator);
             out.key("completion"); out.string(b.completion == Result::Completion::Partial ? "Partial" : "Finished");
             out.key("totalLayouts"); large(out, b.totalLayouts);
             out.key("eligibleLayouts"); large(out, b.eligibleLayouts);
@@ -1058,6 +1065,9 @@ struct Session::State {
                 if (thr.fallback() == ThrP::Config::Fallback::Network) Review().analyze(g, frame.move, thr, *model, r);
                 else Review().analyze(g, frame.move, thr, r);
                 rating(out, r);
+                if (r.engine == Eff::BruteForce) {
+                    out.key("scoring"); out.string(name(r.scoring.mode));
+                }
                 out.key("proved"); out.boolean(r.proved);
                 using Island = Review::EfficiencyResult::Island;
                 const Island &island = r.island;

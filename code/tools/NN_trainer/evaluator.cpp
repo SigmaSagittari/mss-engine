@@ -190,7 +190,7 @@ Evaluator::EvalReport Evaluator::evaluatePolicies(const Policy &first, const Pol
             if (game.won) {
                 const double efficiency = 100.0 * game.bv / game.paid;
                 score.exp = std::exp2(20.0 * (game.bv - game.paid) / game.paid);
-                score.ceff = thrp::Scoring().score({thrp::Scoring::Config::Mode::Ceff}, {16, 16, 40, game.bv}, game.paid, {0, 1});
+                score.ceff = thrp::Scoring().score({thrp::Scoring::Config::Mode::Ceff}, {16, 16, 40, game.bv}, game.paid);
                 ++stats.wins;
                 stats.atLeast150 += efficiency >= 150;
                 stats.atLeast160 += efficiency >= 160;
