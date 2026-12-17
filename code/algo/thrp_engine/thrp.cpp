@@ -111,6 +111,8 @@ bool ThrP::dispatch(Position::State &position, Position::Pool &positions, const 
             }
             result->engine = Engine::BruteForce;
             thrp::BruteForce::Result &out = result->bruteForce.emplace();
+            out.scoring = exact.scoring;
+            out.minThrP = exact.minThrP;
             out.completion = exact.completion;
             out.totalLayouts = exact.totalLayouts;
             out.eligibleLayouts = exact.eligibleLayouts;

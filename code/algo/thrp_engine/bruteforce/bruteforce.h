@@ -45,6 +45,8 @@ struct BruteForce {
             std::uint64_t lo, hi;
         };
 
+        Scoring::Config scoring;
+        Ratio minThrP;
         Completion completion;
         unsigned long long totalLayouts;    // 全部相容雷图数，作为评分分母。
         unsigned long long eligibleLayouts; // 达标的相容雷图数，收集完成后才发布。
@@ -56,12 +58,12 @@ struct BruteForce {
         int recommended; // moves 中的下标，无推荐时为 -1。
 
         Result()
-            : completion(Completion::Finished), totalLayouts(0), eligibleLayouts(0), rootDomCalls(0), queries(0), recommended(-1) {}
+            : scoring{}, completion(Completion::Finished), totalLayouts(0), eligibleLayouts(0), rootDomCalls(0), queries(0), recommended(-1) {}
     };
 
     // 独占已收集的雷图和续搜状态，开始新搜索或清池不影响已发布的快照。
     struct Pool {
-        Pool() : search(nullptr), totalLayouts(0), rootDomCalls(0) {}
+        Pool() : search(nullptr), scoring{}, totalLayouts(0), rootDomCalls(0) {}
         Pool(const Pool &) = delete;
         Pool &operator=(const Pool &) = delete;
         ~Pool();
@@ -72,7 +74,10 @@ struct BruteForce {
         friend struct BruteForce;
         struct Search;
         Search *search; // 池独占搜索存储，析构时释放。
-        unsigned long long totalLayouts, rootDomCalls; // 零达标时只保留根筛统计，供 advance 重发。
+        // 零达标时供 advance 重发评分规则和根筛统计。
+        Scoring::Config scoring;
+        Ratio minThrP;
+        unsigned long long totalLayouts, rootDomCalls;
     };
 
     // 合法数超过 jointLimit 时不接管。范围内优先联合筛选，零门槛计算全部相容雷图的 DOM。
@@ -127,7 +132,7 @@ struct BruteForce {
     void startMoves(Pool::Search &search, span<const Move> requested);
     bool initialize(Position::State &position, Position::Pool &positions, const Config &config, Pool &pool, Result &result);
     bool collect(Pool &pool, Position::State &position, Position::Pool &positions, const Config &config, Result &result);
-    void retain(Pool::Search &search, const Grid<char> &mines, int threeBV, int minimum);
+    void retain(Pool::Search &search, const Grid<char> &mines, int threeBV, int minimum, int budget);
     void reduce(Pool::Search &search);
     bool same(const Pool::Search &search, int cell, int digit);
     template <bool Cancellable>

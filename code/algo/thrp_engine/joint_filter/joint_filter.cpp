@@ -1253,6 +1253,9 @@ bool JointFilter::solve(Cancellation *task, const Graph &g, const Diagram &bv, D
     vector<Visit> &pending = storage.pending;
     Answers(&answers)[2] = storage.answers;
     const DiagramWeights weights{minThrP.denominator, minThrP.numerator};
+    // 实验选取 120% 作为性能分界。门槛较低时在根节点统一筛选，避免反复筛选共享子图；
+    // 门槛较高时在回溯途中提前剔除不达标的雷图，减少后续合并量。
+    const bool filterAtRoot = minThrP <= Ratio(120, 100);
     if (!output.reset(memoryLeft) || !project(g, true, geometry, memoryLeft)) return false;
     int v = 0;
     for (int i = 0; i < (int)g.steps.size; ++i) {
@@ -1477,8 +1480,8 @@ bool JointFilter::solve(Cancellation *task, const Graph &g, const Diagram &bv, D
                             const Workspace::Answer<Money> &answer = tails.answers[slot - 1];
                             Edge edge = answer.clicks;
                             long long remainingBalance = balance - weights.click * next[i].cost;
-                            // 正推只保留最大余额。由余额更小的前驱进入时，重新筛选衔接的雷图。
-                            if (remainingBalance < answer.visit.balance) {
+                            // 正推只保留最大余额。若不在根节点统一筛选，余额更小的前驱须重新筛选衔接的雷图。
+                            if (!filterAtRoot && remainingBalance < answer.visit.balance) {
                                 const Workspace::DecisionDiagram::Node &tail = output.nodes[edge.node];
                                 const Workspace::DecisionDiagram::Node &value = bv.nodes[target.bv];
                                 if (remainingBalance + weights.bv * value.maximum < weights.click * (edge.value + tail.minimum))
@@ -1556,6 +1559,8 @@ bool JointFilter::solve(Cancellation *task, const Graph &g, const Diagram &bv, D
         if (!heads.answers.size) return true;
     }
     output.root = answers[0].answers[0].clicks;
+    if (filterAtRoot)
+        return apply<true, Cancellable>(task, output, output.root, bv.root, bv, -weights.click * spent, weights, output.root, memoryLeft);
     return true;
 }
 

@@ -47,7 +47,7 @@ struct BruteForce::Fixed {
 struct BruteForce::Workspace {
     struct Layout {
         vectorPool<signed char>::vector digits; // 负值为雷，其余为邻雷数。
-        int threeBV, minimum, rank;
+        int threeBV, minimum, budget, rank;
         Ratio ratio;
         vectorPool<int>::vector conflicts;
     };
@@ -211,11 +211,13 @@ BruteForce::Pool::~Pool() { clear(); }
 void BruteForce::Pool::clear() {
     delete search;
     search = nullptr;
+    scoring = {};
+    minThrP = {};
     totalLayouts = rootDomCalls = 0;
 }
 bool BruteForce::Pool::searching() const { return search && search->running; }
 
-void BruteForce::retain(Pool::Search &s, const Grid<char> &mines, int bv, int minimum) {
+void BruteForce::retain(Pool::Search &s, const Grid<char> &mines, int bv, int minimum, int budget) {
     vectorPool<signed char>::vector digits = s.digits.push_back();
     digits.count = s.topology.cellCount();
     s.digits.data.resize(digits.offset + digits.count);
@@ -228,7 +230,7 @@ void BruteForce::retain(Pool::Search &s, const Grid<char> &mines, int bv, int mi
                 ++values[next];
         }
     s.order.push_back(s.layouts.size);
-    s.layouts.push_back({digits, bv, minimum, 0, minimum ? Ratio(bv, minimum) : Ratio(1, 0), {}});
+    s.layouts.push_back({digits, bv, minimum, budget, 0, minimum ? Ratio(bv, minimum) : Ratio(1, 0), {}});
 }
 
 bool BruteForce::collect(Pool &pool, Position::State &position, Position::Pool &positions, const Config &config, Result &result) {
@@ -236,6 +238,15 @@ bool BruteForce::collect(Pool &pool, Position::State &position, Position::Pool &
     const int rows = position.board.cells.rows(), cols = position.board.cells.cols();
     JointFilter::Result &filtered = getWorkspace().filtered;
     const Cancellation::Check check;
+    auto accept = [&](int bv, int minimum, int budget) {
+        if (config.scoring.mode == Scoring::Config::Mode::ZiniMatch) {
+            ++result.rootDomCalls;
+            if (Dom().minimum(mines, minimum) != minimum) return;
+            budget = minimum;
+        }
+        if (!pool.search) pool.search = new Pool::Search(position, config);
+        retain(*pool.search, mines, bv, minimum, budget);
+    };
     if (!config.jointMemoryBytes || !JointFilter().filter(position, positions, config.minThrP, config.jointMemoryBytes, filtered)) {
         if (!check.running()) return false;
         mines.resize(rows, cols, 0);
@@ -247,18 +258,15 @@ bool BruteForce::collect(Pool &pool, Position::State &position, Position::Pool &
             for (int i = 0; i < placed.size; ++i)
                 mines[0][placed[i]] = 1;
             const int bv = ThreeBV().threeBV(mines);
+            const int budget = Scoring().budget(bv, config.minThrP);
             ++result.rootDomCalls;
-            const int minimum = Dom().minimum(mines, position, Scoring().budget(bv, config.minThrP));
-            if (minimum >= 0) {
-                if (!pool.search) pool.search = new Pool::Search(position, config);
-                retain(*pool.search, mines, bv, minimum);
-            }
+            const int minimum = Dom().minimum(mines, position, budget);
+            if (minimum >= 0) accept(bv, minimum, budget);
             for (int i = 0; i < placed.size; ++i)
                 mines[0][placed[i]] = 0;
         });
     }
     if (!filtered.layouts.size) return true;
-    pool.search = new Pool::Search(position, config);
     mines.resize(rows, cols, 0);
     for (int i = 0; i < filtered.layouts.size; ++i) {
         if (!(i & 15) && !check.running()) {
@@ -269,7 +277,7 @@ bool BruteForce::collect(Pool &pool, Position::State &position, Position::Pool &
         const JointFilter::Result::Layout &layout = filtered.layouts[i];
         for (int cell : filtered.mines.span(layout.mines))
             mines[0][cell] = 1;
-        retain(*pool.search, mines, layout.threeBV, layout.clicks);
+        accept(layout.threeBV, layout.clicks, Scoring().budget(layout.threeBV, config.minThrP));
         for (int cell : filtered.mines.span(layout.mines))
             mines[0][cell] = 0;
     }
@@ -315,6 +323,8 @@ void BruteForce::startMoves(Pool::Search &s, span<const Move> requested) {
 bool BruteForce::initialize(Position::State &position, Position::Pool &positions, const Config &config, Pool &pool, Result &result) {
     pool.clear();
     result = Result{};
+    result.scoring = pool.scoring = config.scoring;
+    result.minThrP = pool.minThrP = config.minThrP;
     long double ways = std::round(Position().countWays(position, positions));
     assert_(config.minThrP.denominator > 0 && config.jointLimit >= 0, "暴力筛选门槛或上限无效");
     if (!ways) return true;
@@ -330,8 +340,7 @@ bool BruteForce::initialize(Position::State &position, Position::Pool &positions
         return true;
     }
     Pool::Search &s = *pool.search;
-    s.published.totalLayouts = result.totalLayouts;
-    s.published.rootDomCalls = result.rootDomCalls;
+    s.published = result;
     s.published.eligibleLayouts = s.layouts.size;
     std::sort(s.order.data, s.order.data + s.order.size, [&](int a, int b) {
         Ratio x = s.layouts[a].ratio, y = s.layouts[b].ratio;
@@ -339,13 +348,13 @@ bool BruteForce::initialize(Position::State &position, Position::Pool &positions
     });
     for (int i = 0; i < s.order.size; ++i)
         s.layouts[s.order[i]].rank = i;
-    if (config.scoring.mode != Scoring::Config::Mode::ThrP) {
+    if (!config.scoring.probability()) {
         long double maximum = 0;
         for (int i = 0; i < s.order.size; ++i) {
             const Workspace::Layout &layout = s.layouts[s.order[i]];
             if (!layout.minimum) continue;
             Scoring::Board board{s.topology.rows(), s.topology.cols(), s.state.board.totalMines, layout.threeBV};
-            maximum = Scoring().score(config.scoring, board, layout.minimum, config.minThrP);
+            maximum = Scoring().score(config.scoring, board, layout.minimum);
             break;
         }
         if (maximum > 0) {
@@ -876,19 +885,17 @@ void BruteForce::undo(Pool::Search &s) {
 
 void BruteForce::buildPlans(Pool::Search &s, int id) {
     const Workspace::Layout &layout = s.layouts[id];
-    int budget = Scoring().budget(layout.threeBV, s.config.minThrP);
     s.tables[layout.rank] = PlanTable().build(s.topology, s.digits.data.data + layout.digits.offset, s.rootHidden,
-                                              s.rootFlags, layout.minimum - s.rootPaid, budget - s.rootPaid, s.plans);
+                                              s.rootFlags, layout.minimum - s.rootPaid, layout.budget - s.rootPaid, s.plans);
 }
 
 BruteForce::Fixed BruteForce::score(Pool::Search &s, int id, int clicks) {
+    if (s.config.scoring.probability()) return clicks != 0;
     int bv = s.layouts[id].threeBV;
-    if (s.config.scoring.mode == Scoring::Config::Mode::ThrP)
-        return clicks && s.config.minThrP.reached(bv, clicks);
     unsigned long long key = ((unsigned long long)bv << 32) | clicks;
     if (const Fixed *value = s.rewards.find(key)) return *value;
     Scoring::Board board{s.topology.rows(), s.topology.cols(), s.state.board.totalMines, bv};
-    long double reward = Scoring().score(s.config.scoring, board, clicks, s.config.minThrP);
+    long double reward = Scoring().score(s.config.scoring, board, clicks);
     long double scaled = std::round(std::ldexp(reward, s.shift));
     Fixed value;
     value.hi = (std::uint64_t)std::ldexp(scaled, -64);
@@ -976,7 +983,7 @@ void BruteForce::group(Cancellation *task, Pool::Search &s) {
                 lower += exact ? extra : 1;
             }
         }
-        if (exact && !s.config.minThrP.reached(layout.threeBV, lower)) {
+        if (exact && layout.budget >= 0 && lower > layout.budget) {
             zero = false;
             continue;
         }
@@ -1020,7 +1027,7 @@ void BruteForce::group(Cancellation *task, Pool::Search &s) {
             }
         }
         if (!direct) undo(s);
-        if (!exact && !s.config.minThrP.reached(layout.threeBV, lower)) continue;
+        if (!exact && layout.budget >= 0 && lower > layout.budget) continue;
         if (lower != entry.minimum) entry.upper = score(s, entry.id, lower);
         entry.minimum = lower;
         upper += entry.upper;
@@ -1115,7 +1122,7 @@ bool BruteForce::tighten(Cancellation *task, Pool::Search &s, Grid<char> &mines,
     Workspace::Case &entry = s.cases.span(a.children)[a.pending];
     const Workspace::Layout &layout = s.layouts[entry.id];
     reveal(s, entry.id);
-    int paid = s.state.clicks(), budget = Scoring().budget(layout.threeBV, s.config.minThrP);
+    int paid = s.state.clicks(), budget = layout.budget;
     U128 key = identity(s, entry.id);
     Workspace::Distance *cached = s.distance.find(key);
     int minimum = -1;
@@ -1341,6 +1348,8 @@ void BruteForce::advance(unsigned long long queryBudget, Pool &pool, Result &res
 void BruteForce::advanceTo(unsigned long long queryBudget, int completed, Pool &pool, Result &result) {
     if (!pool.search) {
         result = Result{};
+        result.scoring = pool.scoring;
+        result.minThrP = pool.minThrP;
         result.totalLayouts = pool.totalLayouts;
         result.rootDomCalls = pool.rootDomCalls;
         return;

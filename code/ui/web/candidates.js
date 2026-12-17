@@ -1,10 +1,10 @@
 import {byId, textElement, updateText} from "./view.js";
 import {tr} from "./i18n.js";
 import {cellCoordinate, neighbors, drawViewport} from "./board.js";
-import {formatPercent, formatWeightedScore, distribution} from "./results.js";
+import {formatPercent, formatWeightedScore, isProbabilityScore, distribution} from "./results.js";
 
 const rows = byId("candidate-rows");
-let chosen, hovered, filter, entries = [], board, result;
+let chosen, hovered, filter, entries = [], board, result, win;
 
 export function moveLabel(move, state) {
     const cell = cellCoordinate(move.cell, state);
@@ -21,10 +21,10 @@ function normalize(m, index) {
     const value = m.score ?? m.value ?? m.safety ?? (m.wins != null ? m.wins / result.layouts : null);
     let title = "—", text = "", detail = "";
     if (value != null) {
-        if (result.win) {
+        if (win || isProbabilityScore(result.scoring)) {
             title = formatPercent(value);
             text = (value * 100).toFixed(1) + "%";
-            detail = m.depth != null ? tr("moveDepth",m.depth) : result.engine === "BruteForce" ? tr("exact") : "";
+            if (win) detail = m.depth != null ? tr("moveDepth",m.depth) : result.engine === "BruteForce" ? tr("exact") : "";
         } else if (result.engine === "Network") {
             title = value.toFixed(5);
             text = value.toFixed(1);
@@ -52,7 +52,7 @@ function paintPreview() {
     const details = byId("thrp-result-details");
     if (item?.raw.distribution) {
         details.hidden = false;
-        distribution(result,item.raw,result.minimum);
+        distribution(result,item.raw);
     } else if (!result?.searching || !item) details.hidden = true;
     drawViewport(true);
 }
@@ -61,7 +61,7 @@ function list() {
     const visible = filter == null ? entries : entries.filter(e => e.move.cell === filter ||
         e.preview.addFlags.includes(filter) || e.preview.removeFlags.includes(filter));
     byId("candidate-list").hidden = !visible.length;
-    rows.classList.toggle("winrate",!!result?.win);
+    rows.classList.toggle("winrate",!!result && win);
     const heading = rows.firstElementChild.firstElementChild;
     updateText(heading,tr(result?.engine === "LowRisk" ? "safeChance" : result?.engine === "Network" ? "networkScore" : "score"));
     // 一批候选只读取一次选区，避免逐行更新时反复触发布局。
@@ -81,7 +81,7 @@ function list() {
         button.setAttribute("aria-pressed",String(chosen === item.key));
         write(button.children[0],item.title);
         write(button.children[1],item.key);
-        button.children[2].hidden = !result.win;
+        button.children[2].hidden = !win;
         write(button.children[2],item.detail);
     });
     while (rows.children.length > visible.length+1) rows.lastChild.remove();
@@ -94,7 +94,8 @@ export function filterAt(cell) {
     paintPreview();
 }
 export function resetSelection() { chosen = hovered = filter = null; }
-export function candidates(state, data) {
+export function candidates(state, data, winRate) {
+    win = winRate;
     board = state;
     result = data;
     entries = data ? data.moves.map(normalize).sort((a,b) => b.value - a.value) : [];

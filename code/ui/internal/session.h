@@ -79,7 +79,7 @@ struct Session {
     //   省略 requested 时取 G 格（胜率仅取未揭格），无 G 或显式 [] 时自动选招。指定 ThrP 格同时匹配单开格和双击中心。
     //   WinConfig = {exact?:{layoutLimit,threads,rootMode,cacheMemoryLimit},
     //     anytime?:{rootWidth,secondWidth,deeperWidth,templatePrefix,risk?:{coarsePrefix,eventLimit},recommendationBudget?}}。
-    //   ThrConfig = {exact?:{scoring:ThrP|Eff|Ceff,minThrP:Ratio,jointLimit,jointMemoryBytes,queryLimit},
+    //   ThrConfig = {exact?:{scoring:ThrP|Eff|Ceff|ZiniMatch,minThrP:Ratio,jointLimit,jointMemoryBytes,queryLimit},
     //     fallback:None|JavaSafeEff|Network,winRate?:WinConfig}，JavaSafeEff 使用 winRate，Network 使用会话模型。
     //   两种搜索输出均含 {engine,searching,moves,recommended}，recommended 为 moves 下标数组，无推荐为 []。
     //   WinResult.engine = None|Safe|LowRisk|Anytime|BruteForce，moves 每项含 cell；LowRisk 附 safety，
@@ -87,7 +87,7 @@ struct Session {
     //   history:[{depth,value}] 和顶层 completion,reason,nodes,completedDepth。
     //   ThrResult.engine = None|MoveProof|BruteForce|JavaSafeEff|Network，moves 每项含 move:Move。
     //   MoveProof 返回顶层 kind，JavaSafeEff 返回顶层 source，Network 每招附 score,safe。
-    //   BruteForce 顶层含 completion,totalLayouts,eligibleLayouts,queries,rootDomCalls，每招附
+    //   BruteForce 顶层含 scoring,minThrPPercent,completion,totalLayouts,eligibleLayouts,queries,rootDomCalls，每招附
     //   score,completed,won,reachedUpperBound,distribution:[{ratio:Ratio,won,discarded,unsearched}]，
     //   won 数组下标为额外击数，零击比值为 1/0。零达标与尚无完整批次通过 eligibleLayouts 和 completion 区分。
     //
@@ -101,6 +101,7 @@ struct Session {
     //   旧回放 legacy:true 可包含 playUntilNoSafe 和 idle，返回 ends 对应每个原始决策结束后的帧下标。
     //   reviewer/load Replay | {fragment} -> {length,rows,cols,mines,efficiencySupported}，length 为决策手数。reviewer/frame {index} -> {board:Board,clicks,move?}，
     // 0..length 为决策前帧，length 为末帧，浏览独立于评分进度。reviewer/next {mode:Efficiency|WinRate,config}
+    //   效率复盘的 BruteForce 结果另含 scoring，取值与 ThrConfig.exact.scoring 一致。
     //   -> {done,first,decision,board,clicks,endClicks,move,grade,loss?,candidates:[{move,score?}],engine}，结束时仅 {done:true}。
     //   config 分别为 ThrConfig 或 WinConfig。效率从末手向前评分，胜率从首手向后评分。每次处理一手，取消后重试同一手。
     //   效率仅支持初中级。正分对零分时 loss 为字符串 "∞"。效率附 proved,island:{kind,before?,spent?,after?}，胜率附 hasSafe,playedSafe。

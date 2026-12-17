@@ -92,11 +92,10 @@ int Scoring::budget(int threeBV, Ratio minThrP) const {
     return (int)std::min<long long>(limit, (std::numeric_limits<int>::max)());
 }
 
-long double Scoring::score(const Config &config, const Board &board, int clicks, Ratio minThrP) const {
-    assert_(minThrP.denominator > 0, "门槛须有限");
-    if (clicks == 0 || !minThrP.reached(board.threeBV, clicks)) return 0;
-    if (config.mode == Config::Mode::ThrP) return 1;
-    if (config.mode == Config::Mode::Eff) {
+long double Scoring::score(const Config &config, const Board &board, int clicks) const {
+    if (!clicks) return 0;
+    if (config.probability()) return 1;
+    if (config.mode == Config::Mode::ExpScore) {
         const int delta = board.threeBV - clicks;
         const int divisor = std::gcd(delta, clicks);
         return std::exp2(20.0L * (delta / divisor) / (clicks / divisor));

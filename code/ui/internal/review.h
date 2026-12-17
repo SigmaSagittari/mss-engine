@@ -48,14 +48,15 @@ struct Review {
 
         ThrP::Result::Engine engine; // MoveProof、BruteForce、JavaSafeEff 或 Network，未调用引擎时为 None。
         Grade grade; // 首手 clicks() == 0 且全盘隐藏时直接判 Opening。
+        thrp::Scoring::Config scoring; // 仅 BruteForce 使用。
         bool proved; // 玩家该手是否已证优。
         Island island;
-        // Eff、Ceff 使用 log2 分差，网络使用输出分差，ThrP 使用达标概率差。孤岛击数损失单独见 island。
+        // Eff、Ceff 使用 log2 分差，网络使用输出分差，ThrP 和 ZiniMatch 使用达标概率差。孤岛击数损失单独见 island。
         bool hasLoss;
         double loss; // 仅 hasLoss 时读取。
         vector<Candidate> candidates;
 
-        EfficiencyResult() : engine(ThrP::Result::Engine::None), grade(Grade::Unknown), proved(false), hasLoss(false), loss(0) {}
+        EfficiencyResult() : engine(ThrP::Result::Engine::None), grade(Grade::Unknown), scoring{}, proved(false), hasLoss(false), loss(0) {}
     };
 
     struct WinRateResult {
