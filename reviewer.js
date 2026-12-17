@@ -2,6 +2,7 @@ import {byId,textElement} from "./view.js";
 import {request,interrupt} from "./api.js";
 import {tr} from "./i18n.js";
 import {isBeginner,thrConfig,winConfig} from "./config.js";
+import {isProbabilityScore} from "./results.js";
 import {isEfficiency} from "./settings.js";
 import {candidates,moveLabel,resetSelection} from "./candidates.js";
 import {bookmark,parseReplay} from "./replay_import.js";
@@ -73,7 +74,7 @@ export function initReviewer(host) {
         if (item) {
             lines.push(item.engine);
             if (item.proved) lines.push(tr("reviewProved"));
-            if (item.loss != null) lines.push(tr("loss")+" "+(item.loss === "∞" ? item.loss : item.hasSafe != null ?
+            if (item.loss != null) lines.push(tr("loss")+" "+(item.loss === "∞" ? item.loss : item.hasSafe != null || isProbabilityScore(item.scoring) ?
                 (item.loss*100).toFixed(3)+"%" : Number(item.loss.toPrecision(5))));
             if (item.hasSafe && !item.playedSafe) lines.push(tr("unsafe"));
             const island = item.island;
@@ -91,7 +92,7 @@ export function initReviewer(host) {
         }
         get("prev").disabled = !index;
         get("next").disabled = index === game.length;
-        candidates(frame,item && {moves:item.candidates,engine:item.engine,win:item.hasSafe!=null,recommended:[0]});
+        candidates(frame,item && {moves:item.candidates,engine:item.engine,scoring:item.scoring,recommended:[0]},item?.hasSafe != null);
         legend();
     }
     async function go(i) {

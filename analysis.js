@@ -41,7 +41,7 @@ export function initAnalysis(host) {
         button.disabled = !active || !!(editing && check);
         button.textContent = tr(job ? "pauseSearch" : current?.more ? "resumeSearch" : "startAnalysis");
         byId("analysis-summary").hidden = !result;
-        byId("thrp-result").hidden = !result || result.win;
+        byId("thrp-result").hidden = !result || current.path === "winrate";
         byId("thrp-calculate-details").hidden = result?.engine !== "MoveProof";
         const message = byId("analysis-message");
         message.textContent = editing && check ? tr(conflicts[check]) : result?.eligibleLayouts != null && !Number(result.eligibleLayouts) ?
@@ -57,7 +57,7 @@ export function initAnalysis(host) {
             updateText(byId("search-depth"),completedDepth != null ? tr("completedDepth",completedDepth) :
                 totalLayouts != null ? tr("eligibleLayouts",eligibleLayouts,totalLayouts) : "");
         }
-        candidates(board,result);
+        candidates(board,result,current?.path === "winrate");
         renderDetail(board,editing ? detail : null,tasks.winrate?.result);
     }
 
@@ -81,7 +81,7 @@ export function initAnalysis(host) {
             const publish = (data, sampled = performance.now()) => {
                 if (tasks[task.path] !== task) return;
                 task.ms = elapsed + sampled-start;
-                task.result = {...data,win,minimum:task.input.config.exact?.minThrP?.numerator};
+                task.result = data;
                 draw(host.current());
             };
             const next = task.result ? await request("analysis/"+task.path+"/advance",

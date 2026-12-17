@@ -65,7 +65,13 @@ function fitThrPLabels() {
 
 window.addEventListener("resize", fitThrPLabels);
 
-export function distribution(result, entry, minimum) {
+export function isProbabilityScore(scoring) {
+    return scoring === "ThrP" || scoring === "ZiniMatch";
+}
+
+export function distribution(result, entry) {
+    const minimum = result.minThrPPercent;
+    const match = result.scoring === "ZiniMatch";
     const buckets = entry.distribution.map(({ratio,won,discarded,unsearched}) =>
         [ratio.numerator,ratio.denominator,won,discarded,unsearched]);
     const {completed:completedLayouts, won:wins} = entry;
@@ -78,8 +84,8 @@ export function distribution(result, entry, minimum) {
     completed.parentElement.hidden = allLayoutsSearched;
     byId("thrp-unsearched-legend").hidden = allLayoutsSearched;
     const figure = byId("thrp-distribution");
-    setLocalizedText(figure.querySelector("figcaption"), minimum ? "thrpDistribution" : "thrpAllDistribution", minimum);
-    const discardedLabel = minimum ? "thrpDiscarded" : "thrpLost";
+    setLocalizedText(figure.querySelector("figcaption"), match ? "thrpMatchDistribution" : minimum ? "thrpDistribution" : "thrpAllDistribution", minimum);
+    const discardedLabel = minimum || match ? "thrpDiscarded" : "thrpLost";
     setLocalizedText(document.querySelector(".thrp-discarded[data-i18n]"), discardedLabel);
     const maxExtra = Math.max(0, ...buckets.map(([, , wins]) => wins.length - 1));
     byId("thrp-extra-legend").hidden = maxExtra === 0;

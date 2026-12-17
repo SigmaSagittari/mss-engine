@@ -15,7 +15,6 @@ const endgameMaxThreads = byId("endgame-max-threads");
 const storagePrefix = "mss:0.18:";
 const environmentKey = storagePrefix + "environment";
 
-byId("open-settings").addEventListener("click", () => settingsDialog.showModal());
 const language = byId("language");
 let settingsBackdropPointer = null;
 for (const type of ["pointerdown", "pointerup"]) settingsDialog.addEventListener(type, event => {
@@ -71,11 +70,34 @@ function selectEnvironment(name) {
 function updateSettings() {
     updateThrPStrategy();
     updatePolicySettings();
-    byId("thrp-goal-eff-hint").hidden = byId("thrp-score-table").value !== "ThrP";
     applyLanguage(language.value);
 }
 
 export async function initSettings(info, refresh) {
+    const score = byId("thrp-score-table");
+    const hint = byId("thrp-score-description");
+    const ceffHelp = byId("thrp-ceff-help");
+    const beginner = byId("thrp-min-percent");
+    const cus = byId("thrp-cus-min-percent");
+    const target = byId("thrp-target-percent");
+    function updateScoreHint() {
+        const unified = score.value === "ThrP";
+        target.closest("label").hidden = !unified;
+        beginner.closest("label").hidden = cus.closest("label").hidden = unified;
+        ceffHelp.hidden = score.value !== "Ceff";
+        if (score.value === "Eff") return setLocalizedText(hint, "thrpExpTip");
+        if (score.value === "Ceff") return setLocalizedText(hint, "thrpCeffTip");
+        if (score.value === "ZiniMatch") return setLocalizedText(hint, "thrpMatchTip");
+        const n = target.valueAsNumber;
+        if (target.validity.valid && Number.isFinite(n))
+            setLocalizedText(hint, "thrpTargetTip", n);
+    }
+    byId("open-settings").addEventListener("click", () => {
+        updateScoreHint();
+        settingsDialog.showModal();
+    });
+    target.addEventListener("input", updateScoreHint);
+    score.addEventListener("change", updateScoreHint);
     byId("build-time").textContent = info.buildTime;
     shapeAlgo.value = info.shapeAlgo;
     templatePrefix.max = info.templateCount;
@@ -96,6 +118,7 @@ export async function initSettings(info, refresh) {
         input.addEventListener("change", async () => {
             if (!input.checkValidity() || input.value === "") {
                 input[property] = localStorage.getItem(key()) ?? initial;
+                if (input === target) updateScoreHint();
                 return;
             }
             localStorage.setItem(key(), input[property]);
