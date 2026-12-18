@@ -50,7 +50,7 @@ struct JointFilter {
                Ratio minThrP, std::uint64_t &memoryLeft);
     template <class Diagram, class Edge>
     bool choice(Diagram &diagram, int variable, Edge safe, Edge mine, Edge &result, std::uint64_t &memoryLeft);
-    template <bool filter, bool Cancellable, class Diagram, class Edge, class Weights>
+    template <bool filtering, bool Cancellable, class Diagram, class Edge, class Weights>
     bool apply(Cancellation *task, Diagram &diagram, Edge a, Edge b, const Diagram &other, long long balance, Weights weights, Edge &answer,
                std::uint64_t &memoryLeft);
     template <class Graph, class Frontier>

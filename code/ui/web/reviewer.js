@@ -113,7 +113,7 @@ export function initReviewer(host) {
     }
     async function score(id) {
         const efficiency = isEfficiency();
-        const input = {mode:efficiency ? "Efficiency" : "WinRate",config:efficiency ? thrConfig(game,host.info) : winConfig()};
+        const input = {mode:efficiency ? "Efficiency" : "WinRate",config:efficiency ? thrConfig(game) : winConfig()};
         while (!paused && host.mode === "review" && id === epoch && counts.Pending > 0) {
             const i = efficiency ? counts.Pending - 1 : game.length - counts.Pending;
             const item = await request("reviewer/next",input);

@@ -25,7 +25,7 @@ struct Review {
 
     enum class Grade { Opening, Great, Best, Good, Inaccurate, Mistake, Blunder, Unknown };
 
-    enum class Difficulty { Beginner, Intermediate, Unsupported };
+    enum class Difficulty { Beginner, Intermediate, Expert, Unsupported };
     Difficulty difficulty(int rows, int cols, int mines) const;
 
     struct Candidate {

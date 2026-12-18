@@ -78,6 +78,9 @@ struct ThrP {
         start(position, positions, config, model, requested, search, result);
         return !task.cancelled();
     }
+    // 效率复盘自动分析，网络评分额外保留通过存活校验的玩家实招。
+    void start(Position::State &position, Position::Pool &positions, const Config &config, const thrp::Move &played,
+               const thrp::Network::Model &model, thrp::BruteForce::Pool &search, Result &result);
     // 仅在 result.engine == Result::Engine::BruteForce 且 search.searching() 时按本批新增查询额度推进，覆写 result。
     void advance(unsigned long long queryBudget, thrp::BruteForce::Pool &search, Result &result);
     template <class KeepRunning>
@@ -100,7 +103,7 @@ struct ThrP {
     Workspace &getWorkspace();
     bool dispatch(Position::State &position, Position::Pool &positions, const Config &config, const thrp::Network::Model *model,
                   const vector<int> &requested, thrp::BruteForce::Pool *search, thrp::Network::Decision &decision,
-                  thrp::Move *move, Result *result);
+                  thrp::Move *move, Result *result, const thrp::Move *played = nullptr);
 };
 
 } // 命名空间 mss

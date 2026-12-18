@@ -80,7 +80,8 @@ struct Session {
     //   WinConfig = {exact?:{layoutLimit,threads,rootMode,cacheMemoryLimit},
     //     anytime?:{rootWidth,secondWidth,deeperWidth,templatePrefix,risk?:{coarsePrefix,eventLimit},recommendationBudget?}}。
     //   ThrConfig = {exact?:{scoring:ThrP|Eff|Ceff|ZiniMatch,minThrP:Ratio,jointLimit,jointMemoryBytes,queryLimit},
-    //     fallback:None|JavaSafeEff|Network,winRate?:WinConfig}，JavaSafeEff 使用 winRate，Network 使用会话模型。
+    //     fallback:None|JavaSafeEff|Network|PreferNetwork,winRate?:WinConfig}，JavaSafeEff 使用 winRate。
+    //   Network 要求会话模型支持当前盘面，PreferNetwork 在模型缺失或尺寸不支持时使用 JavaSafeEff。
     //   两种搜索输出均含 {engine,searching,moves,recommended}，recommended 为 moves 下标数组，无推荐为 []。
     //   WinResult.engine = None|Safe|LowRisk|Anytime|BruteForce，moves 每项含 cell；LowRisk 附 safety，
     //   BruteForce 附 wins 和顶层 layouts,nodes；Anytime 附 value,depth,outcomes:[{digit,value}],
@@ -104,7 +105,7 @@ struct Session {
     //   效率复盘的 BruteForce 结果另含 scoring，取值与 ThrConfig.exact.scoring 一致。
     //   -> {done,first,decision,board,clicks,endClicks,move,grade,loss?,candidates:[{move,score?}],engine}，结束时仅 {done:true}。
     //   config 分别为 ThrConfig 或 WinConfig。效率从末手向前评分，胜率从首手向后评分。每次处理一手，取消后重试同一手。
-    //   效率仅支持初中级。正分对零分时 loss 为字符串 "∞"。效率附 proved,island:{kind,before?,spent?,after?}，胜率附 hasSafe,playedSafe。
+    //   效率仅支持初、中、高级。正分对零分时 loss 为字符串 "∞"。效率附 proved,island:{kind,before?,spent?,after?}，胜率附 hasSafe,playedSafe。
     //   reviewer/analysis {index} -> Board，复制当前帧决策前的可见局面、实旗和 opens。
     //
     // 分享与模型

@@ -58,6 +58,11 @@ void ThrP::start(Position::State &position, Position::Pool &positions, const Con
     dispatch(position, positions, config, &model, requested, &search, getWorkspace().decision, nullptr, &result);
 }
 
+void ThrP::start(Position::State &position, Position::Pool &positions, const Config &config, const thrp::Move &played,
+                     const thrp::Network::Model &model, thrp::BruteForce::Pool &search, Result &result) {
+    dispatch(position, positions, config, &model, getWorkspace().empty, &search, getWorkspace().decision, nullptr, &result, &played);
+}
+
 bool ThrP::prepare(Position::State &position, Position::Pool &positions, const Config &config, thrp::Network::Decision &decision,
                    Result &result) {
     decision.moves.clear();
@@ -69,7 +74,7 @@ bool ThrP::prepare(Position::State &position, Position::Pool &positions, const C
 // recommend 返回有无推荐，prepare 返回是否需要外部推理，start 通过 result 发布。
 bool ThrP::dispatch(Position::State &position, Position::Pool &positions, const Config &config, const thrp::Network::Model *model,
                     const vector<int> &requested, thrp::BruteForce::Pool *search, thrp::Network::Decision &decision,
-                    thrp::Move *move, Result *result) {
+                    thrp::Move *move, Result *result, const thrp::Move *played) {
     using Engine = Result::Engine;
     using Fallback = Config::Fallback;
     using Proof = thrp::MoveProof;
@@ -149,14 +154,15 @@ bool ThrP::dispatch(Position::State &position, Position::Pool &positions, const 
     }
     thrp::Network network;
     thrp::Move unique;
-    const int count = network.prepare(position, positions, probability, *config.network, unique, decision);
-    if (!count) return false;
-    if (count == 1) {
+    const int surviving = network.prepare(position, positions, probability, *config.network, unique, decision, played);
+    if (!surviving) return false;
+    if (surviving == 1) {
         if (requested.size && !targets.test(unique.cell)) return false;
         return publish({Proof::Result::Kind::UniqueCandidate, unique});
     }
     if (!move && !search) return true;
     vector<float> &scores = getWorkspace().scores;
+    const int count = decision.moves.size;
     network.infer(*model, decision, scores);
     if (move) {
         *move = network.finish(decision, {scores.data, count});

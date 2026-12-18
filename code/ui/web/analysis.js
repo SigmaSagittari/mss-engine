@@ -120,7 +120,7 @@ export function initAnalysis(host) {
         }
         const board = host.current();
         const win = path === "winrate";
-        const config = win ? winConfig() : thrConfig(board,host.info);
+        const config = win ? winConfig() : thrConfig(board);
         const limit = win ? byId("policy-node-budget").valueAsNumber : config.exact.queryLimit || Infinity;
         const task = {path,input:{config},left:limit < 0 ? Infinity : limit,ms:0};
         if (proof) task.input.requested = [proof.cell];
