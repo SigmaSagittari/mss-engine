@@ -134,6 +134,13 @@ const messages = {
     zntAverage: ["频率与筛选张数", "Frequency and screening", "Tần suất và số bàn cần lọc"],
     zntHeatmap: ["热力图", "Heatmap", "Bản đồ nhiệt"],
     zntOneIn: ["达到下限（1 in N）", "At or above (1 in N)", "Đạt ngưỡng (1 in N)"],
+    zntExhaustive: [
+        n => "全枚举 · " + numberText(n) + " 种排布",
+        n => "Full enumeration · " + numberText(n) + " layouts",
+        n => "Liệt kê toàn bộ · " + numberText(n) + " cách bố trí",
+    ],
+    zntLayoutCount: ["本档盘面数", "Layouts in band", "Số bàn trong khoảng"],
+    zntExhaustiveScale: ["全枚举 · 盘面数（对数色阶）", "Full enumeration · Boards (log scale)", "Liệt kê toàn bộ · Số bàn (thang log)"],
     zntBothHits: ["自然命中/分裂命中", "Natural / split hits", "Tự nhiên / phân nhánh"],
     zntOddsInterval: ["达到下限（1 in N · 95% 区间）","At or above (1 in N · 95% CI)","Đạt ngưỡng (1 trong N · 95%)"],
     zntEstimateNote: ["相对标准误 < 5% 时仅显示估计值", "Intervals hidden for RSE < 5%.", "Ẩn khoảng khi RSE < 5%."],

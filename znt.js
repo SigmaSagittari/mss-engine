@@ -38,24 +38,26 @@ function zntBandKey(percent, { bandStart, tailStart }) {
     return percent >= bandStart ? Math.min(tailStart, Math.floor(percent)) : Math.round(percent * 10000) / 10000;
 }
 
-function buildZntTableData({ natural, estimates, tailStart = Infinity }) {
+function sampleBandStart(natural, target) {
     const counts = [];
-    let total = 0;
     for (const [clicks, bv, count] of natural) {
         const bin = Math.floor(100 * bv / clicks);
         counts[bin] = (counts[bin] ?? 0) + count;
-        total += count;
     }
     // 选累计命中率最接近基准的整数门槛，连续空档取较低门槛。
-    const target = total * zntBandRate;
-    let bandStart = counts.length - 1, distance = Infinity, cumulative = 0;
-    for (let bin = bandStart; bin >= 0; --bin) {
+    let distance = Infinity, cumulative = 0;
+    for (let bin = counts.length - 1; bin >= 0; --bin) {
         cumulative += counts[bin] ?? 0;
         const delta = Math.abs(cumulative - target);
-        if (delta > distance) break;
+        if (delta > distance) return bin + 1;
         distance = delta;
-        bandStart = bin;
     }
+    return 0;
+}
+
+function buildZntTableData({ natural, estimates, exhaustive = false, tailStart = Infinity }) {
+    const total = natural.reduce((sum, [, , count]) => sum + count, 0);
+    const bandStart = exhaustive ? Infinity : sampleBandStart(natural, total * zntBandRate);
 
     const bands = new Map();
     let splitTotal = 0;
@@ -77,6 +79,7 @@ function buildZntTableData({ natural, estimates, tailStart = Infinity }) {
         if (row.tail !== undefined) continue;
         row.tail = atOrAbove / total;
         row.bin = row.count / total;
+        if (exhaustive) continue;
         // 自然样本每盘独立，累计和本档命中均按二项分布估算相对标准误。
         row.tailRse = Math.sqrt((1 - row.tail) / atOrAbove);
         row.binRse = Math.sqrt((1 - row.bin) / row.count);
@@ -86,6 +89,7 @@ function buildZntTableData({ natural, estimates, tailStart = Infinity }) {
 
 function fillZntTable() {
     const level = zntDifficulty.value;
+    const { exhaustive } = zntDistributions[level];
     const threshold = zntGameThreshold?.level === level ? zntGameThreshold.value : undefined;
     const distribution = zntTableData[level] ??= buildZntTableData(zntDistributions[level]);
     let rows = distribution.rows;
@@ -143,14 +147,17 @@ function fillZntTable() {
             frequency.append(power, "%");
         } else frequency.textContent = percentages.format(bin);
         showError(frequency, binRse);
-        row.insertCell().textContent = counts.format(count) + " / " + counts.format(hits);
+        row.insertCell().textContent = exhaustive ? counts.format(count) : counts.format(count) + " / " + counts.format(hits);
         if (isThreshold) row.setAttribute("aria-current", "true");
         (grouped ? bandBody : body).append(row);
     }
     bandTable.hidden = !bandBody.childElementCount;
     bandTable.tBodies[0].replaceChildren(bandBody);
     zntFrequency.replaceChildren(body);
-    setLocalizedText(document.getElementById("znt-sample-size"), "zntSampleSize", distribution.total, distribution.splitTotal);
+    const size = document.getElementById("znt-sample-size");
+    size.nextElementSibling.hidden = !!exhaustive;
+    setLocalizedText(size, exhaustive ? "zntExhaustive" : "zntSampleSize", distribution.total, distribution.splitTotal);
+    setLocalizedText(zntFrequency.closest("table").tHead.rows[0].cells[3], exhaustive ? "zntLayoutCount" : "zntBothHits");
 
     const scroll = zntFrequency.closest(".znt-table-scroll");
     scroll.scrollTop = 0;
@@ -301,7 +308,9 @@ function drawZntHeatmap() {
     ctx.rotate(-Math.PI / 2);
     ctx.textAlign = "center";
     ctx.fillText("3BV", 0, 0);
-    setLocalizedText(document.getElementById("znt-count-scale"), data.split ? "zntWeightedScale" : "zntLogCount");
+    const scale = zntDistributions[zntDifficulty.value].exhaustive ? "zntExhaustiveScale" :
+        data.split ? "zntWeightedScale" : "zntLogCount";
+    setLocalizedText(document.getElementById("znt-count-scale"), scale);
     document.getElementById("znt-min-count").textContent = data.minCount < 1 ? data.minCount.toExponential(2) : "1";
     document.getElementById("znt-max-count").textContent = numberText(maxCount);
     zntZoomOut.disabled = zntView.zoom === 1;
@@ -373,7 +382,9 @@ function showZntCell(event) {
 }
 
 function updateZntPage() {
-    zntSplit.disabled = !zntDistributions[zntDifficulty.value].weighted.length;
+    const { exhaustive, weighted } = zntDistributions[zntDifficulty.value];
+    zntSplit.closest("label").hidden = !!exhaustive;
+    zntSplit.disabled = !weighted.length;
     if (zntSplit.disabled) zntSplit.checked = false;
     if (!zntHeatmap.hidden) {
         drawZntHeatmap();
