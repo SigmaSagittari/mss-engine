@@ -571,13 +571,16 @@ void Dom::greedy(Graph &graph, int *start, int count, int window, bool reverse, 
         const int c = start[pick];
         std::copy_backward(start + i, start + pick, start + pick + 1);
         start[i] = c;
-        const Workspace::Chord &chord = chords[c];
+        Workspace::Chord &chord = chords[c];
         for (int j = 0; j < chord.size; ++j) {
             Workspace::Item &item = items[chord.items[j]];
             if (item.kind != Workspace::Kind::Anchor) update(item.left, item.count, members.data + item.offset, -1);
         }
-        for (int j = -1; j < chord.degree; ++j) {
-            const int d = j < 0 ? c : chord.edges[j];
+        // 已处理的中心不再计入相邻候选的剩余度数。
+        update(chord.left, chord.degree + 1, chord.edges, c);
+        for (int j = 0; j < chord.degree; ++j) {
+            const int d = chord.edges[j];
+            --score[d];
             Workspace::Chord &near = chords[d];
             update(near.left, near.degree + 1, near.edges, d);
         }
@@ -671,54 +674,53 @@ int Dom::component(Stop *task, Graph &graph, Search &search, const Component &pa
     vector<Workspace::Masks> &masks = step.masks;
     vector<unsigned long long> &merged = step.merged;
     vector<int> &buckets = step.buckets;
-    // 允许用 a 替换 b 时，先扣除 b 能靠未覆盖数字和已付旗追回的最大差额。
-    auto dominates = []<class Width>(const Workspace::Layer &layer, const Workspace::Entry &a, const Workspace::Entry &b, Width width) {
-        const unsigned long long *x = layer.data.data + a.offset, *y = layer.data.data + b.offset;
-        int gap = b.cost - a.cost;
-        for (int w = 0; w < width; ++w) {
-            if (x[width + w] != y[width + w]) return false;
-            const unsigned long long missing = y[w] & ~x[w];
-            if (!gap && missing) return false;
-            gap -= CountBits()(missing);
-            if (gap < 0) return false;
-        }
+    // 可达集合相同时，右侧每组至少与左侧一组相交，合并损失至少为右侧多出的组数。
+    // 调用前已扣除掩码差额并检查组数差。
+    auto dominates = []<class Width>(const unsigned long long *x, const unsigned long long *y,
+                                      int groupsA, int groupsB, int gap, Width width) {
+        if (groupsA <= 1 || groupsB <= 1) return true;
         const unsigned long long *left = x + 2 * width, *right = y + 2 * width;
-        if (a.groups == b.groups && (a.groups <= 1 || !std::memcmp(left, right, a.groups * width * sizeof(unsigned long long))))
-            return true;
+        if (groupsA == groupsB && !std::memcmp(left, right, groupsA * width * sizeof(unsigned long long))) return true;
         // 拆分 b 的组不会减少以后能获得的合并次数。反过来，a 的一个组
         // 同时承接 b 的 k 个组时，最多损失 k-1 次合并。
-        if (b.groups > 1)
-            for (int i = 0; i < a.groups; ++i) {
-                bool seen = false;
-                for (int j = 0; j < b.groups; ++j) {
-                    unsigned long long overlap = 0;
-                    for (int w = 0; w < width; ++w)
-                        overlap |= left[i * width + w] & right[j * width + w];
-                    if (!overlap) continue;
-                    if (seen && --gap < 0) return false;
-                    seen = true;
-                }
+        for (int i = 0; i < groupsA; ++i) {
+            int contacts = 0;
+            for (int j = 0; j < groupsB; ++j) {
+                unsigned long long overlap = 0;
+                for (int w = 0; w < width; ++w)
+                    overlap |= left[i * width + w] & right[j * width + w];
+                contacts += overlap != 0;
             }
+            gap -= std::max(0, contacts - 1);
+            if (gap < 0) return false;
+        }
         return true;
     };
 
     auto insert = [&]<class Width>(Workspace::Layer &layer, Workspace::Entry entry, Width width) {
         unsigned long long *data = layer.data.data + entry.offset;
         unsigned long long key = 0;
-        for (int w = 0; w < width; ++w) {
-            unsigned long long reach = 0;
-            for (int i = 0; i < entry.groups; ++i)
-                reach |= data[(2 + i) * width + w];
-            data[width + w] = reach;
-            key ^= std::rotl(reach, (w * 13) % 64);
-        }
+        for (int w = 0; w < width; ++w)
+            key ^= std::rotl(data[width + w], (w * 13) % 64);
         key ^= key >> 32;
         int &head = buckets[(key * UINT64_C(11400714819323198485) >> 32) & (buckets.size - 1)];
         int *link = &head;
         while (*link != -1) {
             Workspace::Entry &other = layer.entries[*link];
-            if (other.cost <= entry.cost && dominates(layer, other, entry, width)) return;
-            if (other.cost >= entry.cost && dominates(layer, entry, other, width)) {
+            const unsigned long long *old = layer.data.data + other.offset;
+            if (std::memcmp(data + width, old + width, width * sizeof(*data))) {
+                link = &other.next;
+                continue;
+            }
+            const int gap = entry.cost - other.cost;
+            int forward = gap, reverse = -gap;
+            for (int w = 0; w < width; ++w) {
+                forward -= CountBits()(data[w] & ~old[w]);
+                reverse -= CountBits()(old[w] & ~data[w]);
+            }
+            const int extra = entry.groups - other.groups;
+            if (forward >= std::max(0, extra) && dominates(old, data, other.groups, entry.groups, forward, width)) return;
+            if (reverse >= std::max(0, -extra) && dominates(data, old, entry.groups, other.groups, reverse, width)) {
                 other.cost = -1;
                 *link = other.next;
             } else
@@ -734,6 +736,13 @@ int Dom::component(Stop *task, Graph &graph, Search &search, const Component &pa
         to.clear();
         buckets.resize(std::bit_ceil((unsigned long long)from.entries.size * 2));
         std::fill_n(buckets.data, buckets.size, -1);
+        // 先扣除全部数字，再逐状态加回没有收益的数字。旗和数字占不同位。
+        int initialCost = 2, initialGroups = 0;
+        for (int w = 0; w < width; ++w) {
+            const Workspace::Masks &m = masks[w];
+            initialCost -= CountBits()(m.newSeeds) + CountBits()(m.numbers);
+            initialGroups += CountBits()(m.newSeeds & ~m.close);
+        }
         for (int i = 0; i < from.entries.size; ++i) {
             if constexpr (Cancellable) {
                 if (i && !(i & 1023) && !task->running()) {
@@ -746,15 +755,16 @@ int Dom::component(Stop *task, Graph &graph, Search &search, const Component &pa
             const unsigned long long *old = from.data.data + entry.offset;
             // 选中先记一次双击和一次启动。每接入一个已存在的组就抵消一次启动，
             // 再按首次使用的旗和新覆盖的独立数字结算差额。
-            int change = 2, shared = 0, overlap = 0, remaining = 0;
+            int change = initialCost, shared = 0, overlap = 0, remaining = initialGroups;
+            bool centerGain = false;
             for (int w = 0; w < width; ++w) {
                 const Workspace::Masks &m = masks[w];
                 const unsigned long long paid = m.flags & ~old[w], gain = m.numbers & (old[w] | m.fresh);
-                change += CountBits()(paid) - CountBits()(gain) - CountBits()(m.newSeeds);
+                change += CountBits()(paid | (m.numbers & ~gain));
                 shared += CountBits()(paid & ~m.close);
                 overlap += CountBits()(gain & ~m.close);
+                centerGain |= (gain & m.center & ~m.close) != 0;
                 merged[w] = m.newSeeds & ~m.close;
-                remaining += CountBits()(merged[w]);
             }
             const unsigned long long *groups = old + 2 * width;
             for (int j = 0; j < entry.groups; ++j) {
@@ -771,15 +781,16 @@ int Dom::component(Stop *task, Graph &graph, Search &search, const Component &pa
                 for (int w = 0; w < width; ++w)
                     merged[w] |= group[w] & ~(masks[w].center | masks[w].close);
             }
-            // 只有新增的接触和将来可共用的旗能补回本步差价。
+            int contacts = 0;
             for (int w = 0; w < width; ++w) {
                 const Workspace::Masks &m = masks[w];
-                shared += CountBits()(m.neighbors & ~merged[w] & ~(m.numbers & (old[w] | m.fresh)));
+                contacts += CountBits()(m.neighbors & ~merged[w] & ~(m.numbers & (old[w] | m.fresh)));
                 merged[w] |= m.neighbors;
             }
-            // 合并 k 个仍可接入的组后，后续至多损失 k-1 次合并和重复覆盖的单开。
-            const bool take = change < shared;
-            const bool skip = !take || -change < overlap + std::max(0, remaining - 1);
+            // 后续双击若接入当前尚未覆盖的数字中心，也必然重复覆盖它，抵消一次接入收益。
+            const bool take = change < shared + std::max(0, contacts - centerGain);
+            // 反过来，若没有可延续的旧组，重复覆盖中心也必然省下一次启动。
+            const bool skip = !take || -change < overlap + std::max(-centerGain, remaining - 1);
             for (int select = !skip; select <= (int)take; ++select) {
                 const int cost = entry.cost + (select ? change : 0);
                 const mss::size_t start = to.data.size;
@@ -793,6 +804,9 @@ int Dom::component(Stop *task, Graph &graph, Search &search, const Component &pa
                     unsigned long long good = old[w] | m.fresh;
                     if (select) good = (good | m.flags) & ~m.numbers;
                     out[w] = good & ~m.close;
+                    // 合并不改变组的并集，只需移除过期接触并加入本步的新接触。
+                    const unsigned long long added = select ? merged[w] : (m.newSeeds & ~m.close);
+                    out[width + w] = (old[width + w] & ~(m.center | m.close)) | added;
                     refund += CountBits()(out[w] & m.active);
                 }
                 int count = 0;
@@ -805,7 +819,7 @@ int Dom::component(Stop *task, Graph &graph, Search &search, const Component &pa
                         touches |= group[w] & (m.center | m.seeds);
                         live |= rows[count * width + w] = group[w] & ~(m.center | m.close);
                     }
-                    if (live && !(select && touches)) ++count;
+                    count += (live != 0) & (!select | (touches == 0));
                 }
                 if (select) {
                     unsigned long long live = 0;
