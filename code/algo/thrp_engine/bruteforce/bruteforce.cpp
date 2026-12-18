@@ -247,7 +247,14 @@ bool BruteForce::collect(Pool &pool, Position::State &position, Position::Pool &
         if (!pool.search) pool.search = new Pool::Search(position, config);
         retain(*pool.search, mines, bv, minimum, budget);
     };
-    if (!config.jointMemoryBytes || !JointFilter().filter(position, positions, config.minThrP, config.jointMemoryBytes, filtered)) {
+    bool fallback = !config.jointMemoryBytes;
+    if (!fallback) {
+        using Status = JointFilter::Status;
+        const Status status = JointFilter().filter(position, positions, config.minThrP, config.jointMemoryBytes, filtered);
+        if (status == Status::Cancelled) return false;
+        fallback = status == Status::MemoryLimit;
+    }
+    if (fallback) {
         if (!check.running()) return false;
         mines.resize(rows, cols, 0);
         const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
@@ -395,8 +402,8 @@ void BruteForce::generate(Cancellation *task, Pool::Search &s) {
     DynamicBitset &skip = getWorkspace().skip;
     skip.resize(s.topology.cellCount());
     skip.clear();
-    Workspace &workspace = getWorkspace();
-    const DynamicBitset &targets = workspace.requested;
+    vector<Move> &expanded = getWorkspace().expanded;
+    const DynamicBitset &targets = getWorkspace().requested;
     vector<int> &masks = getWorkspace().masks;
     const bool continuation = s.stack.size > 1;
     if (continuation || (!specified && s.prefix == 1)) {
@@ -528,7 +535,7 @@ void BruteForce::generate(Cancellation *task, Pool::Search &s) {
             for (int i = 0; i < s.layouts.size; ++i)
                 collectMask(i);
             for (int i = 0; i < masks.size; ++i)
-                workspace.expanded.push_back(ClickPlans().chordMove(center, masks[i], flagged));
+                expanded.push_back(ClickPlans().chordMove(center, masks[i], flagged));
             return;
         }
         for (const Workspace::Case &entry : s.cases.span(s.stack[s.stack.size - 1].cases))
@@ -540,7 +547,7 @@ void BruteForce::generate(Cancellation *task, Pool::Search &s) {
     frontier.centers.forEachSetBit([&](int c) { chords(c, (int)s.state.board.cells[0][c], false); });
     frontier.hidden.forEachSetBit([&](int cell) {
         if (specified) {
-            if (targets.test(cell)) workspace.expanded.push_back({Move::Kind::Open, cell, 0, 0});
+            if (targets.test(cell)) expanded.push_back({Move::Kind::Open, cell, 0, 0});
             return;
         }
         if (skip.test(cell)) return;
