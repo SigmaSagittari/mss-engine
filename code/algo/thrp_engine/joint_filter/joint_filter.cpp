@@ -5,10 +5,10 @@
 #include <cstring>
 #include <deque>
 #include <limits>
-#include <type_traits>
 
 #include "algo/thrp_engine/base/scoring.h"
 #include "algo/thrp_engine/base/topology.h"
+#include "core/assert.h"
 #include "core/datastructure/flat_hashtable.h"
 #include "core/datastructure/hash.h"
 
@@ -60,7 +60,23 @@ struct JointFilter::Workspace {
         }
     } ordering;
     vector<int> state;
-    unsigned long long retained;
+    std::uint64_t begin(int rows, int cols, std::uint64_t limit) {
+        if (graph.topology.rows() != rows || graph.topology.cols() != cols || retained > limit) discard();
+        return limit - retained;
+    }
+    void releaseBuild(std::uint64_t &left) {
+        ordering.release(left);
+        placement.release(left);
+    }
+    void finish(bool keep, std::uint64_t limit, std::uint64_t left) {
+        graph.release(left);
+        bv.release(left);
+        output.release(left);
+        left += path.release() + mines.release();
+        if (keep) retained = limit - left;
+        else discard();
+    }
+    std::uint64_t retained;
     Workspace() : retained(0) {}
     void discard() {
         graph.rank.release();
@@ -68,7 +84,7 @@ struct JointFilter::Workspace {
         state.release();
         retained = 0;
     }
-    // 按变量首次被读取的顺序建立相容雷图。层内仅保存横跨切口的数字余额和剩余雷数。
+    // 残局按剩余约束复用后缀，显式批按两条子边复用后缀。两者共用分层栈和查重表。
     struct Placement {
         struct Level {
             mss::size_t begin, end;
@@ -88,6 +104,15 @@ struct JointFilter::Workspace {
         std::deque<Memo> memo;
         vector<int> active;
 
+        bool resize(int depth, std::uint64_t &left) {
+            if (!levels.resize(depth, left)) return false;
+            // 双端队列按层对象估算，层内的表和向量按实际分配扣减。
+            const std::uint64_t bytes = 1ULL * depth * sizeof(memo[0]);
+            if (bytes > left) return false;
+            left -= bytes;
+            memo.resize(depth);
+            return true;
+        }
         void release(std::uint64_t &memoryLeft) {
             memoryLeft += memo.size() * sizeof(memo[0]);
             for (Memo &layer : memo)
@@ -371,12 +396,7 @@ bool JointFilter::place(Cancellation *task, Graph &g, Placement &p, const probab
     vector<int> &active = p.active;
 
     g.root = 0;
-    if (!equations.resize(status.size, memoryLeft) || !levels.resize(g.variables.size, memoryLeft)) return false;
-    // 双端队列按层对象估算，层内的表和向量按实际分配扣减。
-    unsigned long long bytes = levels.size * sizeof(p.memo[0]);
-    if (bytes > memoryLeft) return false;
-    memoryLeft -= bytes;
-    p.memo.resize(levels.size);
+    if (!equations.resize(status.size, memoryLeft) || !p.resize(g.variables.size, memoryLeft)) return false;
     std::fill_n(equations.data, equations.size, Equation{});
     std::fill_n(levels.data, levels.size, Level{});
     for (int c = 0; c < (int)status.size; ++c) {
@@ -476,7 +496,7 @@ bool JointFilter::place(Cancellation *task, Graph &g, Placement &p, const probab
 
 // 已揭零区若仍接触未揭格，整块参加连通性计算。其余已完成的 3BV 直接计入根边权。
 template <class Graph, class Ordering>
-bool JointFilter::order(Graph &g, Ordering &o, const vector<int> &state, const Position::State &position, Ratio minThrP,
+bool JointFilter::order(Graph &g, Ordering &o, const vector<int> &state, int mines, int minimum, Ratio minThrP,
                         std::uint64_t &memoryLeft) {
     using Variable = Workspace::Variable;
     const int n = (int)state.size, rows = g.topology.rows(), cols = g.topology.cols();
@@ -491,7 +511,7 @@ bool JointFilter::order(Graph &g, Ordering &o, const vector<int> &state, const P
     cells.clear();
     g.fixed.clear();
     g.knownBV = 0;
-    int maximum = n - position.board.totalMines;
+    int maximum = n - mines;
     auto hidden = [&](int i) {
         return state[i] == (int)probability::ObservedBoard::CellState::Hidden ||
                state[i] == (int)probability::ObservedBoard::CellState::ForcedSafe;
@@ -536,7 +556,7 @@ bool JointFilter::order(Graph &g, Ordering &o, const vector<int> &state, const P
                 ++g.knownBV;
         }
     // 每个已揭零区至多贡献一个 3BV，边缘格不再单计。后续揭零只会降低这个上界。
-    if (!minThrP.reached(maximum, position.clicks() + (position.remainingSafe() > 0))) {
+    if (!minThrP.reached(maximum, minimum)) {
         g.steps.clear();
         return true;
     }
@@ -614,7 +634,7 @@ bool JointFilter::order(Graph &g, Ordering &o, const vector<int> &state, const P
 
 // 每个位从第一次使用保留到最后一次使用。已扫过且未来影响完全相同的变量只需保留雷数。
 template <class Graph, class Ordering>
-bool JointFilter::schedule(Graph &g, Ordering &o, const vector<int> &state, const Position::State &position,
+bool JointFilter::schedule(Graph &g, Ordering &o, const vector<int> &state, const DynamicBitset *paid,
                            std::uint64_t &memoryLeft) {
     using Step = Workspace::Step;
     using Variable = Workspace::Variable;
@@ -677,7 +697,7 @@ bool JointFilter::schedule(Graph &g, Ordering &o, const vector<int> &state, cons
         s.end = v;
         s.digit = state[c];
         s.mine = state[c] == (int)probability::ObservedBoard::CellState::ForcedMine;
-        s.paid = position.usedFlags.test(c);
+        s.paid = paid && paid->test(c);
         s.own = slot[c];
         s.hidden = s.fixedNear = s.count = 0;
         for (int j : g.topology.adjacent(c)) {
@@ -716,7 +736,7 @@ bool JointFilter::build(Cancellation *task, Graph &g, vector<int> &state, Positi
             Position().mineCells(position, probability, positions.probabilities, [&](int c) { state[c] = (int)Cell::ForcedMine; });
         }
     }
-    if (!order(g, ordering, state, position, minThrP, memoryLeft)) return false;
+    if (!order(g, ordering, state, board.totalMines, position.clicks() + (position.remainingSafe() > 0), minThrP, memoryLeft)) return false;
     if (!g.steps.size && position.remainingSafe() > 0) {
         g.root = 0;
         return true;
@@ -724,7 +744,7 @@ bool JointFilter::build(Cancellation *task, Graph &g, vector<int> &state, Positi
     if (!place<Cancellable>(task, g, p, board, state, memoryLeft)) return false;
     if (!g.root) return true;
     p.release(memoryLeft);
-    return schedule(g, ordering, state, position, memoryLeft);
+    return schedule(g, ordering, state, &position.usedFlags, memoryLeft);
 }
 
 template <class Diagram, class Edge>
@@ -1611,11 +1631,14 @@ bool JointFilter::collect(Cancellation *task, const Graph &g, const Diagram &bv,
     return true;
 }
 
-template <bool Cancellable, class Graph, class Walk, class Links>
-bool JointFilter::evaluate(Cancellation *task, const Graph &g, Walk &walk, Links &links, int spent, Ratio minThrP, Result &result,
+// 两种输入共用合法雷图和扫描计划。输出为按相同变量顺序查询的 3BV 图和总击数图。
+template <bool Cancellable, class Graph, class Diagram>
+bool JointFilter::evaluate(Cancellation *task, const Graph &g, int spent, Ratio minThrP, Diagram &bv, Diagram &output,
                            std::uint64_t &memoryLeft) {
-
-    Workspace::DecisionDiagram &bv = getWorkspace().bv, &output = getWorkspace().output;
+    output.root = {};
+    if (!g.root) return true;
+    Workspace::Walk &walk = getWorkspace().walk;
+    Workspace::Links &links = getWorkspace().links;
     Workspace::FrontierStep &geometry = getWorkspace().geometry;
     bool ok = project(g, false, geometry, memoryLeft) && measure<Cancellable>(task, g, walk, geometry, bv, memoryLeft);
     walk.release(memoryLeft);
@@ -1641,7 +1664,7 @@ bool JointFilter::evaluate(Cancellation *task, const Graph &g, Walk &walk, Links
     getWorkspace().clicks.release(memoryLeft);
     output.tables.release(memoryLeft);
     if (ok && output.root.node) output.root.value += spent;
-    return ok && (!output.root.node || collect<Cancellable>(task, g, bv, output, result, memoryLeft));
+    return ok;
 }
 
 MSS_NOINLINE JointFilter::Workspace &JointFilter::getWorkspace() {
@@ -1649,38 +1672,166 @@ MSS_NOINLINE JointFilter::Workspace &JointFilter::getWorkspace() {
     return workspace;
 }
 
-bool JointFilter::filter(Position::State &position, Position::Pool &positions, Ratio minThrP, unsigned long long jointMemoryBytes,
-                         Result &result) {
-    assert_(minThrP.denominator > 0, "ThrP 门槛须有限");
+template <bool Cancellable, class Graph>
+bool JointFilter::buildBatch(Cancellation *task, Graph &g, span<const std::uint64_t> words, int stride, int mines,
+                             Ratio threshold, std::uint64_t &left) {
+    Workspace::Ordering &ordering = getWorkspace().ordering;
+    vector<int> &state = getWorkspace().state;
+    const int cells = g.topology.rows() * g.topology.cols(), count = words.size / stride;
+    if (!g.rank.resize(cells, left) || !state.resize(cells, left)) return false;
+    using Cell = probability::ObservedBoard::CellState;
+    for (int j = 0; j < stride; ++j) {
+        std::uint64_t all = words[j], any = all;
+        for (int i = 1; i < count; ++i) {
+            if constexpr (Cancellable)
+                if (!(i & 2047) && !task->running()) return false;
+            all &= words[i * stride + j];
+            any |= words[i * stride + j];
+        }
+        for (int k = 0; k < 64 && j * 64 + k < cells; ++k)
+            state[j * 64 + k] = (int)((all >> k & 1) ? Cell::ForcedMine : (any >> k & 1) ? Cell::Hidden : Cell::ForcedSafe);
+    }
+    if (!order(g, ordering, state, mines, cells > mines, threshold, left)) return false;
+    if (!g.steps.size && cells > mines) {
+        g.root = 0;
+        return true;
+    }
+    if (!g.nodes.resize(2, left)) return false;
+    g.nodes[0] = g.nodes[1] = {};
+    g.root = 1;
+    const int depth = g.variables.size;
+    if (depth) {
+        Workspace::Placement &p = getWorkspace().placement;
+        if (!p.active.resize(count, left) || !p.resize(depth, left)) return false;
+        // 只对盘号分区。左支下行时保留右支区间，重复雷图在终点自然合并。
+        int *ids = p.active.data;
+        for (int i = 0; i < count; ++i) ids[i] = i;
+        int d = 0, begin = 0, end = count;
+        unsigned child = 0, visits = 0;
+        for (;;) {
+            if (begin != end && d < depth) {
+                if constexpr (Cancellable) {
+                    visits += end - begin;
+                    if (visits >= 2048) {
+                        if (!task->running()) return false;
+                        visits = 0;
+                    }
+                }
+                const int cell = g.variables[d].cell;
+                const std::uint64_t *column = words.data + cell / 64;
+                const std::uint64_t mask = 1ULL << (cell % 64);
+                const int mid = std::partition(ids + begin, ids + end, [&](int i) { return !(column[i * stride] & mask); }) - ids;
+                Workspace::Placement::Level &frame = p.levels[d++];
+                frame.begin = mid;
+                frame.end = end;
+                frame.branch = 0;
+                end = mid;
+                continue;
+            }
+            child = begin != end;
+            while (d) {
+                Workspace::Placement::Level &frame = p.levels[d - 1];
+                frame.node.next[frame.branch] = child;
+                if (!frame.branch) {
+                    frame.branch = 1;
+                    begin = frame.begin;
+                    end = frame.end;
+                    break;
+                }
+                // 同层两条边都相同才共享后缀。保留完整的子节点对做相等判断。
+                --d;
+                const std::uint64_t key = ((unsigned long long)frame.node.next[1] << 32) | frame.node.next[0];
+                unsigned *id = p.memo[d].getOrInsert({key, splitmix64(key)}, left);
+                if (!id) return false;
+                if (!*id) {
+                    if (g.nodes.size > std::numeric_limits<unsigned>::max()) return false;
+                    *id = g.nodes.size;
+                    if (!g.nodes.push_back(frame.node, left)) return false;
+                }
+                child = *id;
+            }
+            if (!d) break;
+        }
+        g.root = child;
+        p.release(left);
+    }
+    return schedule(g, ordering, state, nullptr, left);
+}
+
+JointFilter::Status JointFilter::filter(Position::State &position, Position::Pool &positions, Ratio minThrP,
+                                        std::uint64_t jointMemoryBytes, Result &result) {
     result.layouts.release();
     result.mines.data.release();
+    assert_(minThrP.denominator > 0 && minThrP.numerator >= 0, "联合筛选门槛须为有限非负数");
     Workspace::Graph &graph = getWorkspace().graph;
+    Workspace::DecisionDiagram &bv = getWorkspace().bv, &output = getWorkspace().output;
     vector<int> &state = getWorkspace().state;
-    unsigned long long &retained = getWorkspace().retained;
-    const probability::ObservedBoard::Result &board = position.board;
-    // 仅复用尺寸相同的邻接表、格号与观测缓冲，按原分配字节数计入本次预算。
-    if (graph.topology.rows() != board.cells.rows() || graph.topology.cols() != board.cells.cols() || retained > jointMemoryBytes)
-        getWorkspace().discard();
-    std::uint64_t memoryLeft = jointMemoryBytes - retained;
-    const bool ok = Cancellation::Check().dispatch([&]<bool Cancellable>(Cancellation *task) {
-        const bool built = build<Cancellable>(task, graph, state, position, positions, minThrP, memoryLeft);
-        getWorkspace().ordering.release(memoryLeft);
-        getWorkspace().placement.release(memoryLeft);
-        if (!built || !graph.root) return built;
-        return evaluate<Cancellable>(task, graph, getWorkspace().walk, getWorkspace().links, position.clicks(),
-                                     minThrP, result, memoryLeft);
+    std::uint64_t left = getWorkspace().begin(position.board.cells.rows(), position.board.cells.cols(), jointMemoryBytes);
+    Cancellation::Check check;
+    const bool ok = check.dispatch([&]<bool Cancellable>(Cancellation *task) {
+        if constexpr (Cancellable)
+            if (!task->running()) return false;
+        const bool built = build<Cancellable>(task, graph, state, position, positions, minThrP, left);
+        getWorkspace().releaseBuild(left);
+        if (!built || !evaluate<Cancellable>(task, graph, position.clicks(), minThrP, bv, output, left)) return false;
+        return !output.root.node || collect<Cancellable>(task, graph, bv, output, result, left);
     });
-    graph.release(memoryLeft);
-    getWorkspace().bv.release(memoryLeft);
-    getWorkspace().output.release(memoryLeft);
-    memoryLeft += getWorkspace().path.release() + getWorkspace().mines.release();
-    if (!ok) {
-        getWorkspace().discard();
-        result.layouts.release();
-        result.mines.data.release();
-        return false;
-    }
-    retained = jointMemoryBytes - memoryLeft - result.layouts.allocatedBytes() - result.mines.data.allocatedBytes();
-    return true;
+    const bool cancelled = check.cancelled();
+    left += result.layouts.allocatedBytes() + result.mines.data.allocatedBytes();
+    getWorkspace().finish(ok && !cancelled, jointMemoryBytes, left);
+    if (ok && !cancelled) return Status::Ok;
+    result.layouts.release();
+    result.mines.data.release();
+    return cancelled ? Status::Cancelled : Status::MemoryLimit;
 }
+
+JointFilter::Status JointFilter::filterBatch(int rows, int cols, span<const std::uint64_t> words, Ratio minThrP,
+                                             std::uint64_t jointMemoryBytes, span<BatchResult> result) {
+    assert_(minThrP.denominator > 0 && minThrP.numerator >= 0, "联合筛选门槛须为有限非负数");
+    assert_(rows > 0 && cols > 0 && rows <= std::numeric_limits<int>::max() / cols, "批量筛选盘面尺寸无效");
+    const int cells = rows * cols, stride = (cells - 1) / 64 + 1;
+    assert_(result.size >= 0 && words.size == 1LL * stride * result.size, "雷图批长度与输出盘数不匹配");
+    if (!result.size) return Status::Ok;
+    assert_(words.data && result.data, "非空雷图批须提供输入和输出缓冲区");
+    Workspace::Graph &graph = getWorkspace().graph;
+    Workspace::DecisionDiagram &bv = getWorkspace().bv, &output = getWorkspace().output;
+    std::uint64_t left = getWorkspace().begin(rows, cols, jointMemoryBytes);
+    Cancellation::Check check;
+    Status status = check.dispatch([&]<bool Cancellable>(Cancellation *task) {
+        int mines = 0;
+        for (int i = 0; i < result.size; ++i) {
+            if constexpr (Cancellable)
+                if (!(i & 1023) && !task->running()) return Status::Cancelled;
+            const std::uint64_t *layout = words.data + i * stride;
+            assert_(!(cells % 64) || !(layout[stride - 1] >> (cells % 64)), "雷图末字空位须为零");
+            int count = 0;
+            for (int j = 0; j < stride; ++j) count += std::popcount(layout[j]);
+            assert_(!i || count == mines, "同批雷图的雷数须一致");
+            mines = count;
+            result[i].qualified = false;
+        }
+        const bool built = graph.topology.reset(rows, cols, left) &&
+                           buildBatch<Cancellable>(task, graph, words, stride, mines, minThrP, left);
+        getWorkspace().releaseBuild(left);
+        if (!built || !evaluate<Cancellable>(task, graph, 0, minThrP, bv, output, left)) return Status::MemoryLimit;
+        if (!output.root.node) return Status::Ok;
+        for (int i = 0; i < result.size; ++i) {
+            if constexpr (Cancellable)
+                if (!(i & 1023) && !task->running()) return Status::Cancelled;
+            Workspace::Edge value = bv.root, clicks = output.root;
+            for (int j = 0; j < graph.variables.size && clicks.node; ++j) {
+                const int cell = graph.variables[j].cell;
+                const bool mine = (words[i * stride + cell / 64] >> (cell % 64)) & 1;
+                clicks = clicks.branch(output.nodes, j, mine);
+                value = value.branch(bv.nodes, j, mine);
+            }
+            if (clicks.node) result[i] = {value.value, clicks.value, true};
+        }
+        return Status::Ok;
+    });
+    if (check.cancelled()) status = Status::Cancelled;
+    getWorkspace().finish(status == Status::Ok, jointMemoryBytes, left);
+    return status;
+}
+
 } // 命名空间 mss::thrp

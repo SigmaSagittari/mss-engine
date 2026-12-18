@@ -46,10 +46,13 @@ def build(source, work):
         after("const int value = ThrPDom().minimum(geometry.board, board.mines, isolated);", " ++counters.dom;")
     else:
         after("JointFilter::Result &filtered = getWorkspace().filtered;", " Clock::time_point filterStart = Clock::now();")
-        after("config.jointMemoryBytes, filtered)) {", " counters.joint = counters.elapsed(filterStart);")
+        fallback = "        if (!check.running()) return false;"
         end = "    if (!filtered.layouts.size)" if "if (!filtered.layouts.size)" in body else "    for (int i = 0; i < filtered.layouts.size; ++i)"
+        after(fallback, "")
         after("    }\n" + end, "")
-        body = body.replace(end, "    counters.joint = counters.elapsed(filterStart);\n" + end)
+        timer = "counters.joint = counters.elapsed(filterStart);\n"
+        body = body.replace(fallback, "        " + timer + fallback)
+        body = body.replace(end, "    " + timer + end)
         if "Dom().first(" in body:
             after("Dom().first(s.state, certain, entry.minimum);", " ++counters.dom;")
         else:
