@@ -27,7 +27,7 @@ export function isBeginner(board) {
     return board.rows === 9 && board.cols === 9 && board.mines === 10;
 }
 
-export function thrConfig(board, info) {
+export function thrConfig(board) {
     const prefix = isBeginner(board) ? "thrp-" : "thrp-cus-";
     const scoring = byId("thrp-score-table").value;
     const exact = {
@@ -37,7 +37,6 @@ export function thrConfig(board, info) {
         jointMemoryBytes:value(prefix+"root-memory-limit") * 1048576,
         queryLimit:value(prefix+"dom-limit")
     };
-    const network = byId("thrp-strategy").value === "nn" && info.modelLoaded &&
-        board.rows === info.modelRows && board.cols === info.modelCols;
-    return network ? {exact,fallback:"Network"} : {exact,fallback:"JavaSafeEff",winRate:winConfig()};
+    const fallback = byId("thrp-strategy").value === "nn" ? "PreferNetwork" : "JavaSafeEff";
+    return {exact,fallback,winRate:winConfig()};
 }
