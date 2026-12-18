@@ -15,7 +15,9 @@
 namespace mss::thrp {
 
 struct EffBoardGen::Workspace {
-    enum { blockSize = 128 };
+    enum { blockSize = 256 };
+    // 可选分数从 64 起。停用格设为 32，后续最多增加九分。
+    enum { bias = 64, inactive = 32 };
     Topology topology;
     vector<int> rank, byRank;
     vector<std::uint8_t> priority, upper;
@@ -137,6 +139,11 @@ int EffBoardGen::measure(const Grid<char> &mines, Layout &layout) {
             ++cells[j].score;
     }
 
+    // 八个方向只改变同分时的选格顺序，共用初始分数。
+    for (int i = 0; i < count; ++i) {
+        Cell &cell = cells[i];
+        cell.score = cell.digit > 0 ? Workspace::bias + cell.score : (int)Workspace::inactive;
+    }
     return minimumOpens;
 }
 
@@ -201,19 +208,15 @@ int EffBoardGen::simulate(Layout &layout, int direction, int threeBV) {
     const mss::size_t size = scores.size;
     const int blocks = (count - 1) / blockSize + 1;
     int clicks = 0;
-    // 可选分数从 64 起。停用格设为 32，后续最多增加九分。
-    constexpr int bias = 64, inactive = 32;
-    for (int order = 0; order < count; ++order) {
-        const Cell &cell = cells[identity ? order : ordered[order]];
-        scores[order] = cell.digit > 0 ? bias + cell.score : inactive;
-    }
+    for (int order = 0; order < count; ++order)
+        scores[order] = cells[identity ? order : ordered[order]].score;
     auto blockLength = [&](mss::size_t start) -> int { return std::min<mss::size_t>(blockSize, size - start); };
     for (mss::size_t start = 0; start < size; start += blockSize)
         upper[start / blockSize] = highest({scores.data + start, blockLength(start)});
     for (;;) {
         const int paddedBlocks = (blocks + 15) & ~15;
         const int best = blocks == 1 ? upper[0] : highest({upper.data, paddedBlocks});
-        if (best < bias) break;
+        if (best < Workspace::bias) break;
         const int block = blocks == 1 ? 0 : firstAtLeast({upper.data, paddedBlocks}, best);
         const int start = block * blockSize;
         const int length = blockLength(start);
@@ -225,7 +228,7 @@ int EffBoardGen::simulate(Layout &layout, int direction, int threeBV) {
         }
         const int order = start + offset;
         const int index = identity ? order : ordered[order];
-        scores[order] = inactive;
+        scores[order] = Workspace::inactive;
         if (!(cells[index].opened & directionBit)) {
             ++clicks;
             reveal(index);
