@@ -24,67 +24,106 @@ async function decode(encoded) {
     }
     return JSON.parse(await new Blob(chunks).text());
 }
-async function capture(destination) {
+async function capture() {
     const fail = reason => { throw new Error(reason); };
+    const here = location.href;
     const id = location.pathname.match(/\/game\/(\d+)\/?$/)?.[1];
-    const q = selector => document.querySelector(selector);
-    const board = q("#CellsBlock"), track = q("#replay_timeline"), cursor = q("#replay_cursor");
-    if (location.hostname !== "minesweeper.online" || !id || !track?.offsetWidth || !board || !cursor ||
-        !q("#replay_play_btn")?.offsetWidth || q("#CellsBlock_g2")?.offsetWidth) fail("Open a finished WoM replay and pause playback.");
-    const nodes = [...board.querySelectorAll(".cell[data-x][data-y]")];
+    const board = document.querySelector("#CellsBlock");
+    if (location.hostname !== "minesweeper.online" || !id || !board ||
+        !document.querySelector("#replay_play_btn")?.offsetWidth || document.querySelector("#CellsBlock_g2")?.offsetWidth)
+        fail("Open a finished WoM replay and pause playback.");
+    const selector = ".cell[data-x][data-y]";
+    const nodes = [...board.querySelectorAll(selector)];
     const cols = 1 + Math.max(...nodes.map(n=>+n.dataset.x)), rows = 1 + Math.max(...nodes.map(n=>+n.dataset.y));
     if (nodes.length !== cols*rows || !["9x9","16x16","30x16"].includes(cols+"x"+rows)) fail("Standard replays only.");
-    nodes.sort((a,b)=>a.dataset.y-b.dataset.y || a.dataset.x-b.dataset.x);
-    if (!window.$?.fn?.jquery) fail("Replay controls unavailable.");
-    const count = q("#clicks_info")?.textContent.match(/\d+/g)?.reduce((a,b)=>a+Number(b),0);
+    const count = document.querySelector("#clicks_info")?.textContent.match(/\d+/g)?.reduce((a,b)=>a+Number(b),0);
     if (count < 2 || !count || count > 2048) fail("Replay click count unavailable.");
-    const here = location.href;
-    const read = () => nodes.map(n => /_flag\b/.test(n.className) ? "F" : n.className.match(/_type(\d+)/)?.[1] ?? "?");
-    const origin = window.$(board).position();
-    const timeline = track.getBoundingClientRect();
-    const seek = x => track.dispatchEvent(new MouseEvent("mousedown",{clientX:timeline.left+x,bubbles:true}));
-    const restore = parseFloat(cursor.style.left)+1;
-    const events = [];
-    const wait = ms=>new Promise(r=>setTimeout(r,ms));
-    const next = () => {
-        if (here !== location.href || !track.isConnected || !q("#replay_play_btn")?.offsetWidth) fail("Replay changed.");
-        document.dispatchEvent(new KeyboardEvent("keydown",{bubbles:true,keyCode:39,which:39}));
-    };
-    let field,won;
+    const signal = AbortSignal.timeout(20000);
+    const response = await fetch(here,{mode:"same-origin",redirect:"error",signal});
+    if (!response.ok) fail("Replay unavailable.");
+    const html = await response.text();
+    const frame = document.createElement("iframe");
+    frame.hidden = true;
+    document.body.append(frame);
+    const win = frame.contentWindow, doc = win.document;
+    const clicks = new Set();
+    let observer;
     try {
-        seek(0);
-        const mines = Number([100,10,1].map(i=>q("#top_area_mines_"+i).className.match(/num(\d)/)?.[1]).join(""));
-        let prev=read(), pos;
-        for(let i=0;i<count;i++){
-            const previous=cursor.style.left;
-            next();
-            if(previous===cursor.style.left) fail("Cannot separate all clicks in this replay.");
-            const circle=q("#click_circle");
-            if(i){
-                if(!circle) fail("Enable the WoM replay cursor.");
-                const size=parseFloat(circle.style.width);
-                const index = (x,y)=>Math.round((y-origin.top)/size)*cols+Math.round((x-origin.left)/size);
-                const prior=index(parseFloat(circle.style.left),parseFloat(circle.style.top));
-                if(i===1) events[0][1]=prior;
-                else if(pos!==prior) fail("Replay cursor out of sync.");
-                await wait(115);
-                pos=index(parseFloat(circle.style.left),parseFloat(circle.style.top));
-            }
-            const cells=read();
-            const revealed=[];
-            for(let j=0;j<cells.length;j++) if(cells[j]!==prev[j] && /^[0-8]$/.test(cells[j])) revealed.push(j);
-            const flag= i && prev[pos]!==cells[pos] && (prev[pos]==="F" || cells[pos]==="F") && !revealed.length;
-            events.push([flag?2:i && !revealed.length && !cells.some(v=>v==="11")?4:i && /^[0-8]$/.test(prev[pos])?3:1,pos,revealed]);
-            prev=cells;
+        doc.open();
+        const proto = win.Array.prototype, push = proto.push;
+        let wakeClicks, mismatch = false;
+        const waitFor = (check,waitingForClicks=false) => new Promise((resolve,reject)=>{
+            const timeout = () => reject(new Error(mismatch ? "Mine layout mismatch." : "Replay loading timed out."));
+            if (signal.aborted) return timeout();
+            const update = () => {
+                if (!check()) return;
+                observer.disconnect();
+                signal.removeEventListener("abort",timeout);
+                resolve();
+            };
+            if (waitingForClicks) wakeClicks = update;
+            observer = new MutationObserver(update);
+            observer.observe(doc,{childList:true,subtree:true,attributes:true,attributeFilter:["class"]});
+            signal.addEventListener("abort",timeout,{once:true});
+            update();
+        });
+        proto.push = function(...items) {
+            const before = clicks.size;
+            for (const item of items) if (item?.touchCells != null && "x" in item && "y" in item) clicks.add(item);
+            const length = push.apply(this,items);
+            if (before<count && clicks.size>=count) wakeClicks?.();
+            return length;
+        };
+        try {
+            doc.write(html);
+            doc.close();
+            await waitFor(()=>doc.querySelector("#clicks_info") && clicks.size>=count,true);
+        } finally {
+            wakeClicks = undefined;
+            proto.push = push;
         }
-        if (parseFloat(cursor.style.left)<track.offsetWidth-2) fail("Replay incomplete.");
-        won=prev.filter(v=>/^[0-8]$/.test(v)).length===nodes.length-mines;
-        field=prev.map(v=>won ? /^[0-8]$/.test(v)?"0":"1" : ["10","11","F"].includes(v)?"1":"0").join("");
-        if(!field || field.split("1").length-1!==mines) fail("Mine layout unavailable.");
+        if (clicks.size !== count) fail("Replay click count mismatch.");
+        const index = (x,y) => {
+            if (!Number.isInteger(x) || !Number.isInteger(y) || x<0 || x>=cols || y<0 || y>=rows) fail("Invalid replay coordinates.");
+            return y*cols+x;
+        };
+        const events = [], field = Array(nodes.length).fill("0");
+        let won = true, last = 0;
+        for (const {x,y,time,type,touchCells:t} of clicks) {
+            if (!Number.isSafeInteger(time) || time<last || !Array.isArray(t) || t.length%5 ||
+                ![0,1,2,3].includes(type)) fail("Invalid replay click.");
+            last = time;
+            const opened = [];
+            for (let i=0;i<t.length;i+=5) {
+                const cell = index(t[i],t[i+1]), value = t[i+2], open = t[i+3], flag = t[i+4];
+                if (!Number.isInteger(value) || value<0 || value===9 || value>12 ||
+                    (open!==0 && open!==1) || (flag!==0 && flag!==1) || (open && flag)) fail("Invalid replay cell.");
+                if (value===10 || value===11) field[cell]="1";
+                if (value===11) won=false;
+                if (open && value<=8) opened.push(cell);
+            }
+            const action = !t.length ? 4 : type===1 ? 2 : type===3 ? 3 : type===0 ? 1 : 0;
+            if (!action) fail("Unknown replay action.");
+            events.push([action,index(x,y),opened]);
+        }
+        await waitFor(()=>{
+            if (!doc.querySelector("#top_area_face")?.className.includes(won?"face-win":"face-lose")) return false;
+            const end = doc.querySelectorAll("#CellsBlock "+selector);
+            if (end.length!==nodes.length) return false;
+            mismatch = false;
+            for (const n of end) {
+                const cell = +n.dataset.y*cols + +n.dataset.x;
+                const mine = /_flag\b|_type1[01]\b/.test(n.className);
+                if (mine !== (field[cell]==="1")) mismatch = true;
+            }
+            return !mismatch;
+        });
+        if (location.href!==here || !board.isConnected) fail("Replay changed.");
+        return [1,cols,rows,field.join(""),won,"WoM #"+id,events];
     } finally {
-        if(here===location.href && track.isConnected) seek(restore);
+        observer?.disconnect();
+        frame.remove();
     }
-    return [1,cols,rows,field,won,"WoM #"+id,events];
 }
 async function sendReplay(destination) {
     try {
