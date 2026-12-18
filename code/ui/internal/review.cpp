@@ -289,6 +289,7 @@ bool Review::local(const Board &board, const Position::State &position, const th
 Review::Difficulty Review::difficulty(int rows, int cols, int mines) const {
     if (rows == 9 && cols == 9 && mines == 10) return Difficulty::Beginner;
     if (rows == 16 && cols == 16 && mines == 40) return Difficulty::Intermediate;
+    if (rows == 16 && cols == 30 && mines == 99) return Difficulty::Expert;
     return Difficulty::Unsupported;
 }
 
@@ -383,10 +384,12 @@ void Review::efficiency(Game &game, const thrp::Move &move, const ThrP::Config &
     }
     ThrP::Result &answer = getWorkspace().efficiency;
     thrp::BruteForce::Pool &search = getWorkspace().exact;
-    vector<int> &requested = getWorkspace().requested;
-    requested.clear();
-    if (model) ThrP().start(state, positions, config, *model, requested, search, answer);
-    else ThrP().start(state, positions, config, requested, search, answer);
+    if (model) ThrP().start(state, positions, config, move, *model, search, answer);
+    else {
+        vector<int> &requested = getWorkspace().requested;
+        requested.clear();
+        ThrP().start(state, positions, config, requested, search, answer);
+    }
     if (!check.running()) return;
     result.engine = answer.engine;
     if (answer.engine == Engine::MoveProof) {

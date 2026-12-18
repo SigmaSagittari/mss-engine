@@ -15,7 +15,7 @@ namespace mss::thrp {
 struct Network::Workspace {
     Topology topology;
     ClickPlans::Frontier frontier;
-    vector<long double> risk;
+    vector<long double> risk, moveRisk;
     vector<probability::ObservedBoard::Delta::Change> assumptions;
     vector<float> maps, scratch;
     int mapRows, mapCols;
@@ -31,7 +31,9 @@ MSS_NOINLINE Network::Workspace &Network::getWorkspace() {
 Network::Model::Model(int rows, int cols) : rows_(rows), cols_(cols) { assert_(rows > 0 && cols > 0, "网络尺寸必须为正"); }
 int Network::Model::rows() const { return rows_; }
 int Network::Model::cols() const { return cols_; }
-bool Network::Model::supports(int rows, int cols) const { return rows == rows_ && cols == cols_; }
+bool Network::Model::supports(int rows, int cols) const {
+    return rows == rows_ && (cols == cols_ || (rows == 16 && cols_ == 16 && cols == 30));
+}
 bool Network::Model::hasWeights() const { return weights_.size != 0; }
 
 bool Network::Model::loadWeights(span<const float> weights) {
@@ -44,13 +46,15 @@ bool Network::Model::loadWeights(span<const float> weights) {
 }
 
 void Network::Decision::swap(Decision &other) {
+    std::swap(rows, other.rows);
+    std::swap(cols, other.cols);
     moves.swap(other.moves);
     boardFeatures.swap(other.boardFeatures);
     candidateFeatures.swap(other.candidateFeatures);
 }
 
 int Network::prepare(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
-                     const Config &config, Move &unique, Decision &decision) {
+                     const Config &config, Move &unique, Decision &decision, const Move *played) {
     using Cell = probability::ObservedBoard::CellState;
     using Mark = probability::Basic::Mark;
     decision.moves.clear();
@@ -59,6 +63,8 @@ int Network::prepare(Position::State &position, Position::Pool &positions, const
     const Grid<Cell> &board = position.board.cells;
     const int rows = board.rows(), cols = board.cols();
     assert_(rows == config.rows && cols == config.cols, "网络规格与盘面不符");
+    decision.rows = rows;
+    decision.cols = cols;
     Topology &topology = getWorkspace().topology;
     topology.reset(rows, cols);
     ClickPlans::Frontier &frontier = getWorkspace().frontier;
@@ -88,6 +94,10 @@ int Network::prepare(Position::State &position, Position::Pool &positions, const
         return false;
     };
     vector<probability::ObservedBoard::Delta::Change> &assumptions = getWorkspace().assumptions;
+    const bool expert = rows == 16 && cols == 30;
+    vector<long double> &moveRisk = getWorkspace().moveRisk;
+    moveRisk.clear();
+    bool hasSafe = false;
     ClickPlans::Enumeration plans(topology, frontier, position.board, position.flags);
     ClickPlans::Plan plan;
     while (plans.next(plan)) {
@@ -123,7 +133,20 @@ int Network::prepare(Position::State &position, Position::Pool &positions, const
             }
             if (!possible) continue;
         }
-        if (assumptions.size >= 2 && !(Position().countWays(position, assumptions, positions) > 0)) continue;
+        long double ways = 0;
+        if (assumptions.size >= 2) {
+            ways = Position().countWays(position, assumptions, positions);
+            if (!(ways > 0)) continue;
+        }
+        if (expert) {
+            // 双击存活等价于目标旗全部为雷。多面未确定旗复用上面的相容布局数。
+            long double loss = 0;
+            if (move.kind == Move::Kind::Open) loss = risk[cell];
+            else if (assumptions.size == 1) loss = 1 - risk[assumptions[0].cell];
+            else if (assumptions.size > 1) loss = 1 - ways / probability.totalWays;
+            moveRisk.push_back(loss);
+            hasSafe |= safe;
+        }
         decision.moves.push_back({move, safe, plan.opened});
     }
     const int count = decision.moves.size;
@@ -131,6 +154,14 @@ int Network::prepare(Position::State &position, Position::Pool &positions, const
         if (count) unique = decision.moves[0].move;
         decision.moves.clear();
         return count;
+    }
+    if (expert) {
+        const long double limit = hasSafe ? 0.1L : *std::min_element(moveRisk.data, moveRisk.data + count);
+        int kept = 0;
+        for (int i = 0; i < count; ++i)
+            if (moveRisk[i] <= limit + 1e-12L || (played && decision.moves[i].move == *played))
+                decision.moves[kept++] = decision.moves[i];
+        decision.moves.resize(kept);
     }
     features(position, decision);
     return count;
@@ -198,8 +229,8 @@ void Network::features(const Position::State &position, Decision &decision) {
 }
 
 void Network::infer(const Model &model, const Decision &decision, vector<float> &scores) {
-    const int rows = model.rows(), cols = model.cols(), n = rows * cols, stride = cols + 2;
-    assert_(model.hasWeights() && decision.boardFeatures.size == 20 * n &&
+    const int rows = decision.rows, cols = decision.cols, n = rows * cols, stride = cols + 2;
+    assert_(model.supports(rows, cols) && model.hasWeights() && decision.boardFeatures.size == 20 * n &&
                 decision.candidateFeatures.rows() == (int)decision.moves.size && decision.candidateFeatures.cols() == 9,
             "网络输入或权重不完整");
     Topology &topology = getWorkspace().topology;

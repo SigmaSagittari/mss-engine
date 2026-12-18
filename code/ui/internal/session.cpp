@@ -487,10 +487,15 @@ struct Session::State {
         }
         return true;
     }
-    bool thrConfig(int id, int rows, int cols, ThrP::Config &out) const {
+    bool thrConfig(int id, int rows, int cols, ThrP::Config &out, Error &error) const {
         const std::string fallback = text(field(id, "fallback"));
-        if (fallback == "Network") out = ThrP::Config(thrp::Network::Config{rows, cols});
-        else if (fallback == "JavaSafeEff") {
+        const bool preferNetwork = fallback == "PreferNetwork";
+        if ((preferNetwork || fallback == "Network") && model && model->supports(rows, cols))
+            out = ThrP::Config(thrp::Network::Config{rows, cols});
+        else if (fallback == "Network") {
+            error = Error::ModelMismatch;
+            return false;
+        } else if (preferNetwork || fallback == "JavaSafeEff") {
             thrp::JavaSafeEff::Config java;
             if (!winConfig(field(id, "winRate"), java.winRate)) return false;
             if (java.winRate.anytime.hasValue() && !java.winRate.anytime->recommendationBudget.hasValue()) return false;
@@ -845,15 +850,10 @@ struct Session::State {
                 a.hasWin = true;
             } else {
                 ThrP::Config cfg;
-                if (!thrConfig(field("config"), a.board.rows, a.board.cols, cfg)) return false;
-                const bool network = cfg.fallback() == ThrP::Config::Fallback::Network;
-                if (network && (!model || !model->supports(a.board.rows, a.board.cols))) {
-                    error = Error::ModelMismatch;
-                    return false;
-                }
+                if (!thrConfig(field("config"), a.board.rows, a.board.cols, cfg, error)) return false;
                 a.exact.clear();
                 start(a.thr);
-                if (network) ThrP().start(*a.thr.position, a.thr.pool, cfg, *model, requested, a.exact, a.thrResult);
+                if (cfg.fallback() == ThrP::Config::Fallback::Network) ThrP().start(*a.thr.position, a.thr.pool, cfg, *model, requested, a.exact, a.thrResult);
                 else ThrP().start(*a.thr.position, a.thr.pool, cfg, requested, a.exact, a.thrResult);
                 a.hasThr = true;
             }
@@ -1041,11 +1041,7 @@ struct Session::State {
         WinRate::Config win;
         if (mode == "Efficiency") {
             if (Review().difficulty(s.rows, s.cols, s.mines) == Review::Difficulty::Unsupported) return false;
-            if (!thrConfig(field("config"), s.rows, s.cols, thr)) return false;
-            if (thr.fallback() == ThrP::Config::Fallback::Network && (!model || !model->supports(s.rows, s.cols))) {
-                error = Error::ModelMismatch;
-                return false;
-            }
+            if (!thrConfig(field("config"), s.rows, s.cols, thr, error)) return false;
         } else if (mode != "WinRate" || !winConfig(field("config"), win)) return false;
         Game &g = *review.scoring;
         const bool more = review.scored < review.frames.size;

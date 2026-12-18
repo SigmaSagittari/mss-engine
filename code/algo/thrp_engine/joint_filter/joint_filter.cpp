@@ -756,7 +756,7 @@ bool JointFilter::choice(Diagram &diagram, int variable, Edge safe, Edge mine, E
 }
 
 // 按雷图取两条策略的较小击数，或按 3BV 后缀和当前余额裁剪。
-template <bool filter, bool Cancellable, class Diagram, class Edge, class Weights>
+template <bool filtering, bool Cancellable, class Diagram, class Edge, class Weights>
 bool JointFilter::apply(Cancellation *task, Diagram &diagram, Edge a, Edge b, const Diagram &other, long long balance, Weights weights, Edge &answer,
                         std::uint64_t &memoryLeft) {
     using Node = Workspace::DecisionDiagram::Node;
@@ -764,10 +764,10 @@ bool JointFilter::apply(Cancellation *task, Diagram &diagram, Edge a, Edge b, co
     using Frame = Workspace::DecisionDiagram::Frame;
     const vector<Node> &nodes = diagram.nodes, &right = other.nodes;
     vector<Frame> &stack = diagram.tables.stack;
-    vector<Workspace::DecisionDiagram::Cached> &cache = filter ? diagram.tables.limits : diagram.tables.minima;
+    vector<Workspace::DecisionDiagram::Cached> &cache = filtering ? diagram.tables.limits : diagram.tables.minima;
     auto descend = [&](Edge &answer) -> bool {
         int offset;
-        if constexpr (filter) {
+        if constexpr (filtering) {
             if (!a.node || !b.node) {
                 answer = {0, 0};
                 return true;
@@ -803,7 +803,7 @@ bool JointFilter::apply(Cancellation *task, Diagram &diagram, Edge a, Edge b, co
             b.value -= offset;
         }
 
-        unsigned long long delta = filter ? (unsigned long long)(balance) : (unsigned long long)(a.value - b.value);
+        unsigned long long delta = filtering ? (unsigned long long)(balance) : (unsigned long long)(a.value - b.value);
         const Pair key{a.node, b.node, unsigned(delta), unsigned(delta >> 32)};
         if (cache.size) {
             const Workspace::DecisionDiagram::Cached &entry = cache[Pair::Hash()(key) & (cache.size - 1)];

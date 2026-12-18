@@ -20,6 +20,7 @@ struct Network {
         bool loadWeights(span<const float> weights);
         int rows() const;
         int cols() const;
+        // 16×16 权重也用于 16×30，实际推理尺寸由 Decision 提供。
         bool supports(int rows, int cols) const;
         bool hasWeights() const;
 
@@ -37,11 +38,12 @@ struct Network {
             std::uint8_t opened; // 双击直接揭开的邻格，单开为 0。
         };
 
+        int rows, cols;
         vector<Candidate> moves;       // 只保留已通过精确校验的候选，顺序与推理输出一致。
         vector<float> boardFeatures;   // 全盘共享一行，size 为特征维度及步长，单位为 float。
         Grid<float> candidateFeatures; // 每招一行，rows() == moves.size，cols() 为特征维度及行步长，单位为 float。
 
-        Decision() = default;
+        Decision() : rows(0), cols(0) {}
         Decision(const Decision &) = delete;
         Decision &operator=(const Decision &) = delete;
         void swap(Decision &other);
@@ -61,10 +63,11 @@ struct Network {
     };
 
     // 局面尺寸须满足 配置的行列数，不匹配视为配置错误，触发 assert_。
-    // 按当前概率枚举候选，严格保优剪枝后精确校验存活性。返回存活数，先清空 decision。
-    // 恰剩一招时只写 unique，交由 MoveProof 发布。至少两招时才提取特征并填充 decision。
+    // 按当前概率枚举候选，严格保优剪枝后精确校验存活性。返回风险筛选前的存活数，先清空 decision。
+    // 原本唯一时只写 unique，清空 decision.moves。16×30 有安全招时限风险 10%，否则只留最低风险招。
+    // 至少两招时按 decision.moves.size 推理。复盘传入的实招只豁免风险筛选，不跳过存活校验。
     int prepare(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
-                const Config &config, Move &unique, Decision &decision);
+                const Config &config, Move &unique, Decision &decision, const Move *played = nullptr);
     // 同步推理要求 model.hasWeights()，否则触发 assert_。按候选顺序覆写 scores，每招一个分值。
     void infer(const Model &model, const Decision &decision, vector<float> &scores);
     // 同步与外部推理共用。按候选顺序传入分值，直接返回选中的招，仅在需要时覆写完整快照。

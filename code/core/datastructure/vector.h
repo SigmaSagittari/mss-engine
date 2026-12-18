@@ -87,16 +87,16 @@ template <typename T> struct vector {
 
   private:
     // 仅扩容时检查元素数和字节数。最后一次增长允许小于两倍。
-    static constexpr mss::size_t maxCount = (std::numeric_limits<mss::size_t>::max)() / sizeof(T);
+    constexpr mss::size_t maxCount() const { return (std::numeric_limits<mss::size_t>::max)() / sizeof(T); }
 
     mss::size_t resizeCapacity(mss::size_t count) const {
-        assert_(count <= maxCount, "数组长度超过可寻址范围");
-        if (capacity > maxCount / 2) return maxCount;
+        assert_(count <= maxCount(), "数组长度超过可寻址范围");
+        if (capacity > maxCount() / 2) return maxCount();
         return count > capacity * 2 ? count : capacity * 2;
     }
 
     mss::size_t appendCapacity() const {
-        assert_(capacity < maxCount, "数组已达到可寻址上限");
+        assert_(capacity < maxCount(), "数组已达到可寻址上限");
         return capacity == 0 ? 4 : resizeCapacity(capacity + 1);
     }
 
