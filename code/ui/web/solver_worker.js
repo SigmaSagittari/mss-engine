@@ -1,7 +1,7 @@
 importScripts("./mss.js");
 
 async function load() {
-    const module = await createMss();
+    const module = await createMss({locateFile: file => new URL(file, self.location.href).href + self.location.search});
     const response = await fetch("./w64.f32");
     if (response.ok) {
         const weights = new Float32Array(await response.arrayBuffer());

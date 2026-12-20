@@ -126,30 +126,45 @@ async function capture() {
     }
 }
 async function sendReplay(destination) {
+    let tab;
+    const pending = () => {
+        try { return tab && !tab.closed && tab.location.href === "about:blank"; }
+        catch { return false; }
+    };
     try {
-        const code = await encode(await capture());
-        if (destination) location.assign(destination + "#review=" + code);
-        else {
-            try {
-                await navigator.clipboard.writeText(code);
-                alert("Replay copied. Paste it in MSS Reviewer (Ctrl+V).");
-            } catch {
-                prompt("Copy this replay and paste in MSS Reviewer:", code);
-            }
+        if (destination) {
+            tab = window.open("about:blank","_blank");
+            if (!tab) throw new Error("Allow pop-ups to open MSS Reviewer in a new tab.");
+            tab.opener = null;
         }
+        const code = await encode(await capture());
+        if (tab) {
+            if (pending()) tab.location.replace(destination + "#review=" + code);
+            return;
+        }
+        try {
+            await navigator.clipboard.writeText(code);
+        } catch {
+            prompt("Copy this replay and paste in MSS Reviewer:", code);
+            return;
+        }
+        alert(navigator.language.startsWith("zh")
+            ? "录像码已复制，回到 MSS 复盘页面按 Ctrl+V 粘贴。"
+            : "Replay copied. Paste it in MSS Reviewer (Ctrl+V).");
     } catch (error) {
+        if (pending()) tab.close();
         alert("MSS: " + error.message);
     }
 }
 
 export function bookmark() {
     const link = byId("review-bookmark");
-    const base = location.href.split("#")[0];
+    const base = location.protocol === "file:" ? "" : location.href.split("#")[0];
     const script = "(async()=>{" + encode.toString() + ";" + capture.toString() + ";await (" + sendReplay.toString() + ")(" +
         JSON.stringify(base) + ")})()";
     link.href = "javascript:" + encodeURIComponent(script.replace(/\n\s*/g," "));
     link.onclick = event => event.preventDefault();
-    byId("review-hint").dataset.i18n = "reviewWeb";
+    byId("review-hint").dataset.i18n = base ? "reviewWeb" : "reviewLocal";
 }
 
 function legacy(record) {
