@@ -19,7 +19,7 @@ Minesweeper for play, position analysis, board editing and replay review. The lo
 | Winrate (any board) | Far above top human level |
 | Beginner Efficiency | Far above top human level |
 | Intermediate Efficiency | Slightly below top human level |
-| Expert Efficiency | Not yet implemented |
+| Expert Efficiency | Slightly below top human level |
 
 The win rates, throughput figures and batch DOM speedups below were measured for v0.17.
 

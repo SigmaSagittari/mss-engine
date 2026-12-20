@@ -15,7 +15,7 @@
 #include "algo/thrp_engine/base/three_bv.h"
 #include "algo/thrp_engine/base/topology.h"
 #include "algo/thrp_engine/board_gen/eff_board_gen.h"
-#include "algo/thrp_engine/dom/dom.h"
+#include "algo/thrp_engine/dom/dom_solver.h"
 #include "algo/winrate_engine/long_term_risk/long_term_risk.h"
 #include "ui/internal/codec.h"
 #include "ui/internal/json.h"

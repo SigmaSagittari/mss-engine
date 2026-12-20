@@ -45,7 +45,7 @@ def build(source, work):
         after("else if (regions.size < 2) ", "++counters.dom, ")
         after("const int value = ThrPDom().minimum(geometry.board, board.mines, isolated);", " ++counters.dom;")
     else:
-        after("JointFilter::Result &filtered = getWorkspace().filtered;", " Clock::time_point filterStart = Clock::now();")
+        after("::Result &filtered = getWorkspace().filtered;", " Clock::time_point filterStart = Clock::now();")
         fallback = "        if (!check.running()) return false;"
         end = "    if (!filtered.layouts.size)" if "if (!filtered.layouts.size)" in body else "    for (int i = 0; i < filtered.layouts.size; ++i)"
         after(fallback, "")

@@ -4,7 +4,7 @@
 #include <cmath>
 
 #include "algo/thrp_engine/base/click_plans.h"
-#include "algo/thrp_engine/dom/dom.h"
+#include "algo/thrp_engine/dom/dom_solver.h"
 #include "core/compiler.h"
 
 namespace mss {

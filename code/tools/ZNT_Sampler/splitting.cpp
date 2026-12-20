@@ -1,6 +1,6 @@
 #include "splitting.h"
 
-#include "algo/thrp_engine/dom/dom.h"
+#include "algo/thrp_engine/dom/dom_solver.h"
 #include "algo/thrp_engine/board_gen/eff_board_gen.h"
 #include "algo/thrp_engine/base/three_bv.h"
 

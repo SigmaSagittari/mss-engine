@@ -7,7 +7,11 @@
 #include <cstring>
 #include "core/algorithm/neighbors.h"
 #include "game/game.h"
+#if __has_include("algo/thrp_engine/dom/dom_solver.h")
+#include "algo/thrp_engine/dom/dom_solver.h"
+#else
 #include "algo/thrp_engine/dom/dom.h"
+#endif
 #include "algo/thrp_engine/move_proof/move_proof.h"
 #include "algo/winrate_engine/bruteforce/bruteforce.h"
 #include "algo/winrate_engine/strategy/anytime_search/anytime_search.h"

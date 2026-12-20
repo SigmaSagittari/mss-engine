@@ -1,7 +1,7 @@
 #include "game_play.h"
 
 #include "algo/thrp_engine/bruteforce/bruteforce.h"
-#include "algo/thrp_engine/dom/dom.h"
+#include "algo/thrp_engine/dom/dom_solver.h"
 #include "algo/thrp_engine/board_gen/eff_board_gen.h"
 #include "algo/thrp_engine/base/three_bv.h"
 #include "algo/thrp_engine/move_proof/move_proof.h"
