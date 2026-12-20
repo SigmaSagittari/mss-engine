@@ -1,15 +1,15 @@
-import {request} from "./api.js?t=1797763897";
-import {byId, textElement, updateText} from "./view.js?t=1797763897";
-import {tr, formatCount} from "./i18n.js?t=1797763897";
-import {displayBoard} from "./board.js?t=1797763897";
-import {initSettings, isEfficiency} from "./settings.js?t=1797763897";
-import {initNewGame} from "./new_game.js?t=1797763897";
-import {initEditor} from "./editor.js?t=1797763897";
+import {request} from "./api.js?t=1797765273";
+import {byId, textElement, updateText} from "./view.js?t=1797765273";
+import {tr, formatCount} from "./i18n.js?t=1797765273";
+import {displayBoard} from "./board.js?t=1797765273";
+import {initSettings, isEfficiency} from "./settings.js?t=1797765273";
+import {initNewGame} from "./new_game.js?t=1797765273";
+import {initEditor} from "./editor.js?t=1797765273";
 
-import {initAnalysis} from "./analysis.js?t=1797763897";
-import {initReviewer} from "./reviewer.js?t=1797763897";
-import {initData} from "./data.js?t=1797763897";
-import {initTrack} from "./track.js?t=1797763897";
+import {initAnalysis} from "./analysis.js?t=1797765273";
+import {initReviewer} from "./reviewer.js?t=1797765273";
+import {initData} from "./data.js?t=1797765273";
+import {initTrack} from "./track.js?t=1797765273";
 
 const probability = byId("probability-display");
 const track = initTrack(seek);
@@ -74,19 +74,22 @@ function render() {
     byId("cell-editor").hidden = !analyzing;
     byId("analysis-button").hidden = !playing && !analyzing;
     byId("analysis-button").disabled = !playing && !analyzing;
-    byId("new-game").hidden = reviewing;
-    const full = editing && state.mines === state.cells.length;
+    byId("new-game").hidden = !playing;
     byId(mode + "-mode").checked = true;
-    byId("editor-mode").disabled = mode === "analysis";
-    byId("analysis-mode").disabled = byId("play-mode").disabled = full;
+    byId("send-to").hidden = analyzing || !state;
+    byId("send-play").hidden = playing;
+    byId("send-play").disabled = editing ? state.mines === state.cells.length : !state?.move;
+    byId("send-analysis").hidden = editing;
+    byId("send-editor").hidden = editing;
+    byId("send-editor").disabled = reviewing && !review.generated;
+    byId("send-review").hidden = !playing;
+    byId("send-review").disabled = !play.finished;
     byId("play-until-no-safe").hidden = !playing;
     byId("play-until-no-safe").disabled = !playing || play.finished;
     byId("history").hidden = !playing;
     byId("editor-controls").hidden = !editing;
     document.querySelector(".board-scroll").hidden = !state;
     byId("play-stats").hidden = !playing;
-    byId("review-open").hidden = !playing || !play.finished;
-    byId("to-editor").hidden = !playing || !play.finished || !play.generated;
     byId("board-count-row").hidden = !playing || play.finished || !probability.checked || !play.probability;
     byId("board-meta").textContent = "";
     byId("mine-counter").textContent = "";
@@ -142,9 +145,9 @@ async function refreshProbability() {
 }
 
 function publish(data, fresh) {
-    analysis.leave();
-    if (mode === "review") review.leave();
-    const id = ++epoch;
+    enter("play");
+    analysis.resetPlay();
+    const id = epoch;
     const finished = data.state !== "Running";
     if (fresh) startTime = elapsed = 0;
     if (startTime && (finished || !data.clicks)) {
@@ -158,8 +161,6 @@ function publish(data, fresh) {
         lost: data.state === "Lost", won: data.state === "Won", finished, lostCell:data.exploded,
         effOpening: new Set(data.opening), firstMove: !data.cursor};
     if (!data.probability && probability.checked) play.probability = previous;
-    mode = "play";
-    notify("");
     render();
     if (finished) {
         request("play/result").then(({zini}) => {
@@ -196,44 +197,60 @@ function seek(index, delta = 0) {
 
 byId("play-until-no-safe").onclick = () => sequence(() => operate("play/action", {kind:"playUntilNoSafe"}));
 
-async function change(next, source) {
+function enter(next) {
     ++epoch;
     notify("");
-    const previous = mode;
     analysis.leave();
-    if (previous === "review") review.leave();
-    if (next === "editor") {
-        const layout = previous === "play" || !edited ? await request("play/editor") : edited;
-        mode = next;
-        await editor.load(layout);
-    } else if (previous === "editor" && next === "play") {
-        newGame.reset();
-        await start("editor/play", {});
-    } else if (next === "analysis") {
-        const board = previous === "review" ? review.frame ?
-            await request("reviewer/analysis",{index:review.index}) : await request("play/analysis") :
-            await request(previous + "/analysis");
-        mode = next;
-        await analysis.load(board);
-    } else if (next === "review") {
-        mode = next;
-        if (previous === "play" && play.finished && (!source || source === "play")) await review.fromPlay(play);
-        else if (source) await review.load(source);
-        else await review.enter();
-    } else {
-        mode = next;
-        render();
-        if (play.finished) {
+    if (mode === "review") review.leave();
+    mode = next;
+}
+
+async function change(next) {
+    if (next === mode) return;
+    if (next === "editor" && !edited)
+        return importState({mode:next,source:{rows:9,cols:9,mines:0,layout:"0".repeat(81)}});
+    if (next === "analysis" && !analysis.state)
+        return importState({mode:next,source:{rows:9,cols:9,mines:10,cells:"?".repeat(81),flags:[],opens:0}});
+    enter(next);
+    if (next === "review") return review.enter();
+    render();
+    if (next === "play") {
+        if (!play.finished) await refreshProbability();
+        else if (play.zini == null) {
             play.zini = (await request("play/result")).zini;
             render();
-        } else await refreshProbability();
+        }
     }
 }
 
-for (const radio of document.querySelectorAll('[name="workspace"]'))
-    radio.onchange = () => sequence(() => change(radio.id.split("-")[0]));
-byId("to-editor").onclick = () => sequence(() => change("editor"));
-byId("review-open").onclick = () => sequence(() => change("review","play"));
+async function send(target) {
+    const occupied = {play:play.generated || play.length,analysis:analysis.state,editor:edited,review:review.frame};
+    const random = mode === "play" && target === "editor" && !play.generated;
+    const prompt = occupied[target] ? tr("replaceBoard",byId("send-"+target).textContent) : "";
+    if (random || prompt) {
+        const note = random ? tr("randomEditor",play.cols,play.rows,play.mines) : "";
+        if (!confirm([note,prompt].filter(Boolean).join("\n"))) return;
+    }
+    const from = mode === "review" ? "reviewer" : mode;
+    const body = mode === "review" ? {index:review.index} : {};
+    if (mode === "review") review.leave();
+    if (target === "review") return openPage(target,null);
+    if (target === "play") body.probability = probability.checked;
+    const data = await request(from + "/" + target,body);
+    await openPage(target,data);
+}
+
+for (const radio of document.querySelectorAll('[name="workspace"]')) {
+    const target = radio.id.split("-")[0];
+    radio.onchange = () => sequence(() => change(target));
+    const button = byId("send-"+target);
+    button.onclick = () => {
+        const source = mode;
+        sequence(() => {
+            if (mode === source && !button.disabled && !button.hidden && !byId("send-to").hidden) return send(target);
+        });
+    };
+}
 for (const button of document.querySelectorAll("[data-close]"))
     button.onclick = () => button.closest("dialog").close();
 
@@ -255,20 +272,19 @@ async function importState({hash,mode:target,source}) {
         target = data.mode.toLowerCase();
         source = data.state;
     } else if (target === "analysis") source = await request("analysis/set",source);
-    function commit() {
-        ++epoch;
-        analysis.leave();
-        if (mode === "review" && target !== "review") review.leave();
-        mode = target;
-        notify("");
-    }
-    if (target === "review") return review.load(source,0,null,commit);
+    return openPage(target,source);
+}
+function openPage(target,source) {
+    const commit = () => enter(target);
+    if (target === "review") return review.load(source,0,commit);
     if (target === "editor") return editor.load(source,commit);
-    commit();
     if (target === "play") {
         newGame.reset();
         publish(source,true);
-    } else await analysis.load(source);
+    } else {
+        commit();
+        return analysis.load(source);
+    }
 }
 function restore() {
     const hash = location.hash;
@@ -279,15 +295,12 @@ async function init() {
     host.info = await request("session/info");
     await initSettings(host.info, changed => {
         if (!play) return;
-        if (["environment","shape","solver"].includes(changed)) review.invalidate();
-        if (mode === "editor" && ["environment","shape"].includes(changed)) return sequence(editor.inspect);
-        if (mode === "review") {
-            if (changed === "environment" || changed === "shape" || changed === "solver") sequence(() => review.enter());
-            else render();
-            return;
-        }
         sequence(async () => {
+            const reset = ["environment","shape","solver"].includes(changed);
+            if (reset) review.invalidate();
             await analysis.settings(changed);
+            if (edited && ["environment","shape"].includes(changed)) await editor.inspect();
+            if (mode === "review" && reset) return review.enter();
             if (["shape","environment","probability-display"].includes(changed)) await refreshProbability();
         });
     });

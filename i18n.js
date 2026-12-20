@@ -11,7 +11,17 @@ const messages = {
     ],
     history: ["操作进度", "Actions", "Thao tác"],
     editor: ["布雷编辑器", "Board Editor", "Chỉnh sửa bàn"],
-    toEditor: ["转到布雷编辑器", "Open in Board Editor", "Mở trình chỉnh sửa"],
+    sendTo: ["发送到", "Send to", "Gửi đến"],
+    randomEditor: [
+        (c,r,m) => `本局尚未布雷。要在编辑器中随机生成 ${c}×${r}、${m} 雷的棋盘吗？原局不变。`,
+        (c,r,m) => `No mines have been placed yet. Generate a random ${c}×${r} board with ${m} mines in Board Editor? Your game will stay unchanged.`,
+        (c,r,m) => `Ván này chưa đặt mìn. Tạo bàn ngẫu nhiên ${c}×${r} với ${m} mìn trong trình chỉnh sửa? Ván hiện tại sẽ không thay đổi.`
+    ],
+    replaceBoard: [
+        page => "发送到「" + page + "」将覆盖该页面的现有内容。继续吗？",
+        page => "Replace the current contents of " + page + "?",
+        page => "Thay thế nội dung hiện tại của " + page + "?"
+    ],
     showDom: ["展示 DOM 路径", "Show DOM path", "Hiện đường DOM"],
     both: ["单开 + 双击", "Open + Chord", "Mở + Bấm đúp"],
     copyLink: ["复制链接","Copy link","Sao chép liên kết"],

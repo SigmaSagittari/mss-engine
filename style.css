@@ -372,7 +372,8 @@ button.help-icon {
 .dom-both { background: linear-gradient(45deg, rgb(229, 255, 165) 50%, rgb(163, 209, 255) 50%); }
 .cell.open { border: 0; border-top: 1px solid #808080; border-left: 1px solid #808080; }
 .cell.wrong { text-decoration: line-through; }
-#review-open, #to-editor { width: 100%; margin-top: 8px; }
+#send-to > div { display: flex; flex-wrap: wrap; gap: 8px; }
+#send-to button { flex: 1 0 auto; }
 .mode-tabs input:disabled + label { opacity: .45; cursor: default; }
 
 

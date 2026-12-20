@@ -1,12 +1,12 @@
-import {byId,textElement} from "./view.js?t=1797763897";
-import {request,interrupt} from "./api.js?t=1797763897";
-import {tr} from "./i18n.js?t=1797763897";
-import {isBeginner,thrConfig,winConfig} from "./config.js?t=1797763897";
-import {isProbabilityScore} from "./results.js?t=1797763897";
-import {isEfficiency} from "./settings.js?t=1797763897";
-import {candidates,moveLabel,resetSelection} from "./candidates.js?t=1797763897";
-import {bookmark,parseReplay} from "./replay_import.js?t=1797763897";
-import {follow} from "./track.js?t=1797763897";
+import {byId,textElement} from "./view.js?t=1797765273";
+import {request,interrupt} from "./api.js?t=1797765273";
+import {tr} from "./i18n.js?t=1797765273";
+import {isBeginner,thrConfig,winConfig} from "./config.js?t=1797765273";
+import {isProbabilityScore} from "./results.js?t=1797765273";
+import {isEfficiency} from "./settings.js?t=1797765273";
+import {candidates,moveLabel,resetSelection} from "./candidates.js?t=1797765273";
+import {bookmark,parseReplay} from "./replay_import.js?t=1797765273";
+import {follow} from "./track.js?t=1797765273";
 
 const get = name => byId("review-"+name);
 const colors = {Great:"#5c8bb0",Best:"#81b64c",Good:"#96af8b",Inaccurate:"#f7c631",
@@ -16,7 +16,7 @@ const title = grade => ["Opening","Unknown","Pending"].includes(grade) ? tr("rev
 export function initReviewer(host) {
     bookmark();
     let epoch = 0, view = 0, index = 0, target = 0, frame, game, fragment, timer;
-    let ratings = [], counts = {}, origin, dirty, running, paused;
+    let ratings = [], counts = {}, dirty, running, paused;
     const unsupported = () => isEfficiency() && !game.efficiencySupported;
     const safe = item => item?.hasSafe && item.playedSafe;
     const first = i => ratings[i]?.start ?? i;
@@ -34,6 +34,7 @@ export function initReviewer(host) {
         paused = true;
         if (running === epoch) interrupt();
         ++view;
+        target = index;
         stop();
         get("error").hidden = true;
     }
@@ -142,16 +143,15 @@ export function initReviewer(host) {
             if (running === id) running = null;
         });
     }
-    async function load(input, current = 0, sourcePlay = null, commit) {
+    async function load(input, current = 0, commit) {
         const previous = epoch;
-        const source = input === "play" ? null : await parseReplay(input);
+        const source = input === null ? null : await parseReplay(input);
         if (previous !== epoch) return;
         const data = source ? await request("reviewer/load",source) : await request("play/reviewer");
         if (previous !== epoch) return;
         leave();
         const id = ++epoch;
         if (commit) commit();
-        origin = sourcePlay;
         dirty = false;
         game = data;
         fragment = (await request("url/encode",{mode:"Reviewer"})).fragment;
@@ -169,10 +169,10 @@ export function initReviewer(host) {
         if (id === epoch) resume();
     }
     function receive(input) {
-        load(input).catch(()=>{
+        host.sequence(() => load(input).catch(()=>{
             get("error").hidden = false;
             get("error").textContent = tr("reviewInvalid");
-        });
+        }));
     }
     function step(delta) {
         stop();
@@ -196,7 +196,7 @@ export function initReviewer(host) {
     get("replace").onclick = () => {
         leave();
         ++epoch;
-        origin = frame = game = fragment = null;
+        frame = game = fragment = null;
         if (location.hash.startsWith("#review=")) history.replaceState(null,"",location.pathname+location.search);
         host.render();
     };
@@ -217,9 +217,9 @@ export function initReviewer(host) {
     });
     return {draw,load,leave,get frame(){return frame;},get index(){return index;},
         invalidate(){dirty = true;},
-        fromPlay(play){return origin === play ? this.enter() : load("play",0,play);},
+        get generated(){return game?.generated;},
         enter(){
-            if (fragment && dirty) return load(fragment,index,origin);
+            if (fragment && dirty) return load(fragment,index);
             host.render();
             if (fragment) {
                 follow(track,index);

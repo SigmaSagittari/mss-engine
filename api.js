@@ -2,9 +2,9 @@ const token = document.querySelector('meta[name="mss-token"]').content;
 const native = token !== "__MSS_TOKEN__";
 if (!native && !crossOriginIsolated && navigator.serviceWorker && !navigator.serviceWorker.controller) {
     navigator.serviceWorker.addEventListener("controllerchange", () => location.reload(), {once:true});
-    navigator.serviceWorker.register("./coi-serviceworker.js?t=1797763897").catch(() => {});
+    navigator.serviceWorker.register("./coi-serviceworker.js?t=1797765273").catch(() => {});
 }
-const worker = native ? null : new Worker("./solver_worker.js?t=1797763897");
+const worker = native ? null : new Worker("./solver_worker.js?t=1797765273");
 export const interruptible = native || crossOriginIsolated;
 let serial = crypto.getRandomValues(new Uint32Array(1))[0] & 0x3fffffff;
 let tail = Promise.resolve(), active;
