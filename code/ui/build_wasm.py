@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 
 
 def git(cwd, *args, env=None):
@@ -28,6 +29,22 @@ def build(code, output):
         "-sEXPORTED_RUNTIME_METHODS=ccall,UTF8ToString,HEAPF32",
         "-o", str(output / "mss.js")
     ], check=True)
+
+
+def package(web, output):
+    timestamp = str(int(time.time()))
+    references = re.compile(r'"((?:\./)?[\w-]+\.(?:js|css|f32))"')
+    for file in web.iterdir():
+        if not file.is_file() or file.name in ("mss.js", "mss.wasm", "timestamp.json"):
+            continue
+        target = output / file.name
+        if file.suffix in (".html", ".js"):
+            text = references.sub(r'"\1?t=' + timestamp + '"', file.read_text(encoding="utf-8"))
+            target.write_text(text, encoding="utf-8", newline="\n")
+        else:
+            shutil.copyfile(file, target)
+    (output / "timestamp.json").write_bytes(timestamp.encode("ascii"))
+    (output / ".nojekyll").touch()
 
 
 def publish(repository, output, checkout):
@@ -79,10 +96,7 @@ def main():
             staging = Path(directory)
             output = staging / "site"
             build(code, output)
-            for file in (code / "ui/web").iterdir():
-                if file.is_file() and file.name not in ("mss.js", "mss.wasm"):
-                    shutil.copyfile(file, output / file.name)
-            (output / ".nojekyll").touch()
+            package(code / "ui/web", output)
             publish(code.parent, output, staging / "gh-pages")
     else:
         build(code, args.output.resolve() if args.output else code / "ui/web")
