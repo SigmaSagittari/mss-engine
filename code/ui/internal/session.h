@@ -51,7 +51,7 @@ struct Session {
     // 未加载模型时行列为 0。WASM 线程上限为 1。
     // Play
     // play/probability {} 仅用于进行中的对局，返回 {totalWays,mineProbability}，已揭格为 null。
-    // play/new、play/action、play/seek、play/eff/accept、editor/play 可传 probability 布尔值，默认关闭。
+    // play/new、play/action、play/seek、play/eff/accept、editor/play、reviewer/play 可传 probability 布尔值，默认关闭。
     // 开启时进行中的至多 1024 格对局随 Play 返回 probability；更大盘面单独请求。
     // 找盘采纳后 cursor 为零时附 opening 最大零区格号，普通开局和分享码不保存。
     //   play/new {rows,cols,mines,seed?} -> Play，标准难度也传 Spec。省略种子时由会话生成。
@@ -60,7 +60,7 @@ struct Session {
     //   拖动不截断，只有新有效操作覆盖未来。play/analysis {} -> Board，play/editor {} -> Layout（未布雷时按当前规格独立随机布雷，保留原局）。
     //   短边超过 16 格时，终局 zini 与找盘命中的 dom 均返回 -1，表示未计算精确最少击数。
     //   play/result {} -> {zini}，仅终局可查询。
-    //   play/reviewer {} -> {length,rows,cols,mines,efficiencySupported}（须终局，载入复盘并定位到起点）。
+    //   play/reviewer {} -> {length,rows,cols,mines,generated,efficiencySupported}（须终局，载入复盘并定位到起点）。
     //   play/eff/start {rows,cols,mines,seed,target:Ratio,extraClicks} -> Progress，续搜时以 nextSeed 启动。
     //   play/eff/advance {attemptBudget}、play/eff/progress {}、play/eff/stop {} -> Progress。
     //   Progress = {status:Searching|Found|Stopped,attempts,domCalls,nextSeed}，命中另带 {seed,opening,board:Layout,threeBV,dom}。
@@ -73,6 +73,7 @@ struct Session {
     // 无解时附 checkError:None|BasicConflict|MineCountConflict|ComponentConflict。
     //   settings {shapeAlgo:auto|autoSA} -> {templateCount}
     //   analysis/cell {cell,risk?:{prefix,eventLimit}} -> {cell,mineProbability,outcomes,risk?:{body,compensation,restrictions}}，未揭格的 outcomes 对应数字 0..8 和爆炸。
+    //   胜率和效率搜索的 start、advance 可传 play:true，在当前对局上独立搜索，不修改分析草稿。
     //   analysis/winrate/start {config:WinConfig,requested?}、analysis/winrate/advance {nodeBudget}、
     //   analysis/winrate/stop {} -> WinResult。analysis/thrp/start {config:ThrConfig,requested?}、
     //   analysis/thrp/advance {queryBudget}、analysis/thrp/stop {} -> ThrResult。
@@ -96,16 +97,17 @@ struct Session {
     //   editor/inspect {board:Layout,showDom:bool,budget?} -> {numbers,threeBV}，numbers 行优先，雷为 9。
     //   showDom 为 false 时跳过 DOM；为 true 时调用 Dom::plan 并附 {clicks,moves:Move[]}。
     //   budget 为总击数上限，省略或 -1 不限，超限 clicks=-1 且 moves=[]。全雷图仅供编辑。
-    //   editor/play {} -> Play，从当前自摆雷图开局。editor/analysis {} -> Board，全隐藏，实旗和计击清零。
+    //   editor/play {} -> Play，从当前自摆雷图开局。
     //
     // Reviewer
     //   旧回放 legacy:true 可包含 playUntilNoSafe 和 idle，返回 ends 对应每个原始决策结束后的帧下标。
-    //   reviewer/load Replay | {fragment} -> {length,rows,cols,mines,efficiencySupported}，length 为决策手数。reviewer/frame {index} -> {board:Board,clicks,move?}，
+    //   reviewer/load Replay | {fragment} -> {length,rows,cols,mines,generated,efficiencySupported}，length 为决策手数。reviewer/frame {index} -> {board:Board,clicks,move?}，
     // 0..length 为决策前帧，length 为末帧，浏览独立于评分进度。reviewer/next {mode:Efficiency|WinRate,config}
     //   效率复盘的 BruteForce 结果另含 scoring，取值与 ThrConfig.exact.scoring 一致。
     //   -> {done,first,decision,board,clicks,endClicks,move,grade,loss?,candidates:[{move,score?}],engine}，结束时仅 {done:true}。
     //   config 分别为 ThrConfig 或 WinConfig。效率从末手向前评分，胜率从首手向后评分。每次处理一手，取消后重试同一手。
     //   效率仅支持初、中、高级。正分对零分时 loss 为字符串 "∞"。效率附 proved,island:{kind,before?,spent?,after?}，胜率附 hasSafe,playedSafe。
+    //   reviewer/play {index} -> Play，从非末帧继续，只保留此前的原始操作。reviewer/editor {} -> Layout，读取已生成的原始雷图。
     //   reviewer/analysis {index} -> Board，复制当前帧决策前的可见局面、实旗和 opens。
     //
     // 分享与模型

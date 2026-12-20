@@ -114,8 +114,6 @@
                 </div>
                 <div id="board-count-row" class="candidate-row" hidden><span data-i18n="layoutCount"></span><strong id="board-count"></strong></div>
                 <div id="metrics"></div>
-                <button class="primary" id="review-open" data-i18n="reviewOpen" hidden></button>
-                <button id="to-editor" data-i18n="toEditor" hidden></button>
             </section>
             <section id="analysis-result" class="details">
                 <h2 data-i18n="results"></h2>
@@ -189,6 +187,15 @@
                     <div data-i18n="riskRemainder"></div>
                     <div data-detail="risk-restriction-distribution"></div>
                 </section>
+            </section>
+            <section id="send-to" class="details" hidden>
+                <h2 data-i18n="sendTo"></h2>
+                <div>
+                    <button id="send-play" data-i18n="play"></button>
+                    <button id="send-analysis" data-i18n="analysis"></button>
+                    <button id="send-editor" data-i18n="editor"></button>
+                    <button id="send-review" data-i18n="reviewer"></button>
+                </div>
             </section>
         </aside>
     </main>
