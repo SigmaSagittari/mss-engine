@@ -66,7 +66,7 @@ struct Session::State {
                 probability.reset();
             }
         }
-    } analysis;
+    } draft, playSearch;
 
     struct Finder {
         enum class Status { Idle, Searching, Found, Stopped };
@@ -131,7 +131,7 @@ struct Session::State {
     }
 #endif
 
-    void respond(bool win) {
+    void respond(Analysis &analysis, bool win) {
 #ifdef __EMSCRIPTEN__
         if ((flags() & 3) != 2) return;
         const int detail = EM_ASM_INT({
@@ -145,13 +145,13 @@ struct Session::State {
         const int detail = snapshotDetail.load(std::memory_order_relaxed);
 #endif
         if (!win) ThrP().advance(0, analysis.exact, analysis.thrResult);
-        publish(win, detail);
+        publish(analysis, win, detail);
     }
 
-    void publish(bool win, int detail) {
+    void publish(const Analysis &analysis, bool win, int detail) {
         JsonWriter out;
-        if (win) writeWin(out, &detail);
-        else writeThr(out, &detail);
+        if (win) writeWin(analysis, out, &detail);
+        else writeThr(analysis, out, &detail);
 #ifdef __EMSCRIPTEN__
         EM_ASM({ postMessage({snapshot: JSON.parse(UTF8ToString($0))}); }, out.text().c_str());
 #else
@@ -418,13 +418,13 @@ struct Session::State {
         }
         while (play.cursor < cursor) apply(*game, play.actions[play.cursor++], exploded);
     }
-    void begin(const PlayState &s) {
+    void begin(const PlayState &s, int cursor) {
         opening.clear();
         play = s;
         game.reset(create(play));
         game->enableUndo();
         play.cursor = 0;
-        seek(s.cursor);
+        seek(cursor);
     }
     bool record(Review::Action a) {
         if (a.kind == Kind::Open && !game->generated() && !game->flags().test(a.cell)) {
@@ -514,7 +514,7 @@ struct Session::State {
                count(field(exact, "jointMemoryBytes"), b.jointMemoryBytes) && count(field(exact, "queryLimit"), b.queryLimit);
     }
 
-    void set(const AnalysisState &b) {
+    void set(Analysis &analysis, const AnalysisState &b) {
         const AnalysisState &old = analysis.board;
         const bool changed = b.rows != old.rows || b.cols != old.cols || b.mines != old.mines ||
                              !std::equal(b.cells[0], b.cells[0] + b.rows * b.cols, old.cells[0]);
@@ -532,7 +532,7 @@ struct Session::State {
             b.cells.resize(b.rows, b.cols, '?');
             std::copy(cells.begin(), cells.end(), b.cells[0]);
         } else {
-            b = analysis.board;
+            b = draft.board;
             const int id = field("changes");
             if (id >= 0) {
                 if (input[id].kind != Json::Array) return false;
@@ -553,15 +553,10 @@ struct Session::State {
         if (b.opens > (std::numeric_limits<int>::max)() - b.flags.popcount()) return false;
         for (int i = 0; i < size; ++i)
             if (b.cells[0][i] >= '0' && b.cells[0][i] <= '8' && b.flags.test(i)) return false;
-        set(b);
+        set(draft, b);
         return true;
     }
-    void clicks(Position::State &p) const {
-        p.flags = analysis.board.flags;
-        p.usedFlags = analysis.board.flags;
-        p.opens = analysis.board.opens;
-    }
-    bool check() {
+    bool check(Analysis &analysis) {
         Search &search = analysis.probability;
         if (!search.position) {
             const AnalysisState &b = analysis.board;
@@ -578,12 +573,14 @@ struct Session::State {
         }
         return analysis.error == Position::CheckError::None;
     }
-    void start(Search &search) {
+    void start(const Analysis &analysis, Search &search) {
         search.position.reset(new Position::State(analysis.probability.position->board, config));
         Position().rebuild(*search.position, search.pool);
-        clicks(*search.position);
+        search.position->flags = analysis.board.flags;
+        search.position->usedFlags = analysis.board.flags;
+        search.position->opens = analysis.board.opens;
     }
-    bool targets(bool win) {
+    bool targets(const Analysis &analysis, bool win) {
         const int id = field("requested");
         requested.clear();
         const AnalysisState &b = analysis.board;
@@ -608,7 +605,7 @@ struct Session::State {
         return true;
     }
     bool probabilities(bool details, JsonWriter &out, Error &error) {
-        if (!check()) {
+        if (!check(draft)) {
             if (details) {
                 error = Error::InvalidState;
                 return false;
@@ -617,11 +614,11 @@ struct Session::State {
             out.object();
             out.key("totalWays"); out.integer(0);
             out.key("mineProbability"); out.array(); out.end();
-            out.key("checkError"); out.string(names[(int)analysis.error]);
+            out.key("checkError"); out.string(names[(int)draft.error]);
             out.end();
             return true;
         }
-        Search &search = analysis.probability;
+        Search &search = draft.probability;
         Position::State &p = *search.position;
         const Position::ProbabilityResult result = Position().analyzeProbability(p, search.pool);
         out.object();
@@ -643,7 +640,7 @@ struct Session::State {
                     cfg.prefix > winrate::TemplateData().count() ||
                     !number(field(settings, "eventLimit"), cfg.eventLimit) || !cfg.eventLimit) return false;
                 winrate::LongTermRisk::Result detail;
-                winrate::LongTermRisk().analyze(p, search.pool, cell, cfg, analysis.riskPool, detail);
+                winrate::LongTermRisk().analyze(p, search.pool, cell, cfg, draft.riskPool, detail);
                 out.key("risk"); out.object();
                 out.key("body"); out.number((double)detail.body);
                 out.key("compensation"); out.number((double)detail.compensation);
@@ -674,7 +671,7 @@ struct Session::State {
         const char *names[] = {"Eff", "Ceff", "ThrP", "ZiniMatch"};
         return names[(int)mode];
     }
-    void writeWin(JsonWriter &out, const int *detail) const {
+    void writeWin(const Analysis &analysis, JsonWriter &out, const int *detail) const {
         const WinRate::Result &r = analysis.winResult;
         out.object();
         out.key("engine"); out.string(name(r.engine));
@@ -754,7 +751,7 @@ struct Session::State {
         out.end();
         out.end();
     }
-    void writeThr(JsonWriter &out, const int *detail) const {
+    void writeThr(const Analysis &analysis, JsonWriter &out, const int *detail) const {
         using Result = thrp::BruteForce::Result;
         const ThrP::Result &r = analysis.thrResult;
         out.object();
@@ -834,25 +831,32 @@ struct Session::State {
     }
 
     bool search(bool win, const std::string &op, JsonWriter &out, Error &error) {
-        Analysis &a = analysis;
+        const int source = field("play");
+        const bool playing = source >= 0 && input.value(source) == "true";
+        if (playing ? !game || game->state() != Game::State::Running : !draft.board.rows) {
+            error = Error::InvalidState;
+            return false;
+        }
+        Analysis &a = playing ? playSearch : draft;
         if (op == "start") {
-            if (!check()) {
+            if (playing) set(a, visible(*game));
+            if (!check(a)) {
                 error = Error::InvalidState;
                 return false;
             }
-            if (!targets(win)) return false;
+            if (!targets(a, win)) return false;
             if (win) {
                 WinRate::Config cfg;
                 if (!winConfig(field("config"), cfg)) return false;
                 a.anytime.clear();
-                start(a.win);
+                start(a, a.win);
                 WinRate().start(*a.win.position, a.win.pool, cfg, requested, a.anytime, a.winResult);
                 a.hasWin = true;
             } else {
                 ThrP::Config cfg;
                 if (!thrConfig(field("config"), a.board.rows, a.board.cols, cfg, error)) return false;
                 a.exact.clear();
-                start(a.thr);
+                start(a, a.thr);
                 if (cfg.fallback() == ThrP::Config::Fallback::Network) ThrP().start(*a.thr.position, a.thr.pool, cfg, *model, requested, a.exact, a.thrResult);
                 else ThrP().start(*a.thr.position, a.thr.pool, cfg, requested, a.exact, a.thrResult);
                 a.hasThr = true;
@@ -868,7 +872,7 @@ struct Session::State {
                     const long long batch = std::min(nodes, 4096LL);
                     WinRate().advance(*a.win.position, a.win.pool, batch, a.anytime, a.winResult);
                     nodes -= batch;
-                    if (task && nodes && a.anytime.searching()) respond(true);
+                    if (task && nodes && a.anytime.searching()) respond(a, true);
                 }
             } else {
                 unsigned long long queries = 0;
@@ -876,7 +880,7 @@ struct Session::State {
                 // 沿用内核的取消检查点，只在收到前端请求时复制已发布的结果。
                 auto poll = [&] {
                     if (!running()) return false;
-                    if (task) respond(false);
+                    if (task) respond(a, false);
                     return true;
                 };
                 Cancellation sampling(poll);
@@ -896,8 +900,8 @@ struct Session::State {
             error = Error::UnknownEndpoint;
             return false;
         }
-        if (win) writeWin(out, nullptr);
-        else writeThr(out, nullptr);
+        if (win) writeWin(a, out, nullptr);
+        else writeThr(a, out, nullptr);
         return true;
     }
 
@@ -933,6 +937,7 @@ struct Session::State {
         }
         out.key("efficiencySupported");
         out.boolean(Review().difficulty(s.rows, s.cols, s.mines) != Review::Difficulty::Unsupported);
+        out.key("generated"); out.boolean(review.browsing->generated());
         out.key("length"); out.integer(review.frames.size);
         out.key("rows"); out.integer(s.rows);
         out.key("cols"); out.integer(s.cols);
@@ -992,15 +997,22 @@ struct Session::State {
         }
         while (cursor < end) apply(g, review.stream.actions[cursor++], hit);
     }
-    bool browse(bool copy, JsonWriter &out) {
+    bool browse(const std::string &path, JsonWriter &out) {
         int index = 0;
         if (!number(field("index"), index) || index > review.frames.size) return false;
         Game &g = *review.browsing;
         const int end = index == review.frames.size ? (int)review.stream.actions.size : review.frames[index].first;
+        if (path.ends_with("/play")) {
+            if (index == review.frames.size) return false;
+            begin(review.stream, end);
+            play.actions.resize(end);
+            writePlay(out);
+            return true;
+        }
         seekReplay(g, review.viewing, end);
-        if (copy) {
-            set(visible(g));
-            writeBoard(out, analysis.board);
+        if (path.ends_with("/analysis")) {
+            set(draft, visible(g));
+            writeBoard(out, draft.board);
         } else {
             out.object();
             out.key("board"); writeBoard(out, visible(g));
@@ -1148,7 +1160,7 @@ struct Session::State {
                 error = Error::InvalidState;
                 return false;
             }
-            begin({f.rows, f.cols, f.mines, PlayState::Source::Seed, r.seed, r.opening[0], {}, {}, 0});
+            begin({f.rows, f.cols, f.mines, PlayState::Source::Seed, r.seed, r.opening[0], {}, {}, 0}, 0);
             opening = r.opening;
             writePlay(out);
             return true;
@@ -1206,7 +1218,7 @@ struct Session::State {
             std::string url;
             if (mode == "Reviewer" && review.scoring) url = codec.encode(review.stream);
             else if (mode == "Play" && game) url = codec.encode(play);
-            else if (mode == "Analysis" && analysis.board.rows) url = codec.encode(analysis.board);
+            else if (mode == "Analysis" && draft.board.rows) url = codec.encode(draft.board);
             else if (mode == "Editor" && editor.rows) url = codec.encode(editor);
             if (url.empty()) {
                 error = Error::InvalidState;
@@ -1220,13 +1232,13 @@ struct Session::State {
             if (url.starts_with("#p")) {
                 PlayState s{};
                 if (!codec.decode(url, s)) return false;
-                begin(s);
+                begin(s, s.cursor);
                 out.string("Play");
                 out.key("state"); writePlay(out);
             } else if (url.starts_with("#a")) {
                 AnalysisState b{};
                 if (!codec.decode(url, b)) return false;
-                set(b);
+                set(draft, b);
                 out.string("Analysis");
                 out.key("state"); writeBoard(out, b);
             } else {
@@ -1266,7 +1278,8 @@ struct Session::State {
             if (name != "auto" && name != "autoSA") return false;
             const Order order = name == "auto" ? Order::Auto : Order::AutoSA;
             if (order != config.shapeSolver.order) {
-                analysis.invalidate(true, false);
+                draft.invalidate(true, false);
+                playSearch.invalidate(true, false);
                 config.shapeSolver.order = order;
                 if (game) game->position().setShapeSolverConfig(config.shapeSolver);
             }
@@ -1310,7 +1323,7 @@ struct Session::State {
                 std::random_device random;
                 s.seed = {((unsigned long long)random() << 32) | random(), ((unsigned long long)random() << 32) | random()};
             }
-            begin(s);
+            begin(s, s.cursor);
             writePlay(out);
             return true;
         }
@@ -1360,8 +1373,8 @@ struct Session::State {
                 return true;
             }
             if (path == "/api/play/analysis") {
-                set(visible(*game));
-                writeBoard(out, analysis.board);
+                set(draft, visible(*game));
+                writeBoard(out, draft.board);
                 return true;
             }
             if (path == "/api/play/editor") {
@@ -1382,36 +1395,29 @@ struct Session::State {
             }
         }
         if (path == "/api/editor/inspect") return inspect(out);
-        if (path == "/api/editor/play" || path == "/api/editor/analysis") {
+        if (path == "/api/editor/play") {
             const int size = editor.rows * editor.cols;
             if (size == editor.mines) {
                 error = Error::InvalidState;
                 return false;
             }
-            if (path.ends_with("play")) {
-                begin({editor.rows, editor.cols, editor.mines, PlayState::Source::Editor, {}, -1, editor.layout, {}, 0});
-                writePlay(out);
-            } else {
-                AnalysisState b{editor.rows, editor.cols, editor.mines, Grid<char>(editor.rows, editor.cols, '?'), {}, 0, {}};
-                b.flags.resize(size);
-                set(b);
-                writeBoard(out, b);
-            }
+            begin({editor.rows, editor.cols, editor.mines, PlayState::Source::Editor, {}, -1, editor.layout, {}, 0}, 0);
+            writePlay(out);
             return true;
         }
         if (path.starts_with("/api/analysis/")) {
-            if (!analysis.board.rows && path != "/api/analysis/set") {
+            if (path.starts_with("/api/analysis/winrate/")) return search(true, path.substr(22), out, error);
+            if (path.starts_with("/api/analysis/thrp/")) return search(false, path.substr(19), out, error);
+            if (!draft.board.rows && path != "/api/analysis/set") {
                 error = Error::InvalidState;
                 return false;
             }
             if (path == "/api/analysis/set" || path == "/api/analysis/edit") {
                 if (!edit(path.ends_with("set"))) return false;
-                writeBoard(out, analysis.board);
+                writeBoard(out, draft.board);
                 return true;
             }
             if (path == "/api/analysis/probability" || path == "/api/analysis/cell") return probabilities(path.ends_with("cell"), out, error);
-            if (path.starts_with("/api/analysis/winrate/")) return search(true, path.substr(22), out, error);
-            if (path.starts_with("/api/analysis/thrp/")) return search(false, path.substr(19), out, error);
         }
         if (path == "/api/reviewer/load") {
             if (field("fragment") < 0) return importReplay(out);
@@ -1424,7 +1430,16 @@ struct Session::State {
                 return false;
             }
             if (path == "/api/reviewer/next") return next(out, error);
-            if (path == "/api/reviewer/frame" || path == "/api/reviewer/analysis") return browse(path.ends_with("analysis"), out);
+            if (path == "/api/reviewer/editor") {
+                if (!review.browsing->generated()) {
+                    error = Error::InvalidState;
+                    return false;
+                }
+                writeLayout(out, review.browsing->mines(), review.stream.mines);
+                return true;
+            }
+            if (path == "/api/reviewer/frame" || path == "/api/reviewer/analysis" || path == "/api/reviewer/play")
+                return browse(path, out);
         }
         error = Error::UnknownEndpoint;
         return false;
