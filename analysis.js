@@ -1,11 +1,11 @@
-import {byId, updateText} from "./view.js";
-import {tr, formatCount} from "./i18n.js";
-import {request,interrupt,interruptible} from "./api.js";
-import {riskSettings, winConfig, thrConfig} from "./config.js";
-import {isEfficiency} from "./settings.js";
-import {cellButton, hoveredCell, drawViewport} from "./board.js";
-import {activeMove, candidates, filterAt, resetSelection} from "./candidates.js";
-import {renderDetail} from "./results.js";
+import {byId, updateText} from "./view.js?t=1797763897";
+import {tr, formatCount} from "./i18n.js?t=1797763897";
+import {request,interrupt,interruptible} from "./api.js?t=1797763897";
+import {riskSettings, winConfig, thrConfig} from "./config.js?t=1797763897";
+import {isEfficiency} from "./settings.js?t=1797763897";
+import {cellButton, hoveredCell, drawViewport} from "./board.js?t=1797763897";
+import {activeMove, candidates, filterAt, resetSelection} from "./candidates.js?t=1797763897";
+import {renderDetail} from "./results.js?t=1797763897";
 
 const button = byId("analysis-button");
 const clicksUsed = byId("opens");

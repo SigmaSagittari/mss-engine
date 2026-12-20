@@ -1,4 +1,4 @@
-import {tr, translatedText} from "./i18n.js";
+import {tr, translatedText} from "./i18n.js?t=1797763897";
 export const byId = id => document.getElementById(id);
 function textElement(tag, text, className) {
     const element = document.createElement(tag);

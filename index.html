@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="mss-token" content="__MSS_TOKEN__">
     <title>mss 0.18</title>
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="style.css?t=1797763897">
 </head>
 <body>
     <header class="topbar">
@@ -51,6 +51,7 @@
         </div>
         <h3 data-i18n="reviewWoM"></h3>
         <a id="review-bookmark" draggable="true">Review with MSS</a>
+        <p class="muted" data-i18n="bookmarkUpdated" data-timestamp="1797762640"></p>
         <p class="muted" id="review-hint"></p>
     </section>
     <div id="review-error" class="message error" role="alert" hidden></div>
@@ -435,6 +436,22 @@
             </div>
         </fieldset>
     </dialog>
-    <script type="module" src="./main.js"></script>
+    <script type="module">
+        const entry = new URL("./main.js?t=1797763897", location.href);
+        const built = Number(entry.searchParams.get("t"));
+        const page = new URL(location.href);
+        if (built && page.searchParams.has("mss-update")) {
+            page.searchParams.delete("mss-update");
+            history.replaceState(history.state, "", page);
+        } else if (built) {
+            try {
+                const response = await fetch("./timestamp.json", {cache:"no-cache", signal:AbortSignal.timeout(3000)});
+                const latest = response.ok && await response.json();
+                if (Number.isSafeInteger(latest) && latest > built) page.searchParams.set("mss-update", latest);
+            } catch {}
+        }
+        if (built && page.searchParams.has("mss-update")) location.replace(page);
+        else await import(entry.href);
+    </script>
 </body>
 </html>

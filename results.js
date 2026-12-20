@@ -1,6 +1,6 @@
-import {byId, textElement, updateText, setLocalizedText} from "./view.js";
-import {tr, locale, numberText} from "./i18n.js";
-import {cellCoordinate} from "./board.js";
+import {byId, textElement, updateText, setLocalizedText} from "./view.js?t=1797763897";
+import {tr, locale, numberText} from "./i18n.js?t=1797763897";
+import {cellCoordinate} from "./board.js?t=1797763897";
 
 function formatPercent(value) {
     const percent = Number(value) * 100;

@@ -1,6 +1,6 @@
-import {byId, setLocalizedText} from "./view.js";
-import {applyLanguage} from "./i18n.js";
-import {request} from "./api.js";
+import {byId, setLocalizedText} from "./view.js?t=1797763897";
+import {applyLanguage} from "./i18n.js?t=1797763897";
+import {request} from "./api.js?t=1797763897";
 
 const environment = byId("environment");
 const settingsDialog = byId("settings-dialog");

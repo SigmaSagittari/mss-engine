@@ -1,12 +1,12 @@
-import {byId,textElement} from "./view.js";
-import {request,interrupt} from "./api.js";
-import {tr} from "./i18n.js";
-import {isBeginner,thrConfig,winConfig} from "./config.js";
-import {isProbabilityScore} from "./results.js";
-import {isEfficiency} from "./settings.js";
-import {candidates,moveLabel,resetSelection} from "./candidates.js";
-import {bookmark,parseReplay} from "./replay_import.js";
-import {follow} from "./track.js";
+import {byId,textElement} from "./view.js?t=1797763897";
+import {request,interrupt} from "./api.js?t=1797763897";
+import {tr} from "./i18n.js?t=1797763897";
+import {isBeginner,thrConfig,winConfig} from "./config.js?t=1797763897";
+import {isProbabilityScore} from "./results.js?t=1797763897";
+import {isEfficiency} from "./settings.js?t=1797763897";
+import {candidates,moveLabel,resetSelection} from "./candidates.js?t=1797763897";
+import {bookmark,parseReplay} from "./replay_import.js?t=1797763897";
+import {follow} from "./track.js?t=1797763897";
 
 const get = name => byId("review-"+name);
 const colors = {Great:"#5c8bb0",Best:"#81b64c",Good:"#96af8b",Inaccurate:"#f7c631",

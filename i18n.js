@@ -38,6 +38,11 @@ const messages = {
     reviewDrop: ["导入回放", "Open a replay", "Mở bản ghi"],
     reviewFormat: ["粘贴录像码，或将录像文件拖到这里。", "Paste a replay code or drop a replay file here.", "Dán mã bản ghi hoặc thả tệp bản ghi vào đây."],
     reviewWoM: ["在 Minesweeper Online 上玩？", "Playing on Minesweeper Online?", "Chơi trên Minesweeper Online?"],
+    bookmarkUpdated: [
+        date => `书签已于 ${date} 更新。如果你在此之前添加了书签，请删除旧书签，再把上方链接拖到书签栏。`,
+        date => `Bookmark updated on ${date}. If you saved it earlier, delete the old bookmark and drag the link above to your bookmarks bar again.`,
+        date => `Dấu trang đã được cập nhật vào ${date}. Nếu đã lưu trước đó, hãy xóa dấu trang cũ rồi kéo lại liên kết phía trên vào thanh dấu trang.`
+    ],
     reviewWeb: ["将上方链接拖到书签栏。打开已结束的标准局回放，暂停播放后点击书签。读取完成后会自动打开复盘。", "Drag to your bookmarks bar. Pause a finished standard replay, click the bookmark and wait for the review to open.", "Kéo vào thanh dấu trang. Tạm dừng bản phát lại chuẩn đã kết thúc, nhấn dấu trang và đợi."],
     reviewLocal: ["将上方链接拖到书签栏。打开已结束的标准局回放，暂停播放后点击书签。复制录像码后，回到这里按 Ctrl + V。", "Drag to your bookmarks bar. Pause a finished standard replay, click the bookmark, wait for the copy prompt, then paste here.", "Kéo vào thanh dấu trang. Tạm dừng bản phát lại chuẩn đã kết thúc, nhấn dấu trang, đợi sao chép rồi dán tại đây."],
     reviewCopy: ["复制录像码", "Copy replay code", "Sao chép mã"],
@@ -377,8 +382,12 @@ function numberText(value, options) {
 function applyLanguage(language) {
     locale = language;
     document.documentElement.lang = language;
-    for (const element of document.querySelectorAll("[data-i18n]"))
-        element.textContent = tr(element.dataset.i18n);
+    for (const element of document.querySelectorAll("[data-i18n]")) {
+        const {i18n, timestamp} = element.dataset;
+        element.textContent = timestamp
+            ? tr(i18n, new Date(Number(timestamp) * 1000).toLocaleString(locale, {dateStyle:"medium", timeStyle:"short"}))
+            : tr(i18n);
+    }
     for (const attribute of translatedAttributes)
         for (const element of document.querySelectorAll("[data-i18n-" + attribute + "]"))
             element.setAttribute(attribute, tr(element.getAttribute("data-i18n-" + attribute)));
