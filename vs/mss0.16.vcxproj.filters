@@ -40,9 +40,6 @@
     <Filter Include="algo\thrp_engine\dom">
       <UniqueIdentifier>{5B1EB345-29B8-5604-AAA9-AC702A7FBB1A}</UniqueIdentifier>
     </Filter>
-    <Filter Include="algo\thrp_engine\joint_filter">
-      <UniqueIdentifier>{A4AEB486-1C38-59F8-8C5A-51D18A4EDB91}</UniqueIdentifier>
-    </Filter>
     <Filter Include="algo\thrp_engine\move_proof">
       <UniqueIdentifier>{97EC9669-CAE3-565C-A435-38AAF7F21793}</UniqueIdentifier>
     </Filter>
@@ -180,11 +177,11 @@
     <ClCompile Include="..\code\algo\thrp_engine\bruteforce\plan_table.cpp">
       <Filter>algo\thrp_engine\bruteforce</Filter>
     </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\dom\dom.cpp">
+    <ClCompile Include="..\code\algo\thrp_engine\dom\dom_solver.cpp">
       <Filter>algo\thrp_engine\dom</Filter>
     </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\joint_filter\joint_filter.cpp">
-      <Filter>algo\thrp_engine\joint_filter</Filter>
+    <ClCompile Include="..\code\algo\thrp_engine\dom\endgame_filter.cpp">
+      <Filter>algo\thrp_engine\dom</Filter>
     </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\move_proof\move_proof.cpp">
       <Filter>algo\thrp_engine\move_proof</Filter>
@@ -328,11 +325,17 @@
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\plan_table.h">
       <Filter>algo\thrp_engine\bruteforce</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\dom\dom.h">
+    <ClInclude Include="..\code\algo\thrp_engine\dom\dom_solver.h">
       <Filter>algo\thrp_engine\dom</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\joint_filter\joint_filter.h">
-      <Filter>algo\thrp_engine\joint_filter</Filter>
+    <ClInclude Include="..\code\algo\thrp_engine\dom\frontier_rule.h">
+      <Filter>algo\thrp_engine\dom</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\dom\bv_counter.h">
+      <Filter>algo\thrp_engine\dom</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\dom\endgame_filter.h">
+      <Filter>algo\thrp_engine\dom</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\move_proof\move_proof.h">
       <Filter>algo\thrp_engine\move_proof</Filter>

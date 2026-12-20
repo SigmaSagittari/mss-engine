@@ -98,8 +98,8 @@
     <ClCompile Include="..\code\algo\thrp_engine\board_gen\eff_board_gen.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\bruteforce\bruteforce.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\bruteforce\plan_table.cpp" />
-    <ClCompile Include="..\code\algo\thrp_engine\dom\dom.cpp" />
-    <ClCompile Include="..\code\algo\thrp_engine\joint_filter\joint_filter.cpp" />
+    <ClCompile Include="..\code\algo\thrp_engine\dom\dom_solver.cpp" />
+    <ClCompile Include="..\code\algo\thrp_engine\dom\endgame_filter.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\move_proof\move_proof.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\strategy\java_safe_eff\java_safe_eff.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\strategy\network\network.cpp" />
@@ -150,8 +150,10 @@
     <ClInclude Include="..\code\algo\thrp_engine\board_gen\eff_board_gen.h" />
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\bruteforce.h" />
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\plan_table.h" />
-    <ClInclude Include="..\code\algo\thrp_engine\dom\dom.h" />
-    <ClInclude Include="..\code\algo\thrp_engine\joint_filter\joint_filter.h" />
+    <ClInclude Include="..\code\algo\thrp_engine\dom\dom_solver.h" />
+    <ClInclude Include="..\code\algo\thrp_engine\dom\frontier_rule.h" />
+    <ClInclude Include="..\code\algo\thrp_engine\dom\bv_counter.h" />
+    <ClInclude Include="..\code\algo\thrp_engine\dom\endgame_filter.h" />
     <ClInclude Include="..\code\algo\thrp_engine\move_proof\move_proof.h" />
     <ClInclude Include="..\code\algo\thrp_engine\strategy\java_safe_eff\java_safe_eff.h" />
     <ClInclude Include="..\code\algo\thrp_engine\strategy\network\network.h" />

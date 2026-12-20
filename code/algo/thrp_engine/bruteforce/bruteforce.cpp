@@ -9,8 +9,8 @@
 #include "algo/thrp_engine/base/click_plans.h"
 #include "algo/thrp_engine/base/three_bv.h"
 #include "algo/thrp_engine/bruteforce/plan_table.h"
-#include "algo/thrp_engine/dom/dom.h"
-#include "algo/thrp_engine/joint_filter/joint_filter.h"
+#include "algo/thrp_engine/dom/dom_solver.h"
+#include "algo/thrp_engine/dom/endgame_filter.h"
 #include "algo/thrp_engine/move_proof/move_proof.h"
 #include "core/assert.h"
 #include "core/compiler.h"
@@ -131,7 +131,7 @@ struct BruteForce::Workspace {
     vector<Quote> quotes;
     vector<int> partner;
     vector<int> wonAt;
-    JointFilter::Result filtered;
+    EndgameFilter::Result filtered;
 };
 
 struct BruteForce::Pool::Search {
@@ -236,7 +236,7 @@ void BruteForce::retain(Pool::Search &s, const Grid<char> &mines, int bv, int mi
 bool BruteForce::collect(Pool &pool, Position::State &position, Position::Pool &positions, const Config &config, Result &result) {
     Grid<char> &mines = getWorkspace().mines;
     const int rows = position.board.cells.rows(), cols = position.board.cells.cols();
-    JointFilter::Result &filtered = getWorkspace().filtered;
+    EndgameFilter::Result &filtered = getWorkspace().filtered;
     const Cancellation::Check check;
     auto accept = [&](int bv, int minimum, int budget) {
         if (config.scoring.mode == Scoring::Config::Mode::ZiniMatch) {
@@ -249,8 +249,8 @@ bool BruteForce::collect(Pool &pool, Position::State &position, Position::Pool &
     };
     bool fallback = !config.jointMemoryBytes;
     if (!fallback) {
-        using Status = JointFilter::Status;
-        const Status status = JointFilter().filter(position, positions, config.minThrP, config.jointMemoryBytes, filtered);
+        using Status = EndgameFilter::Status;
+        const Status status = EndgameFilter().filter(position, positions, config.minThrP, config.jointMemoryBytes, filtered);
         if (status == Status::Cancelled) return false;
         fallback = status == Status::MemoryLimit;
     }
@@ -281,7 +281,7 @@ bool BruteForce::collect(Pool &pool, Position::State &position, Position::Pool &
             filtered.mines.data.release();
             return false;
         }
-        const JointFilter::Result::Layout &layout = filtered.layouts[i];
+        const EndgameFilter::Result::Layout &layout = filtered.layouts[i];
         for (int cell : filtered.mines.span(layout.mines))
             mines[0][cell] = 1;
         accept(layout.threeBV, layout.clicks, Scoring().budget(layout.threeBV, config.minThrP));

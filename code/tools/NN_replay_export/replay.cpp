@@ -1,7 +1,7 @@
 #include "tools/NN_trainer/composer.h"
 #include "tools/NN_trainer/game_play.h"
 
-#include "algo/thrp_engine/dom/dom.h"
+#include "algo/thrp_engine/dom/dom_solver.h"
 #include "algo/thrp_engine/base/three_bv.h"
 #include "core/assert.h"
 #include "core/compiler.h"

@@ -6,7 +6,7 @@
 
 #include "algo/thrp_engine/base/scoring.h"
 #include "algo/thrp_engine/base/topology.h"
-#include "algo/thrp_engine/dom/dom.h"
+#include "algo/thrp_engine/dom/dom_solver.h"
 #include "core/assert.h"
 #include "core/compiler.h"
 #include "core/datastructure/vector_pool.h"
