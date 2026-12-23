@@ -33,7 +33,8 @@ The win rates, throughput figures and batch DOM speedups below were measured for
 
 ### Exact Probability Engine
 - Full-board exact mine probability evaluation with naive minimum-probability greedy play runs at tens of thousands of games per second.
-- Uses a two-tier exact solver: connected frontier components and equivalence boxes are solved with lightweight DFS (`dfs_solver`) on typical positions and automatically fall back to a graph-theory frontier-cut / variable-elimination solver (`graph_solver`, supporting `Auto` and `AutoSA` ordering) on complex or hand-crafted boards — handling extreme artificial puzzles with strictly higher solvable complexity per unit time than existing solvers.
+- ShapeSolver groups frontier cells into connected components and collects cells with identical constraints into boxes. For exact mine probabilities, it uses depth-first search (`dfs_solver`) for components with fewer than 35 boxes and variable elimination (`graph_solver`) for larger components.
+- The graph solver builds a greedy elimination order by updating only the scores affected by each step. With 60 or more boxes, it also considers row and column scans and chooses the order with the lowest estimated total state count. It merges equivalent frontier states and uses a backward pass to compute the mine probability for each box.
 
 ### Efficiency (ThrP) & Batch DOM Engine
 

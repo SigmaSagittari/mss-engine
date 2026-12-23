@@ -100,7 +100,7 @@ export function initData(host, load) {
     function update() {
         review.hidden = !fragment(input.value.trim())?.startsWith("#p");
         submit.disabled = !!importing || !input.value.trim();
-        review.disabled = !!importing;
+        input.readOnly = review.disabled = !!importing;
         status.textContent = "";
         manual.hidden = true;
     }
@@ -153,6 +153,7 @@ export function initData(host, load) {
     input.ondragover = event => event.preventDefault();
     input.ondrop = async event => {
         event.preventDefault();
+        if (importing) return;
         const transfer = event.dataTransfer;
         try {
             input.value = transfer.files.length ? await transfer.files[0].text() : transfer.getData("text/plain");
@@ -162,7 +163,7 @@ export function initData(host, load) {
     async function accept(asReview) {
         if (importing) return;
         const pending = importing = new AbortController(), id = version;
-        submit.disabled = review.disabled = true;
+        input.readOnly = submit.disabled = review.disabled = true;
         try {
             const data = await parse(input.value.trim(),asReview,pending.signal);
             if (pending.signal.aborted || id !== version) return;
@@ -178,7 +179,7 @@ export function initData(host, load) {
             if (importing === pending) {
                 importing = undefined;
                 submit.disabled = !input.value.trim();
-                review.disabled = false;
+                input.readOnly = review.disabled = false;
             }
         }
     }
