@@ -1,7 +1,7 @@
-import {isEfficiency} from "./settings.js?t=1797994495";
-import {byId} from "./view.js?t=1797994495";
-import {neighbors} from "./board.js?t=1797994495";
-import {request} from "./api.js?t=1797994495";
+import {isEfficiency} from "./settings.js?t=1797996023";
+import {byId} from "./view.js?t=1797996023";
+import {neighbors} from "./board.js?t=1797996023";
+import {request} from "./api.js?t=1797996023";
 
 const show = byId("show-dom");
 const rows = byId("editor-rows");

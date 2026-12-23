@@ -1,8 +1,8 @@
-importScripts("./mss.js?t=1797994495");
+importScripts("./mss.js?t=1797996023");
 
 async function load() {
     const module = await createMss({locateFile: file => new URL(file, self.location.href).href + self.location.search});
-    const response = await fetch("./w64.f32?t=1797994495");
+    const response = await fetch("./w64.f32?t=1797996023");
     if (response.ok) {
         const weights = new Float32Array(await response.arrayBuffer());
         const address = module._malloc(weights.byteLength);
