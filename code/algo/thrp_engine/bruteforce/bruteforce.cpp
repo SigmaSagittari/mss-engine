@@ -234,9 +234,10 @@ void BruteForce::retain(Pool::Search &s, const Grid<char> &mines, int bv, int mi
 }
 
 bool BruteForce::collect(Pool &pool, Position::State &position, Position::Pool &positions, const Config &config, Result &result) {
-    Grid<char> &mines = getWorkspace().mines;
+    Workspace &workspace = getWorkspace();
+    Grid<char> &mines = workspace.mines;
     const int rows = position.board.cells.rows(), cols = position.board.cells.cols();
-    EndgameFilter::Result &filtered = getWorkspace().filtered;
+    EndgameFilter::Result &filtered = workspace.filtered;
     const Cancellation::Check check;
     auto accept = [&](int bv, int minimum, int budget) {
         if (config.scoring.mode == Scoring::Config::Mode::ZiniMatch) {
@@ -298,7 +299,8 @@ bool BruteForce::start(Position::State &position, Position::Pool &positions, con
     if (!initialize(position, positions, config, pool, result)) return false;
     if (!requested.size || !pool.search) return true;
     Pool::Search &s = *pool.search;
-    DynamicBitset &targets = getWorkspace().requested;
+    Workspace &workspace = getWorkspace();
+    DynamicBitset &targets = workspace.requested;
     targets.resize(s.topology.cellCount());
     targets.clear();
     for (int cellIndex = 0; cellIndex < requested.size; ++cellIndex) {
@@ -306,7 +308,7 @@ bool BruteForce::start(Position::State &position, Position::Pool &positions, con
         assert_(cell >= 0 && cell < targets.size() && !targets.test(cell), "指定格须在盘内且互异");
         targets.set(cell);
     }
-    vector<Move> &expanded = getWorkspace().expanded;
+    vector<Move> &expanded = workspace.expanded;
     expanded.clear();
     generate<false>(nullptr, s);
     startMoves(s, {expanded.data, (int)expanded.size});
@@ -393,21 +395,22 @@ template <bool Cancellable>
 void BruteForce::generate(Cancellation *task, Pool::Search &s) {
     using Action = Workspace::Action;
     const bool specified = !s.stack.size;
-    ClickPlans::Frontier &frontier = getWorkspace().frontier;
+    Workspace &workspace = getWorkspace();
+    ClickPlans::Frontier &frontier = workspace.frontier;
     frontier.hidden.resize(s.topology.cellCount());
     frontier.hidden.setAll();
     frontier.hidden.andNot(s.revealed);
     frontier.centers.resize(s.topology.cellCount());
     frontier.centers.clear();
-    DynamicBitset &skip = getWorkspace().skip;
+    DynamicBitset &skip = workspace.skip;
     skip.resize(s.topology.cellCount());
     skip.clear();
-    vector<Move> &expanded = getWorkspace().expanded;
-    const DynamicBitset &targets = getWorkspace().requested;
-    vector<int> &masks = getWorkspace().masks;
+    vector<Move> &expanded = workspace.expanded;
+    const DynamicBitset &targets = workspace.requested;
+    vector<int> &masks = workspace.masks;
     const bool continuation = s.stack.size > 1;
     if (continuation || (!specified && s.prefix == 1)) {
-        DynamicBitset &certain = getWorkspace().certain, &safeCells = getWorkspace().safe, &zeros = getWorkspace().zeros;
+        DynamicBitset &certain = workspace.certain, &safeCells = workspace.safe, &zeros = workspace.zeros;
         Workspace::Frame &f = s.stack[s.stack.size - 1];
         int count = s.topology.cellCount();
         certain.resize(count);
@@ -470,7 +473,7 @@ void BruteForce::generate(Cancellation *task, Pool::Search &s) {
     // 已揭数字的未揭安全邻格数在各图中相同。只从一张图的安全格找可双击中心。
     int sampleId = specified ? 0 : s.cases.span(s.stack[s.stack.size - 1].cases)[0].id;
     const signed char *sample = s.digits.data.data + s.layouts[sampleId].digits.offset;
-    DynamicBitset &near = getWorkspace().common;
+    DynamicBitset &near = workspace.common;
     near.resize(s.topology.cellCount());
     near.clear();
     frontier.hidden.forEachSetBit([&](int c) {
@@ -481,8 +484,8 @@ void BruteForce::generate(Cancellation *task, Pool::Search &s) {
                 else near.set(n);
             }
     });
-    vector<Workspace::Candidate> &moves = getWorkspace().candidates;
-    vectorPool<int> &cells = getWorkspace().cells;
+    vector<Workspace::Candidate> &moves = workspace.candidates;
+    vectorPool<int> &cells = workspace.cells;
     moves.clear();
     cells.data.clear();
     auto add = [&](ClickPlans::Plan plan, bool combined) {
@@ -610,8 +613,9 @@ bool BruteForce::same(const Pool::Search &s, int cell, int digit) {
 
 void BruteForce::reduce(Pool::Search &s) {
     using Candidate = Workspace::Candidate;
-    vector<Candidate> &moves = getWorkspace().candidates;
-    const vectorPool<int> &cells = getWorkspace().cells;
+    Workspace &workspace = getWorkspace();
+    vector<Candidate> &moves = workspace.candidates;
+    const vectorPool<int> &cells = workspace.cells;
     const Workspace::Frame &f = s.stack[s.stack.size - 1];
     auto contains = [&](vectorPool<int>::vector part, int cell) {
         for (int x : cells.span(part))
@@ -710,7 +714,8 @@ void BruteForce::extend(Cancellation *task, Pool::Search &s) {
 // 同一观测内贪心配对，每张图至多扣减一次。
 BruteForce::Fixed BruteForce::discount(Pool::Search &s, mss::size_t first, int count, int &wins) {
     if (count < 2 || !s.conflicts.data.size) return 0;
-    vector<int> &partner = getWorkspace().partner;
+    Workspace &workspace = getWorkspace();
+    vector<int> &partner = workspace.partner;
     if (partner.size < s.layouts.size) {
         int old = partner.size;
         partner.resize(s.layouts.size);
@@ -811,10 +816,12 @@ void BruteForce::prepareActions(Cancellation *task, Pool::Search &s) {
     // 共享观测展开子局面，或根层已启用方案表。后续批次只追加新雷图。
     if (s.tables.size || (s.stack.size > 1 && s.sharedQuery)) {
         s.enableTables();
-        vector<Workspace::Quote> &quotes = getWorkspace().quotes;
+        Workspace &workspace = getWorkspace();
+        vector<Workspace::Quote> &quotes = workspace.quotes;
         quotes.resize(s.stack[s.stack.size - 1].cases.count);
         std::fill_n(quotes.data, quotes.size, Workspace::Quote{-1, false});
-        getWorkspace().costs.clear();
+        vector<PlanTable::Cost> &costs = workspace.costs;
+        costs.clear();
     }
     if (s.stack.size == 1 && s.specified) {
         Workspace::Action action{};
@@ -919,9 +926,11 @@ void BruteForce::group(Cancellation *task, Pool::Search &s) {
     f.index = f.actions.count - 1;
     Workspace::Action &a = s.actions.span(f.actions)[f.index];
     a.children = s.cases.push_back();
-    DynamicBitset &common = getWorkspace().common;
-    vector<Workspace::Quote> &quotes = getWorkspace().quotes;
-    vector<PlanTable::Cost> &costs = getWorkspace().costs;
+    Workspace &workspace = getWorkspace();
+    DynamicBitset &common = workspace.common;
+    DynamicBitset &skip = workspace.skip;
+    vector<Workspace::Quote> &quotes = workspace.quotes;
+    vector<PlanTable::Cost> &costs = workspace.costs;
     const int spent = s.state.clicks();
     const bool single = a.plan.move.kind == Move::Kind::Open;
     const bool estimateMove = single || CountBits()(a.plan.opened) >= 2;
@@ -1040,7 +1049,7 @@ void BruteForce::group(Cancellation *task, Pool::Search &s) {
         upper += entry.upper;
         s.cases.push_back(a.children, entry);
     }
-    if (zero) getWorkspace().skip |= common;
+    if (zero) skip |= common;
     if (!a.forced && !s.specified && upper < std::max(f.guaranteed, f.need)) {
         if (upper < f.need) f.anySkipped = true;
         s.cases.pop_back(a.children);
@@ -1252,7 +1261,8 @@ long double BruteForce::Result::Move::logDifference(const Move &other) const {
 void BruteForce::summarize(Pool::Search &s) {
     const Workspace::Frame &f = s.stack[0];
     Result &result = s.batch;
-    vector<int> &wonAt = getWorkspace().wonAt;
+    Workspace &workspace = getWorkspace();
+    vector<int> &wonAt = workspace.wonAt;
     wonAt.resize(s.prefix);
     std::fill_n(wonAt.data, s.prefix, -1);
     for (Workspace::Win win : s.wins.span(f.best.wins))
@@ -1363,7 +1373,8 @@ void BruteForce::advanceTo(unsigned long long queryBudget, int completed, Pool &
     }
     Pool::Search &s = *pool.search;
     using Frame = Workspace::Frame;
-    Grid<char> &mines = getWorkspace().mines;
+    Workspace &workspace = getWorkspace();
+    Grid<char> &mines = workspace.mines;
     if (!queryBudget) {
         result = s.published;
         return;

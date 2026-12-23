@@ -36,8 +36,9 @@ MSS_NOINLINE FiftyFifty::Workspace &FiftyFifty::getWorkspace() {
 template <typename Constraint, typename Adjacent>
 void FiftyFifty::propagate(const vector<Constraint> &constraints, const vector<Adjacent> &adjacent,
                            Grid<unsigned long long> &mines, Grid<unsigned long long> &safes) {
-    vector<int> &pending = getWorkspace().pending;
-    vector<unsigned char> &queued = getWorkspace().queued;
+    Workspace &workspace = getWorkspace();
+    vector<int> &pending = workspace.pending;
+    vector<unsigned char> &queued = workspace.queued;
     const int words = mines.cols();
     // 最后一列只允许实际存在的候选参与推导。
     const unsigned long long tail = ~0ULL >> ((64 - mines.rows() % 64) % 64);
@@ -91,7 +92,8 @@ void FiftyFifty::propagate(const vector<Constraint> &constraints, const vector<A
 
 void FiftyFifty::detect(const Position::State &position, const vector<long double> &mineRisk, int prefix, Result &result) {
     using Kind = Result::Kind;
-    Workspace::Chain &chain = getWorkspace().chain;
+    Workspace &workspace = getWorkspace();
+    Workspace::Chain &chain = workspace.chain;
     vector<probability::Basic::Mark> &marks = chain.marks;
     vector<int> &compact = chain.compact, &cells = chain.cells;
     vector<Workspace::Adjacent> &adjacent = chain.adjacent;

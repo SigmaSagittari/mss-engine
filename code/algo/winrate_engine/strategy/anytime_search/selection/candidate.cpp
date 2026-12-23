@@ -207,6 +207,7 @@ void Candidate::collect(Position::State &position, Position::Pool &positions, co
     };
     long double lowestBoardMine = basic.unknownSum == 0 ? 1.0L : offEdgeMine;
     bool shiftedThresholds = false;
+    Workspace &workspace = getWorkspace();
     if (detected.size != 0) {
         for (int i = 0; i < (int)detected.size; ++i) {
             const probability::ObservedBoard::CellId cell = detected[i];
@@ -265,7 +266,6 @@ void Candidate::collect(Position::State &position, Position::Pool &positions, co
                 });
             } else if (coarsePrefix && lowestBoardMine != 0.0L) {
                 // T 格是否入围会改变参加连通块筛选的格，必须先判定。
-                Workspace &workspace = getWorkspace();
                 vector<CellId> &needed = workspace.needed;
                 Grid<long double> &coarse = workspace.coarse;
                 needed.clear();
@@ -290,7 +290,6 @@ void Candidate::collect(Position::State &position, Position::Pool &positions, co
         auto direct = [&](const Cell &cell) { return cell.mine - lowestMine <= selectionThreshold || isOffEdge(cell.cell); };
         const Grid<long double> *coarse = nullptr;
         if (coarsePrefix) {
-            Workspace &workspace = getWorkspace();
             vector<CellId> &needed = workspace.needed;
             Grid<long double> &scores = workspace.coarse;
             needed.clear();

@@ -47,11 +47,12 @@ MSS_NOINLINE EffBoardGen::Workspace &EffBoardGen::getWorkspace() {
 
 void EffBoardGen::prepare(int rows, int cols, Ratio target) {
     assert_(target.numerator > 0 && target.denominator > 0, "效率门槛须为有限正数");
-    Topology &topology = getWorkspace().topology;
+    Workspace &workspace = getWorkspace();
+    Topology &topology = workspace.topology;
     if (rows == topology.rows() && cols == topology.cols() && rows > 0) return;
     topology.reset(rows, cols);
     const int count = topology.cellCount();
-    vector<int> &rank = getWorkspace().rank, &byRank = getWorkspace().byRank;
+    vector<int> &rank = workspace.rank, &byRank = workspace.byRank;
     rank.resize(7LL * count);
     byRank.resize(7LL * count);
     for (int direction = 1; direction < 8; ++direction) {
@@ -65,7 +66,7 @@ void EffBoardGen::prepare(int rows, int cols, Ratio target) {
             byRank[start + order] = cell;
         }
     }
-    vector<std::uint8_t> &priority = getWorkspace().priority, &upper = getWorkspace().upper;
+    vector<std::uint8_t> &priority = workspace.priority, &upper = workspace.upper;
     // 按整字查找最高分，补齐区域恒为零。
     int blocks = (count - 1) / Workspace::blockSize + 1;
     priority.resize((count + 15LL) & ~15LL);
@@ -76,7 +77,8 @@ void EffBoardGen::prepare(int rows, int cols, Ratio target) {
 
 template <class Layout>
 int EffBoardGen::measure(const Grid<char> &mines, Layout &layout) {
-    const Topology &topology = getWorkspace().topology;
+    Workspace &workspace = getWorkspace();
+    const Topology &topology = workspace.topology;
     const int count = topology.cellCount();
     using Cell = typename Layout::Cell;
 
@@ -150,12 +152,14 @@ int EffBoardGen::measure(const Grid<char> &mines, Layout &layout) {
 template <bool identity, class Layout>
 int EffBoardGen::simulate(Layout &layout, int direction, int threeBV) {
     using Cell = typename Layout::Cell;
-    const Topology &topology = getWorkspace().topology;
+    Workspace &workspace = getWorkspace();
+    const Topology &topology = workspace.topology;
     vector<Cell> &cells = layout.cells;
-    vector<std::uint8_t> &scores = getWorkspace().priority, &upper = getWorkspace().upper;
+    vector<std::uint8_t> &scores = workspace.priority, &upper = workspace.upper;
     int count = topology.cellCount(), directionBit = 1 << direction, remaining = threeBV;
     mss::size_t startRank = identity ? 0 : (mss::size_t)(direction - 1) * count;
-    const int *rank = getWorkspace().rank.data + startRank, *ordered = getWorkspace().byRank.data + startRank;
+    const vector<int> &ranks = workspace.rank, &byRank = workspace.byRank;
+    const int *rank = ranks.data + startRank, *ordered = byRank.data + startRank;
     auto change = [&](int cell, int delta) {
         int order = identity ? cell : rank[cell];
         std::uint8_t &score = scores[order];
@@ -253,7 +257,8 @@ EffBoardGen::Estimate EffBoardGen::estimate(const Grid<char> &mines, Ratio targe
     prepare(mines.rows(), mines.cols(), target);
     for (int i = 0; i < mines.rows() * mines.cols(); ++i)
         assert_(mines[0][i] == 0 || mines[0][i] == 1, "雷图只能含零或一");
-    Workspace::Layout &layout = getWorkspace().layout;
+    Workspace &workspace = getWorkspace();
+    Workspace::Layout &layout = workspace.layout;
     int bv = measure(mines, layout);
     if (!layout.regions.size) return {bv, bv};
     int best = simulate<true>(layout, 0, bv);
@@ -284,7 +289,8 @@ bool EffBoardGen::tryOnce(int mines, const Config &config, Result &result) {
     Minefield().generate(candidate, mines, random);
     result.nextSeed = {random.next(), random.next()};
     ++result.attempts;
-    Workspace::Layout &layout = getWorkspace().layout;
+    Workspace &workspace = getWorkspace();
+    Workspace::Layout &layout = workspace.layout;
     int bv = measure(candidate, layout);
     if (!layout.regions.size) return false;
     const Ratio target = config.target;

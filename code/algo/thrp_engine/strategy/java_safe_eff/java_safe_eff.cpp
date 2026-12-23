@@ -30,7 +30,8 @@ bool JavaSafeEff::analyze(Position::State &position, Position::Pool &positions, 
                           const Config &config, Result &result) {
     using Cell = probability::ObservedBoard::CellState;
     using Chord = Workspace::Chord;
-    vector<int> &clears = getWorkspace().clears;
+    Workspace &workspace = getWorkspace();
+    vector<int> &clears = workspace.clears;
     clears.clear();
     auto add = [&](int cell) { clears.push_back(cell); };
     position.basic.safeCells(add);
@@ -44,11 +45,11 @@ bool JavaSafeEff::analyze(Position::State &position, Position::Pool &positions, 
 
     const Grid<Cell> &digits = position.board.cells;
     const int rows = digits.rows(), cols = digits.cols(), count = rows * cols;
-    Topology &topology = getWorkspace().topology;
+    Topology &topology = workspace.topology;
     topology.reset(rows, cols);
-    ClickPlans::Frontier &frontier = getWorkspace().frontier;
+    ClickPlans::Frontier &frontier = workspace.frontier;
     ClickPlans().build(topology, position.board, frontier);
-    DynamicBitset &safe = getWorkspace().safe, &mines = getWorkspace().mines;
+    DynamicBitset &safe = workspace.safe, &mines = workspace.mines;
     safe.resize(count);
     safe.clear();
     for (int i = 0; i < clears.size; ++i)
@@ -60,11 +61,11 @@ bool JavaSafeEff::analyze(Position::State &position, Position::Pool &positions, 
     Position().mineCells(position, probability, positions.probabilities, [&](int cell) { mines.set(cell); });
     auto covered = [&](int cell) { return frontier.hidden.test(cell) && !mines.test(cell); };
     const DynamicBitset &paid = position.usedFlags;
-    vector<int> &exposure = getWorkspace().exposure;
-    vector<Chord> &chords = getWorkspace().chords;
+    vector<int> &exposure = workspace.exposure;
+    vector<Chord> &chords = workspace.chords;
     exposure.resize(count);
     std::fill_n(exposure.data, count, -1);
-    vector<int> &chordAt = getWorkspace().chordAt;
+    vector<int> &chordAt = workspace.chordAt;
     chordAt.resize(count);
     std::fill_n(chordAt.data, count, -1);
     chords.clear();
@@ -103,7 +104,7 @@ bool JavaSafeEff::analyze(Position::State &position, Position::Pool &positions, 
         chords.push_back({move, gain, exposed});
     }
 
-    vector<char> &nonzero = getWorkspace().nonzero;
+    vector<char> &nonzero = workspace.nonzero;
     nonzero.resize(count);
     std::fill_n(nonzero.data, count, 0);
     mines.forEachSetBit([&](int mine) {

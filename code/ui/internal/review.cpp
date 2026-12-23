@@ -55,7 +55,8 @@ bool Review::next(Game &game, const vector<Action> &actions, int first, Frame &f
         return true;
     }
 
-    thrp::Topology &topology = getWorkspace().board.topology;
+    Workspace &workspace = getWorkspace();
+    thrp::Topology &topology = workspace.board.topology;
     const probability::ObservedBoard::Result &board = game.position().board;
     topology.reset(board.cells.rows(), board.cells.cols());
     const span<const int> near = topology.adjacent(action.cell);
@@ -125,8 +126,9 @@ template <class Board>
 void Review::islands(const Board &board, DynamicBitset &island) {
     const thrp::Topology &topology = board.topology;
     const DynamicBitset &hidden = board.frontier.hidden;
-    DynamicBitset &visited = getWorkspace().visited;
-    vector<int> &queue = getWorkspace().queue;
+    Workspace &workspace = getWorkspace();
+    DynamicBitset &visited = workspace.visited;
+    vector<int> &queue = workspace.queue;
     visited.resize(hidden.size());
     visited.clear();
     island.resize(hidden.size());
@@ -159,10 +161,11 @@ void Review::islands(const Board &board, DynamicBitset &island) {
 
 template <class Board>
 int Review::cost(const Board &board, const Position::State &position, const DynamicBitset &island) {
-    vector<thrp::Move> &plan = getWorkspace().plan;
+    Workspace &workspace = getWorkspace();
+    vector<thrp::Move> &plan = workspace.plan;
     thrp::Dom().plan(position, island, board.mines, plan);
     // 最优计划的每次双击恰好使用中心周围的全部真雷，跨招只收一次旗费。
-    DynamicBitset &used = getWorkspace().used;
+    DynamicBitset &used = workspace.used;
     used = position.usedFlags;
     int clicks = (int)plan.size;
     for (int i = 0; i < plan.size; ++i) {
@@ -203,7 +206,8 @@ bool Review::local(const Board &board, const Position::State &position, const th
     }
 
     const span<const int> near = topology.adjacent(move.cell);
-    DynamicBitset &targets = getWorkspace().targets;
+    Workspace &workspace = getWorkspace();
+    DynamicBitset &targets = workspace.targets;
     targets.resize(hidden.size());
     targets.clear();
     int added = -1;
@@ -239,7 +243,7 @@ bool Review::local(const Board &board, const Position::State &position, const th
     };
 
     // 记录每种原操作可能支付的目标。需要新旗时找两个无法由同一次廉价操作支付的目标。
-    vector<unsigned> &singles = getWorkspace().singles, &chords = getWorkspace().chords;
+    vector<unsigned> &singles = workspace.singles, &chords = workspace.chords;
     if (added >= 0) {
         singles.resize(hidden.size());
         chords.resize(hidden.size());
@@ -342,11 +346,12 @@ void Review::efficiency(Game &game, const thrp::Move &move, const ThrP::Config &
         return;
     }
 
-    Workspace::Board &board = getWorkspace().board;
-    Position::Pool &positions = getWorkspace().positions;
+    Workspace &workspace = getWorkspace();
+    Workspace::Board &board = workspace.board;
+    Position::Pool &positions = workspace.positions;
     Position::State state(position.board, position.config());
     prepare(position, state, positions, board);
-    DynamicBitset &island = getWorkspace().island;
+    DynamicBitset &island = workspace.island;
     islands(board, island);
     EfficiencyResult::Island &info = result.island;
     if (island.any()) {
@@ -382,11 +387,11 @@ void Review::efficiency(Game &game, const thrp::Move &move, const ThrP::Config &
         state.opens += info.before;
         Position().rebuild(state, positions);
     }
-    ThrP::Result &answer = getWorkspace().efficiency;
-    thrp::BruteForce::Pool &search = getWorkspace().exact;
+    ThrP::Result &answer = workspace.efficiency;
+    thrp::BruteForce::Pool &search = workspace.exact;
     if (model) ThrP().start(state, positions, config, move, *model, search, answer);
     else {
-        vector<int> &requested = getWorkspace().requested;
+        vector<int> &requested = workspace.requested;
         requested.clear();
         ThrP().start(state, positions, config, requested, search, answer);
     }
@@ -459,8 +464,9 @@ void Review::analyze(Game &game, const thrp::Move &move, const WinRate::Config &
         result.grade = Grade::Opening;
         return;
     }
-    Workspace::Board &board = getWorkspace().board;
-    Position::Pool &positions = getWorkspace().positions;
+    Workspace &workspace = getWorkspace();
+    Workspace::Board &board = workspace.board;
+    Position::Pool &positions = workspace.positions;
     Position::State state(position.board, position.config());
     prepare(position, state, positions, board);
     if (board.safe.any()) {
@@ -484,9 +490,9 @@ void Review::analyze(Game &game, const thrp::Move &move, const WinRate::Config &
         return;
     }
 
-    WinRate::Result &answer = getWorkspace().winRate;
-    winrate::AnytimeSearch::Pool &search = getWorkspace().search;
-    vector<int> &requested = getWorkspace().requested;
+    WinRate::Result &answer = workspace.winRate;
+    winrate::AnytimeSearch::Pool &search = workspace.search;
+    vector<int> &requested = workspace.requested;
     WinRate::Config eval = config;
     if (eval.exact.hasValue()) eval.exact->rootMode = winrate::BruteForce::Config::RootMode::All;
     bool found = false;

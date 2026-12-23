@@ -193,7 +193,8 @@ void Distiller::collect(const Policy &teacher, int trainingGames, int validation
                         const Config &config) {
     assert_(trainingGames > 0 && validationGames > 0 && config.samplesPerGame > 0, "蒸馏盘数与每盘样本上限须为正数");
     std::filesystem::create_directories(sampleDir);
-    Workspace::Storage &storage = getWorkspace().samples;
+    Workspace &workspace = getWorkspace();
+    Workspace::Storage &storage = workspace.samples;
     storage.reserve(std::max(trainingGames, validationGames));
     std::random_device random;
     const auto play = [&](const char *name, int count) {

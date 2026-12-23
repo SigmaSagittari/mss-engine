@@ -544,7 +544,9 @@ template <bool Single, bool Cancellable> long long BruteForce::Search::Kernel<Si
         const Config &config, vector<Result::Move> &moves) {
     buildLayout(layouts);
     const int count = layouts.count();
-    auto &[workers, ids] = Search().getWorkspace();
+    Workspace &workspace = Search().getWorkspace();
+    std::deque<Workspace::Scratch> &workers = workspace.workers;
+    vector<int> &ids = workspace.configIds;
     ids.resize(count);
     for (int i = 0; i < count; ++i) ids[i] = i;
     int threads = 1;

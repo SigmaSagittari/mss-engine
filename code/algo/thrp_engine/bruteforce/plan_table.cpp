@@ -85,7 +85,8 @@ PlanTable::Result PlanTable::build(const Topology &topology, const signed char *
                                    const DynamicBitset &used, int optimum, int budget, Pool &pool) {
     using Coverage = Result::Coverage;
     const int count = topology.cellCount();
-    vector<Workspace::Cell> &cells = getWorkspace().cells;
+    Workspace &workspace = getWorkspace();
+    vector<Workspace::Cell> &cells = workspace.cells;
     cells.resize(count);
     std::fill_n(cells.data, count, Workspace::Cell{});
     for (int i = 0; i < hidden.size; ++i) {
@@ -108,9 +109,9 @@ PlanTable::Result PlanTable::build(const Topology &topology, const signed char *
     Result result;
     result.coverage = Coverage::Complete;
     result.regions = pool.regions.push_back();
-    vector<int> &region = getWorkspace().region;
+    vector<int> &region = workspace.region;
     // 以中心、未揭零区、共用的单开格和未付旗为顶点。不同分量的余击可直接相加。
-    vector<int> &ends = getWorkspace().ends;
+    vector<int> &ends = workspace.ends;
     ends.clear();
     region.clear();
     for (int c = 0; c < count; ++c) {
@@ -197,7 +198,8 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const Topol
                                                 int &least, int slack, span<const int> region, Cells &cells,
                                                 Pool &pool, vectorPool<Pool::Plan>::vector &plans) {
     using Coverage = Result::Coverage;
-    vector<int> &centers = getWorkspace().centers, &singles = getWorkspace().singles, &zeros = getWorkspace().zeros;
+    Workspace &workspace = getWorkspace();
+    vector<int> &centers = workspace.centers, &singles = workspace.singles, &zeros = workspace.zeros;
     centers.clear();
     singles.clear();
     zeros.clear();
@@ -219,7 +221,7 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const Topol
         std::sort(centers.data, centers.data + count, [&](int x, int y) {
             return x % cols == y % cols ? x < y : x % cols < y % cols;
         });
-    vector<Workspace::Layer> &layers = getWorkspace().layers;
+    vector<Workspace::Layer> &layers = workspace.layers;
     layers.resize(count);
     auto factors = [&](int i, auto visit) {
         int center = centers[i];
@@ -233,7 +235,7 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const Topol
     // 只给跨扫描位置的格子分配位。前沿太宽时放松部分因子，叶子仍按实际格号结算。
     for (int i = 0; i < count; ++i) cells[centers[i]].order = i + 1;
     using Mask = Workspace::Mask;
-    vector<int> &selected = getWorkspace().selected, &queue = getWorkspace().queue;
+    vector<int> &selected = workspace.selected, &queue = workspace.queue;
     selected.clear();
     const int words = (count + 63) / 64;
     Mask live = 0;
@@ -262,7 +264,7 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const Topol
         layer.keep = live &= ~close;
     }
     // 一个零区只引入一个必启动分量。已揭中心合成一个预付的分量。
-    Workspace::Contacts &parts = getWorkspace().components;
+    Workspace::Contacts &parts = workspace.components;
     vector<Mask> &scratch = parts.scratch, &contacts = parts.contacts;
     parts.heads.clear();
     parts.heads.reserve(count);
@@ -308,8 +310,8 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const Topol
     opening(true);
     const int root = parts.intern();
     for (int i = 0; i < singles.size; ++i) fixed += !cells[singles[i]].mark;
-    vector<int> &bounds = getWorkspace().bounds;
-    FlatHashTable<Workspace::Key, int, Workspace::Hash> &sparse = getWorkspace().sparse;
+    vector<int> &bounds = workspace.bounds;
+    FlatHashTable<Workspace::Key, int, Workspace::Hash> &sparse = workspace.sparse;
     bounds.resize(size);
     std::fill_n(bounds.data, size, -1);
     sparse.clear();
@@ -397,7 +399,7 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const Topol
         if (plans.count > planLimit || entries > 262144) stopped = true;
     };
     // 逆序合并后缀中心。即便允许任选所有未来双击，互不连通的启动分量仍须分别付费。
-    vector<int> &parent = getWorkspace().parent, &seen = getWorkspace().seen, &labels = getWorkspace().labels;
+    vector<int> &parent = workspace.parent, &seen = workspace.seen, &labels = workspace.labels;
     parent.resize(count);
     seen.resize(count);
     labels.resize(count);
@@ -419,7 +421,7 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const Topol
         }
         layers[i].connected = components == 1;
     }
-    FlatHashTable<Mask, Workspace::Transition> &transitions = getWorkspace().transitions;
+    FlatHashTable<Mask, Workspace::Transition> &transitions = workspace.transitions;
     transitions.clear();
     transitions.reserve(count * 4);
     auto advance = [&](int i, int id) {
@@ -500,8 +502,8 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const Topol
         transitions.emplace(key, out);
         return out;
     };
-    FlatHashTable<Workspace::Key, Workspace::Entry, Workspace::Hash> &memo = getWorkspace().memo;
-    vector<Workspace::Choice> &tree = getWorkspace().tree;
+    FlatHashTable<Workspace::Key, Workspace::Entry, Workspace::Hash> &memo = workspace.memo;
+    vector<Workspace::Choice> &tree = workspace.tree;
     memo.clear();
     memo.reserve(count * 8);
     tree.resize(2);
@@ -601,8 +603,9 @@ int PlanTable::scan(Cancellation *task, const Topology &topology, const signed c
                     const DynamicBitset &used, const Result &result, const Pool &pool, Cost *costs) {
     using Mask = Workspace::Mask;
     const int infinity = 3 * topology.cellCount() + 1;
-    vector<Workspace::Projection> &projections = getWorkspace().projection;
-    vector<Workspace::Bucket> &buckets = getWorkspace().buckets;
+    Workspace &workspace = getWorkspace();
+    vector<Workspace::Projection> &projections = workspace.projection;
+    vector<Workspace::Bucket> &buckets = workspace.buckets;
     if constexpr (Estimate)
         for (int c : pool.borders.span(result.borders)) costs[c] = {infinity, infinity};
     int total = 0, checked = 0;

@@ -89,7 +89,8 @@ Position::CheckedResult Position::analyzeChecked(const probability::ObservedBoar
     }
     probability::Structure().analyze(result.structure, result.board, result.basic, pool.structure);
 
-    vector<probability::ShapeSolver::DistributionId> &distributionIds = getWorkspace().distributionIds;
+    Workspace &workspace = getWorkspace();
+    vector<probability::ShapeSolver::DistributionId> &distributionIds = workspace.distributionIds;
     probability::ShapeSolver::DistributionPool &distributions = probabilityPool.distributions;
     analyzeDistributions(result, distributions, distributionIds);
     checked.totalWays = probability::Probability().countWays(distributionIds, result.board.totalMines - result.basic.mineSum, probabilityPool);
@@ -128,7 +129,8 @@ void Position::update(State &result, const vector<probability::ObservedBoard::De
 Position::ProbabilityResult Position::confirmMines(State &result, Pool &pool) {
     const ProbabilityResult probability = analyzeProbability(result, pool);
     using Cell = probability::ObservedBoard::CellState;
-    vector<probability::ObservedBoard::Delta::Change> &changes = getWorkspace().confirmations;
+    Workspace &workspace = getWorkspace();
+    vector<probability::ObservedBoard::Delta::Change> &changes = workspace.confirmations;
     changes.clear();
     mineCells(result, probability, pool.probabilities, [&](int cell) {
         changes.push_back({cell, Cell::Hidden, Cell::ForcedMine});
@@ -222,7 +224,8 @@ Position::ProbabilityResult Position::analyzeProbability(State &result, Pool &po
 
 Position::ProbabilityResult Position::analyzeProbability(State &result, Pool &pool, probability::Probability::Pool &probabilities) {
     updateStructure(result, pool);
-    vector<probability::ShapeSolver::DistributionId> &distributionIds = getWorkspace().distributionIds;
+    Workspace &workspace = getWorkspace();
+    vector<probability::ShapeSolver::DistributionId> &distributionIds = workspace.distributionIds;
     analyzeDistributions(result, probabilities.distributions, distributionIds);
     const probability::Probability::Result probability = probability::Probability().analyze(distributionIds, result.board.totalMines - result.basic.mineSum, probabilities);
     const probability::Probability::BoxResult boxes = probability::Probability().projectBoxes(probability, distributionIds, result.structure, probabilities);
@@ -232,7 +235,8 @@ Position::ProbabilityResult Position::analyzeProbability(State &result, Pool &po
 }
 
 long double Position::countWaysUncached(const State &result, Pool &pool) {
-    vector<probability::ShapeSolver::DistributionId> &distributionIds = getWorkspace().distributionIds;
+    Workspace &workspace = getWorkspace();
+    vector<probability::ShapeSolver::DistributionId> &distributionIds = workspace.distributionIds;
     analyzeDistributions(result, pool.distributions, distributionIds);
     return probability::Probability().countWays(distributionIds, result.board.totalMines - result.basic.mineSum, pool.probabilities);
 }
@@ -298,7 +302,8 @@ void Position::observe(const State &position, const ProbabilityResult &probabili
 }
 
 Position::Enumeration &Position::prepareEnumeration(const State &state, const Pool &pool, const ProbabilityResult &probability) {
-    Enumeration &data = getWorkspace().enumeration;
+    Workspace &workspace = getWorkspace();
+    Enumeration &data = workspace.enumeration;
     data.fixed.resize(0);
     data.fixed.resize(state.board.cells.rows() * state.board.cells.cols());
     probability.boxes.frontierCells(pool.probabilities, state.structure, [&](probability::ObservedBoard::CellId cell, long double mine) {

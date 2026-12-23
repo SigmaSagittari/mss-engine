@@ -34,7 +34,9 @@ bool BruteForce::solve(Position::State &position, Position::Pool &positions, con
     const int count = (int)(ways + 0.5L);
     const probability::ObservedBoard::Result &board = position.board;
     const probability::Basic::Result &basic = position.basic;
-    auto &[candidateAt, roots, layouts] = getWorkspace();
+    Workspace &workspace = getWorkspace();
+    vector<int> &candidateAt = workspace.candidateAt, &roots = workspace.roots;
+    Search::Layouts &layouts = workspace.layouts;
     vector<Search::Layouts::Candidate> &candidates = layouts.candidates;
     vector<int> &neighbors = layouts.neighbors;
     candidates.clear();

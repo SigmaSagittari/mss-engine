@@ -22,7 +22,11 @@ struct Cancellation {
 
   public:
     struct Check {
-        Check() : task(Context().getWorkspace().active) {}
+        Check() {
+            Workspace &workspace = Context().getWorkspace();
+            Cancellation *&active = workspace.active;
+            task = active;
+        }
         bool cancelled() const { return task && task->cancelled(); }
         bool running() const { return !task || task->running(); }
 
@@ -37,9 +41,11 @@ struct Cancellation {
     };
 
     template <class KeepRunning>
-    Cancellation(KeepRunning &keepRunning)
-        : callback([&keepRunning] { return keepRunning(); }), stopped(false), slot(Context().getWorkspace().active), previous(slot) {
-        slot = this;
+    Cancellation(KeepRunning &keepRunning) : callback([&keepRunning] { return keepRunning(); }), stopped(false) {
+        Workspace &workspace = Context().getWorkspace();
+        Cancellation *&active = workspace.active;
+        previous = active;
+        active = this;
     }
 
     bool cancelled() const { return stopped.load(std::memory_order_relaxed); }
@@ -49,12 +55,15 @@ struct Cancellation {
         stopped.store(true, std::memory_order_relaxed);
         return false;
     }
-    ~Cancellation() { slot = previous; }
+    ~Cancellation() {
+        Workspace &workspace = Context().getWorkspace();
+        Cancellation *&active = workspace.active;
+        active = previous;
+    }
 
   private:
     std::function<bool()> callback;
     std::atomic<bool> stopped;
-    Cancellation *&slot;
     Cancellation *previous;
 };
 

@@ -75,10 +75,15 @@ struct Sampler::Run {
             assert_(ways > 0, "采样根不存在相容雷图");
             if (ways >= 8192) return;
             Workspace &workspace = Sampler().getWorkspace();
-            CompatibleLayouts().enumerate(analysis->position, analysis->positions, analysis->assignments, workspace.layout, workspace.solutions,
-                                          workspace.freeCells, workspace.suffixMin, workspace.suffixMax, [&](const Grid<char> &layout) {
+            Grid<char> &layout = workspace.layout;
+            vector<probability::ShapeSolver::Assignments> &solutions = workspace.solutions;
+            vector<int> &freeCells = workspace.freeCells;
+            vector<int> &suffixMin = workspace.suffixMin;
+            vector<int> &suffixMax = workspace.suffixMax;
+            CompatibleLayouts().enumerate(analysis->position, analysis->positions, analysis->assignments, layout, solutions,
+                                          freeCells, suffixMin, suffixMax, [&](const Grid<char> &grid) {
                 Bits mines;
-                for (int cell = 0; cell < 256; ++cell) if (layout[0][cell]) mines.set(cell);
+                for (int cell = 0; cell < 256; ++cell) if (grid[0][cell]) mines.set(cell);
                 pending.push_back(mines);
             });
             analysis.reset();
@@ -104,7 +109,8 @@ struct Sampler::Run {
 
         void ensure(int count) {
             if ((int)worlds.size >= count || exhausted()) return;
-            Grid<char> &layout = Sampler().getWorkspace().layout;
+            Workspace &workspace = Sampler().getWorkspace();
+            Grid<char> &layout = workspace.layout;
             if (analysis) {
                 const Position::State &position = analysis->position;
                 while ((int)worlds.size < count) {
@@ -299,7 +305,8 @@ struct Sampler::Run {
         }
 
         long double initialVariance(int leader) {
-            vector<long double> &variances = Sampler().getWorkspace().variances;
+            Workspace &workspace = Sampler().getWorkspace();
+            vector<long double> &variances = workspace.variances;
             variances.resize(0);
             for (int arm = 0; arm < (int)result.arms.size; ++arm) if (arm != leader) {
                 const Pair p = pair(arm, leader);
@@ -807,7 +814,8 @@ struct Sampler::Run {
 
     void work() {
         FloatingPoint().initializeThread();
-        InferReservoir::Input &scratch = Sampler().getWorkspace().input;
+        Workspace &workspace = Sampler().getWorkspace();
+        InferReservoir::Input &scratch = workspace.input;
         GamePlay play;
         InferReservoir reservoir;
         for (;;) {

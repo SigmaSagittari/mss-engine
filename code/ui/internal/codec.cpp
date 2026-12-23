@@ -245,38 +245,43 @@ struct Codec::Stream {
         return valid && dst.opens <= (std::numeric_limits<int>::max)() - dst.flags.popcount();
     }
 
-    struct Choices {
+    struct Workspace {
         thrp::Topology topology;
         vector<int> free, centers, flags;
     };
 
-    Choices &getWorkspace();
+    Workspace &getWorkspace();
 
-    bool replay(Game &game, const PlayState &src, PlayState &dst, int count, bool reuse, Choices &choices) {
+    bool replay(Game &game, const PlayState &src, PlayState &dst, int count, bool reuse) {
         using Kind = Review::Action::Kind;
-        choices.topology.reset(dst.rows, dst.cols);
+        Workspace &workspace = getWorkspace();
+        thrp::Topology &topology = workspace.topology;
+        vector<int> &freeCells = workspace.free;
+        vector<int> &centers = workspace.centers;
+        vector<int> &flagged = workspace.flags;
+        topology.reset(dst.rows, dst.cols);
         const int size = dst.rows * dst.cols;
         int weights[4] = {1, 1, 1, 1};
         for (int step = 0; step < count; ++step) {
             if (!valid || game.state() != Game::State::Running) return false;
-            choices.free.clear();
-            choices.centers.clear();
-            choices.flags.clear();
+            freeCells.clear();
+            centers.clear();
+            flagged.clear();
             const probability::ObservedBoard::CellState *cells = game.position().board.cells[0];
             for (int i = 0; i < size; ++i) {
-                if (game.flags().test(i)) choices.flags.push_back(i);
-                else if (!probability::ObservedBoard().isNumber(cells[i])) choices.free.push_back(i);
+                if (game.flags().test(i)) flagged.push_back(i);
+                else if (!probability::ObservedBoard().isNumber(cells[i])) freeCells.push_back(i);
                 else {
                     int flags = 0;
                     bool opens = false;
-                    for (int n : choices.topology.adjacent(i)) {
+                    for (int n : topology.adjacent(i)) {
                         if (game.flags().test(n)) ++flags;
                         else if (!probability::ObservedBoard().isNumber(cells[n])) opens = true;
                     }
-                    if (opens && flags == probability::ObservedBoard().numberValue(cells[i])) choices.centers.push_back(i);
+                    if (opens && flags == probability::ObservedBoard().numberValue(cells[i])) centers.push_back(i);
                 }
             }
-            const vector<int> *lists[4] = {&choices.free, &choices.centers, &choices.free, &choices.flags};
+            const vector<int> *lists[4] = {&freeCells, &centers, &freeCells, &flagged};
             int frequency[4] = {};
             for (int j = 0; j < 4; ++j)
                 if (lists[j]->size) frequency[j] = weights[j];
@@ -312,7 +317,7 @@ struct Codec::Stream {
         return valid;
     }
 
-    bool play(const PlayState &src, PlayState &dst, Choices &choices) {
+    bool play(const PlayState &src, PlayState &dst) {
         if (!header(src, dst)) return false;
         const int size = dst.rows * dst.cols;
         if (dst.mines == size || src.actions.size > (std::numeric_limits<int>::max)()) return false;
@@ -328,7 +333,7 @@ struct Codec::Stream {
             dst.firstCell = -1;
             if (!layout(src.layout, dst.layout, dst.rows, dst.cols, dst.mines)) return false;
             Game game(reading ? dst.layout : src.layout, config);
-            return replay(game, src, dst, count, false, choices);
+            return replay(game, src, dst, count, false);
         }
         dst.source = PlayState::Source::Seed;
         dst.seed = {word(src.seed.lo), word(src.seed.hi)};
@@ -339,13 +344,13 @@ struct Codec::Stream {
         if (!valid) return false;
         Game game(dst.rows, dst.cols, dst.mines, dst.seed, config);
         if (dst.firstCell >= 0) game.generate(dst.firstCell);
-        return replay(game, src, dst, count, reuse, choices);
+        return replay(game, src, dst, count, reuse);
     }
 };
 
-MSS_NOINLINE Codec::Stream::Choices &Codec::Stream::getWorkspace() {
-    static thread_local Choices choices;
-    return choices;
+MSS_NOINLINE Codec::Stream::Workspace &Codec::Stream::getWorkspace() {
+    static thread_local Workspace workspace;
+    return workspace;
 }
 
 std::string Codec::encode(const EditorState &state) {
@@ -380,7 +385,7 @@ bool Codec::decode(const std::string &url, AnalysisState &state) {
 std::string Codec::encode(const PlayState &state) {
     Stream stream('p');
     PlayState out{};
-    if (!stream.play(state, out, stream.getWorkspace())) return {};
+    if (!stream.play(state, out)) return {};
     stream.finish();
     return stream.output;
 }
@@ -394,7 +399,7 @@ bool Codec::decode(const std::string &url, PlayState &state) {
     state.seed = {};
     state.firstCell = -1;
     Grid<char>().swap(state.layout);
-    return stream.play(state, state, stream.getWorkspace()) && stream.finish();
+    return stream.play(state, state) && stream.finish();
 }
 
 } // 命名空间 mss::ui

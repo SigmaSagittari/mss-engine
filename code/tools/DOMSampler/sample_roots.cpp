@@ -26,6 +26,7 @@ struct RootDecisions {
         Workspace &workspace = getWorkspace();
         probability::ObservedBoard::Result &board = workspace.observed;
         Position::Pool &positions = workspace.positions;
+        Random &random = workspace.random;
         using Cell = probability::ObservedBoard::CellState;
         bitMask<4> revealed, flags;
         board.cells.fill(Cell::Hidden);
@@ -43,7 +44,7 @@ struct RootDecisions {
         Position::State position = solver.analyze(board, positions, {{probability::ShapeSolver::Config::Order::Auto}});
         if (solver.countWays(position, positions) < Condition::exactBelow) return;
         GameRoot &game = games[decision.gameIndex];
-        if (uniform(workspace.random, ++game.eligible)) return;
+        if (uniform(random, ++game.eligible)) return;
         game.root.revealed = revealed;
         game.root.flags = flags;
     }
@@ -63,8 +64,10 @@ struct RootDecisions {
         Position solver;
         Position::Pool &positions = workspace.positions;
         positions.clear();
-        condition.observe(root, workspace.observed);
-        Position::State position = solver.analyze(workspace.observed, positions, {{probability::ShapeSolver::Config::Order::Auto}});
+        probability::ObservedBoard::Result &board = workspace.observed;
+        Random &random = workspace.random;
+        condition.observe(root, board);
+        Position::State position = solver.analyze(board, positions, {{probability::ShapeSolver::Config::Order::Auto}});
         Order order;
         condition.order(position, positions, order);
         using Cell = probability::ObservedBoard::CellState;
@@ -72,7 +75,7 @@ struct RootDecisions {
         int upper = order.count;
         // 相容图数随 k 单调不增。一次不合法就淘汰该长度和更长的前缀，剩余合法长度仍等概率。
         do {
-            root.prefix = uniform(workspace.random, upper + 1);
+            root.prefix = uniform(random, upper + 1);
             if (!root.prefix) break;
             changes.resize(root.prefix);
             for (int i = 0; i < root.prefix; ++i) {

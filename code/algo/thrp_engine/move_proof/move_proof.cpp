@@ -91,7 +91,8 @@ bool MoveProof::prepare(Graph &graph, const Position::State &position, const Pos
 
 bool MoveProof::localCheck(const Position::State &position, const DynamicBitset &hidden, const DynamicBitset &mines,
                            const DynamicBitset &safe, const DynamicBitset &zeros, Move &move) {
-    Workspace::Graph &graph = getWorkspace().graph;
+    Workspace &workspace = getWorkspace();
+    Workspace::Graph &graph = workspace.graph;
     graph.topology.reset(position.board.cells.rows(), position.board.cells.cols());
     graph.mines = mines;
     graph.safe = safe;
@@ -321,9 +322,10 @@ bool MoveProof::closed(Graph &graph, int start, const Position::State &position,
 
 template <class Graph>
 bool MoveProof::isolatedIsland(Graph &graph, const Position::State &position, Move &move) {
-    DynamicBitset &island = getWorkspace().island, &visited = getWorkspace().visited;
-    vector<int> &queue = getWorkspace().queue;
-    vector<Move> &moves = getWorkspace().moves;
+    Workspace &workspace = getWorkspace();
+    DynamicBitset &island = workspace.island, &visited = workspace.visited;
+    vector<int> &queue = workspace.queue;
+    vector<Move> &moves = workspace.moves;
     visited.resize(graph.topology.cellCount());
     visited.clear();
     island.resize(visited.size());
@@ -349,7 +351,8 @@ bool MoveProof::firstMatch(const DynamicBitset &cells, Test test) {
 
 bool MoveProof::analyze(const Position::State &position, const Position::ProbabilityResult &probability,
                         const probability::Probability::Pool &probabilities, Result &result) {
-    Workspace::Graph &graph = getWorkspace().graph;
+    Workspace &workspace = getWorkspace();
+    Workspace::Graph &graph = workspace.graph;
     if (!prepare(graph, position, probability, probabilities)) return false;
     Move move;
     if (localCheck(graph, position, move))

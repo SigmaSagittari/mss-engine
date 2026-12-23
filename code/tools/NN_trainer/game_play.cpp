@@ -71,9 +71,10 @@ const DynamicBitset &GamePlay::Match::flags() const { return state_->game.flags(
 int GamePlay::Match::paid() const { return state_->paid(); }
 
 GamePlay::Opening GamePlay::open(Match &match, OpeningMode mode) {
-    Grid<char> &layout = getWorkspace().layout;
-    const ObservedBoard::Result &unopened = getWorkspace().unopened;
-    std::random_device &random = getWorkspace().random;
+    Workspace &workspace = getWorkspace();
+    Grid<char> &layout = workspace.layout;
+    const ObservedBoard::Result &unopened = workspace.unopened;
+    std::random_device &random = workspace.random;
     for (;;) {
         const U128 seed{(unsigned long long)random() << 32 | random(), (unsigned long long)random() << 32 | random()};
         layout.fill(0);
@@ -90,8 +91,9 @@ GamePlay::Opening GamePlay::open(Match &match, OpeningMode mode) {
 }
 
 GamePlay::Opening GamePlay::open(Match &match, U128 seed) {
-    Grid<char> &layout = getWorkspace().layout;
-    const ObservedBoard::Result &unopened = getWorkspace().unopened;
+    Workspace &workspace = getWorkspace();
+    Grid<char> &layout = workspace.layout;
+    const ObservedBoard::Result &unopened = workspace.unopened;
     layout.fill(0);
     Random generation(seed.lo, seed.hi);
     Minefield().generate(layout, 40, generation);
@@ -109,12 +111,15 @@ int GamePlay::open(Match &match, const Grid<char> &layout) {
         mines += value;
     }
     assert_(mines == 40 && !layout[0][0], "回放雷图须为 40 雷，且首格安全");
-    match.state_->begin(layout, getWorkspace().unopened, OpeningMode::Match, {});
+    Workspace &workspace = getWorkspace();
+    const ObservedBoard::Result &unopened = workspace.unopened;
+    match.state_->begin(layout, unopened, OpeningMode::Match, {});
     return thrp::ThreeBV().threeBV(layout);
 }
 
 void GamePlay::startRollout(Match &rollout, const Match &root, const bitMask<4> &mines, int worldBv, const Move &first) {
-    Grid<char> &layout = getWorkspace().layout;
+    Workspace &workspace = getWorkspace();
+    Grid<char> &layout = workspace.layout;
     layout.fill(0);
     mines.forEachSetBit([&](int cell) { layout[0][cell] = 1; });
     Match::State &state = *rollout.state_;

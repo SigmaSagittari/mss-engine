@@ -91,7 +91,8 @@ void WinRate::recommend(Position::State &position, Position::Pool &positions, co
         }
     }
     if (engine == Result::Engine::BruteForce) {
-        winrate::BruteForce::Result &exact = getWorkspace().exact;
+        Workspace &workspace = getWorkspace();
+        winrate::BruteForce::Result &exact = workspace.exact;
         winrate::BruteForce::Config solver = *config.exact;
         solver.rootMode = winrate::BruteForce::Config::RootMode::Best;
         const bool solved = winrate::BruteForce().solve(position, positions, {}, solver, exact);

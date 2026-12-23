@@ -22,8 +22,9 @@ MSS_NOINLINE ThreeBV::Workspace &ThreeBV::getWorkspace() {
 int ThreeBV::count(const Grid<char> &mines, const probability::ObservedBoard::Result *board) {
     const int rows = mines.rows(), cols = mines.cols();
     using Cell = Workspace::Cell;
-    Grid<Cell> &cells = getWorkspace().cells;
-    vector<int> &zeros = getWorkspace().zeros;
+    Workspace &workspace = getWorkspace();
+    Grid<Cell> &cells = workspace.cells;
+    vector<int> &zeros = workspace.zeros;
     cells.resize(rows, cols, Cell::Zero);
     for (int row = 0; row < rows; ++row)
         for (int col = 0; col < cols; ++col) {

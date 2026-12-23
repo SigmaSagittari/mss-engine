@@ -297,7 +297,8 @@ int Game::number(int x, int y) const {
 }
 
 void Game::playUntilNoSafe() {
-    vector<probability::ObservedBoard::CellId> &safe = getWorkspace().safe;
+    Workspace &workspace = getWorkspace();
+    vector<probability::ObservedBoard::CellId> &safe = workspace.safe;
     while (state_ == State::Running) {
         safe.clear();
         auto collect = [&](probability::ObservedBoard::CellId cell) { if (!position_.flags.test(cell)) safe.push_back(cell); };

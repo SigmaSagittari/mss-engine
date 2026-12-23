@@ -76,6 +76,10 @@ struct DomSamples {
         Grid<char> &layout = workspace.layout;
         probability::ObservedBoard::Result &board = workspace.observed;
         Position::Pool &positions = workspace.positions;
+        vector<probability::ShapeSolver::Assignments> &solutions = workspace.solutions;
+        vector<int> &freeCells = workspace.freeCells;
+        vector<int> &suffixMin = workspace.suffixMin;
+        vector<int> &suffixMax = workspace.suffixMax;
         positions.clear();
         Condition condition;
         condition.observe(root, board);
@@ -104,8 +108,8 @@ struct DomSamples {
         };
         probability::ShapeSolver::AssignmentPool assignments(positions.structure);
         if (enumerate) {
-            CompatibleLayouts().enumerate(state, positions, assignments, layout, workspace.solutions,
-                                          workspace.freeCells, workspace.suffixMin, workspace.suffixMax, send);
+            CompatibleLayouts().enumerate(state, positions, assignments, layout, solutions,
+                                          freeCells, suffixMin, suffixMax, send);
             assert_(header.count == (unsigned int)std::round(ways), "相容图枚举数量与组合计数不符");
         } else {
             Random random(header.seed.lo, header.seed.hi);
@@ -184,7 +188,9 @@ struct DomSamples {
         if (out.has_parent_path()) std::filesystem::create_directories(out.parent_path());
         const Files::Lock lock(out.string() + ".lock");
         assert_(!std::filesystem::exists(out), "回放输出已存在");
-        const Header expected = readLabels(source, root, getWorkspace().labels);
+        Workspace &workspace = getWorkspace();
+        vector<unsigned char> &labels = workspace.labels;
+        const Header expected = readLabels(source, root, labels);
         Header actual = expected;
         Files files;
         const std::filesystem::path part = out.string() + ".part";
@@ -206,7 +212,8 @@ static_assert(sizeof(DomSamples::Header) == 96);
 int replayTrainingRoot(const Root &root, const std::filesystem::path &source,
                        const std::function<void(const bitMask<4> &, int, int, unsigned int)> &visit) {
     DomSamples operation;
-    vector<unsigned char> &labels = operation.getWorkspace().labels;
+    DomSamples::Workspace &workspace = operation.getWorkspace();
+    vector<unsigned char> &labels = workspace.labels;
     Files files;
     std::FILE *file = files.open(source, "rb");
     DomSamples::Header header;

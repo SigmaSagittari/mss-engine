@@ -103,7 +103,8 @@ MSS_NOINLINE ParallelGameRunner::Workspace &ParallelGameRunner::getWorkspace() {
 
 ParallelGameRunner::Event ParallelGameRunner::next(Run &run) {
     Run::Group &group = run.group;
-    InferReservoir::Input &scratch = getWorkspace().input;
+    Workspace &workspace = getWorkspace();
+    InferReservoir::Input &scratch = workspace.input;
     GamePlay play;
     InferReservoir reservoir;
     for (;;) {

@@ -306,7 +306,8 @@ void AnytimeSearch::advance(Position::State &position, Position::Pool &positions
 void AnytimeSearch::recommend(Position::State &position, Position::Pool &positions, const Config &config,
                               vector<probability::ObservedBoard::CellId> &recommendations) {
     assert_(config.recommendationBudget.hasValue(), "Anytime 单次推荐需要设置节点预算");
-    Pool &pool = getWorkspace().single;
+    Workspace &workspace = getWorkspace();
+    Pool &pool = workspace.single;
     recommendations.clear();
     const long long budget = *config.recommendationBudget;
     int cell = buildRoot(position, positions, config, {}, pool, nullptr, budget != 0);

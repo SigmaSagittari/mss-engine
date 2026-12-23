@@ -960,8 +960,9 @@ bool EndgameFilter::prepare(Cancellation *task, const Graph &g, Diagram &bv, Pla
     Workspace::Window &geometry = plan.geometry;
     vector<Workspace::Action> &scan = plan.scan;
     std::unique_ptr<Level[]> &history = plan.history;
-    Workspace::Links &links = getWorkspace().links;
-    Workspace::Zeros &zeros = getWorkspace().zeros;
+    Workspace &workspace = getWorkspace();
+    Workspace::Links &links = workspace.links;
+    Workspace::Zeros &zeros = workspace.zeros;
     if (!bv.reset(memoryLeft) || !project(g, geometry, zeros, memoryLeft)) return false;
     int v = 0;
     for (int i = 0; i < g.steps.size; ++i) {
@@ -1273,8 +1274,9 @@ bool EndgameFilter::solve(Cancellation *task, Plan &plan, const Diagram &bv, Dia
     Workspace::Window &geometry = plan.geometry;
     const vector<Workspace::Action> &scan = plan.scan;
     Level *history = plan.history.get();
-    vector<mss::size_t> &index = getWorkspace().index;
-    vector<Edge> *answers = getWorkspace().answers;
+    Workspace &workspace = getWorkspace();
+    vector<mss::size_t> &index = workspace.index;
+    vector<Edge> (&answers)[2] = workspace.answers;
     Level &start = history[0];
     const int count = scan.size;
     if (!bv.root.node) return true;
@@ -1464,8 +1466,10 @@ EndgameFilter::Status EndgameFilter::filter(Position::State &position, Position:
     result.layouts.release();
     result.mines.data.release();
     assert_(minThrP.denominator > 0 && minThrP.numerator >= 0, "联合筛选门槛须为有限非负数");
-    Workspace::Graph &graph = getWorkspace().graph;
-    Workspace::DecisionDiagram &bv = getWorkspace().bv, &output = getWorkspace().output;
+    Workspace &workspace = getWorkspace();
+    Workspace::Graph &graph = workspace.graph;
+    Workspace::DecisionDiagram &bv = workspace.bv, &output = workspace.output;
+    std::variant<std::monostate, Workspace::Plan<int>, Workspace::Plan<long long>> &plans = workspace.plan;
     std::uint64_t left = jointMemoryBytes;
     Cancellation::Check check;
     const bool ok = check.dispatch([&]<bool Cancellable>(Cancellation *task) {
@@ -1477,7 +1481,7 @@ EndgameFilter::Status EndgameFilter::filter(Position::State &position, Position:
         // 两种余额宽度共用一个工作区，求解后仅保留收集结果所需的节点。
         auto evaluate = [&]<class Money>() {
             using Plan = Workspace::Plan<Money>;
-            Plan &plan = getWorkspace().plan.emplace<Plan>();
+            Plan &plan = plans.emplace<Plan>();
             return prepare<Cancellable>(task, graph, bv, plan, left) &&
                    solve<Cancellable>(task, plan, bv, output, spent, minThrP, left);
         };
@@ -1489,13 +1493,13 @@ EndgameFilter::Status EndgameFilter::filter(Position::State &position, Position:
         const std::uint64_t before = left;
         const bool solved = compact ? evaluate.template operator()<int>() : evaluate.template operator()<long long>();
         if (!solved || !output.root.node) return solved;
-        getWorkspace().releaseSearch();
+        workspace.releaseSearch();
         output.tables.release(left);
         left = before - bv.nodes.allocatedBytes() - output.nodes.allocatedBytes();
         output.root.value += spent;
         return collect<Cancellable>(task, graph, bv, output, result, left);
     });
-    getWorkspace().clear();
+    workspace.clear();
     if (ok && !check.cancelled()) return Status::Ok;
     result.layouts.release();
     result.mines.data.release();

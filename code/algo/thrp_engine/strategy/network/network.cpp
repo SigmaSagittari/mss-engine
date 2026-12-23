@@ -65,11 +65,12 @@ int Network::prepare(Position::State &position, Position::Pool &positions, const
     assert_(rows == config.rows && cols == config.cols, "网络规格与盘面不符");
     decision.rows = rows;
     decision.cols = cols;
-    Topology &topology = getWorkspace().topology;
+    Workspace &workspace = getWorkspace();
+    Topology &topology = workspace.topology;
     topology.reset(rows, cols);
-    ClickPlans::Frontier &frontier = getWorkspace().frontier;
+    ClickPlans::Frontier &frontier = workspace.frontier;
     ClickPlans().build(topology, position.board, frontier);
-    vector<long double> &risk = getWorkspace().risk;
+    vector<long double> &risk = workspace.risk;
     risk.resize(topology.cellCount());
     for (int i = 0; i < topology.cellCount(); ++i) {
         Mark mark = position.basic.marks[0][i];
@@ -93,9 +94,9 @@ int Network::prepare(Position::State &position, Position::Pool &positions, const
         }
         return false;
     };
-    vector<probability::ObservedBoard::Delta::Change> &assumptions = getWorkspace().assumptions;
+    vector<probability::ObservedBoard::Delta::Change> &assumptions = workspace.assumptions;
     const bool expert = rows == 16 && cols == 30;
-    vector<long double> &moveRisk = getWorkspace().moveRisk;
+    vector<long double> &moveRisk = workspace.moveRisk;
     moveRisk.clear();
     bool hasSafe = false;
     ClickPlans::Enumeration plans(topology, frontier, position.board, position.flags);
@@ -168,9 +169,11 @@ int Network::prepare(Position::State &position, Position::Pool &positions, const
 }
 
 void Network::features(const Position::State &position, Decision &decision) {
-    const Topology &topology = getWorkspace().topology;
-    const DynamicBitset &hidden = getWorkspace().frontier.hidden;
-    const vector<long double> &risk = getWorkspace().risk;
+    Workspace &workspace = getWorkspace();
+    const Topology &topology = workspace.topology;
+    const ClickPlans::Frontier &frontier = workspace.frontier;
+    const DynamicBitset &hidden = frontier.hidden;
+    const vector<long double> &risk = workspace.risk;
     const int n = topology.cellCount(), mines = position.board.totalMines;
     int unknown = mines;
     vector<float> &planes = decision.boardFeatures;
@@ -233,19 +236,20 @@ void Network::infer(const Model &model, const Decision &decision, vector<float> 
     assert_(model.supports(rows, cols) && model.hasWeights() && decision.boardFeatures.size == 20 * n &&
                 decision.candidateFeatures.rows() == (int)decision.moves.size && decision.candidateFeatures.cols() == 9,
             "网络输入或权重不完整");
-    Topology &topology = getWorkspace().topology;
+    Workspace &workspace = getWorkspace();
+    Topology &topology = workspace.topology;
     topology.reset(rows, cols);
     // 输入和残差块的中间结果复用同一张图。每张图外围保留一圈零。
     const mss::size_t size = (mss::size_t)(rows + 2) * stride * 64;
-    vector<float> &maps = getWorkspace().maps;
-    int &mapRows = getWorkspace().mapRows, &mapCols = getWorkspace().mapCols;
+    vector<float> &maps = workspace.maps;
+    int &mapRows = workspace.mapRows, &mapCols = workspace.mapCols;
     if (mapRows != rows || mapCols != cols) {
         mapRows = rows;
         mapCols = cols;
         maps.resize(3 * size);
         std::fill_n(maps.data, maps.size, 0.f);
     }
-    vector<float> &scratch = getWorkspace().scratch;
+    vector<float> &scratch = workspace.scratch;
     scratch.resize(128 + 64 + 456);
     float *global = scratch.data, *mid = global + 128, *fields = mid + 64;
     float *temp = maps.data, *h = temp + size, *next = h + size;

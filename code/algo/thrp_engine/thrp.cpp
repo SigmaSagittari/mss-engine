@@ -40,27 +40,40 @@ bool ThrP::Result::recommendation(thrp::Move &move) const {
 }
 
 bool ThrP::recommend(Position::State &position, Position::Pool &positions, const Config &config, thrp::Move &move) {
-    return dispatch(position, positions, config, nullptr, getWorkspace().empty, nullptr, getWorkspace().decision, &move, nullptr);
+    Workspace &workspace = getWorkspace();
+    const vector<int> &empty = workspace.empty;
+    thrp::Network::Decision &decision = workspace.decision;
+    return dispatch(position, positions, config, nullptr, empty, nullptr, decision, &move, nullptr);
 }
 
 bool ThrP::recommend(Position::State &position, Position::Pool &positions, const Config &config, const thrp::Network::Model &model,
                      thrp::Move &move) {
-    return dispatch(position, positions, config, &model, getWorkspace().empty, nullptr, getWorkspace().decision, &move, nullptr);
+    Workspace &workspace = getWorkspace();
+    const vector<int> &empty = workspace.empty;
+    thrp::Network::Decision &decision = workspace.decision;
+    return dispatch(position, positions, config, &model, empty, nullptr, decision, &move, nullptr);
 }
 
 void ThrP::start(Position::State &position, Position::Pool &positions, const Config &config, const vector<int> &requested,
                  thrp::BruteForce::Pool &search, Result &result) {
-    dispatch(position, positions, config, nullptr, requested, &search, getWorkspace().decision, nullptr, &result);
+    Workspace &workspace = getWorkspace();
+    thrp::Network::Decision &decision = workspace.decision;
+    dispatch(position, positions, config, nullptr, requested, &search, decision, nullptr, &result);
 }
 
 void ThrP::start(Position::State &position, Position::Pool &positions, const Config &config, const thrp::Network::Model &model,
                  const vector<int> &requested, thrp::BruteForce::Pool &search, Result &result) {
-    dispatch(position, positions, config, &model, requested, &search, getWorkspace().decision, nullptr, &result);
+    Workspace &workspace = getWorkspace();
+    thrp::Network::Decision &decision = workspace.decision;
+    dispatch(position, positions, config, &model, requested, &search, decision, nullptr, &result);
 }
 
 void ThrP::start(Position::State &position, Position::Pool &positions, const Config &config, const thrp::Move &played,
                      const thrp::Network::Model &model, thrp::BruteForce::Pool &search, Result &result) {
-    dispatch(position, positions, config, &model, getWorkspace().empty, &search, getWorkspace().decision, nullptr, &result, &played);
+    Workspace &workspace = getWorkspace();
+    const vector<int> &empty = workspace.empty;
+    thrp::Network::Decision &decision = workspace.decision;
+    dispatch(position, positions, config, &model, empty, &search, decision, nullptr, &result, &played);
 }
 
 bool ThrP::prepare(Position::State &position, Position::Pool &positions, const Config &config, thrp::Network::Decision &decision,
@@ -68,7 +81,9 @@ bool ThrP::prepare(Position::State &position, Position::Pool &positions, const C
     decision.moves.clear();
     decision.boardFeatures.clear();
     decision.candidateFeatures.resize(0, 0, 0.f);
-    return dispatch(position, positions, config, nullptr, getWorkspace().empty, nullptr, decision, nullptr, &result);
+    Workspace &workspace = getWorkspace();
+    const vector<int> &empty = workspace.empty;
+    return dispatch(position, positions, config, nullptr, empty, nullptr, decision, nullptr, &result);
 }
 
 // recommend 返回有无推荐，prepare 返回是否需要外部推理，start 通过 result 发布。
@@ -102,8 +117,9 @@ bool ThrP::dispatch(Position::State &position, Position::Pool &positions, const 
         Proof::Result proof;
         if (Proof().analyze(position, probability, positions.probabilities, proof)) return publish(proof);
     }
+    Workspace &workspace = getWorkspace();
     if (config.exact.hasValue()) {
-        thrp::BruteForce::Result &exact = getWorkspace().exact;
+        thrp::BruteForce::Result &exact = workspace.exact;
         const bool accepted = search ? thrp::BruteForce().start(position, positions, requested, *config.exact, *search, exact)
                                      : thrp::BruteForce().solve(position, positions, requested, *config.exact, exact);
         if (!Cancellation::Check().running()) return false;
@@ -142,7 +158,7 @@ bool ThrP::dispatch(Position::State &position, Position::Pool &positions, const 
         return false;
     }
     if (fallback != Fallback::Network) return false;
-    DynamicBitset &targets = getWorkspace().targets;
+    DynamicBitset &targets = workspace.targets;
     if (requested.size) {
         targets.resize(position.board.cells.rows() * position.board.cells.cols());
         targets.clear();
@@ -161,7 +177,7 @@ bool ThrP::dispatch(Position::State &position, Position::Pool &positions, const 
         return publish({Proof::Result::Kind::UniqueCandidate, unique});
     }
     if (!move && !search) return true;
-    vector<float> &scores = getWorkspace().scores;
+    vector<float> &scores = workspace.scores;
     const int count = decision.moves.size;
     network.infer(*model, decision, scores);
     if (move) {

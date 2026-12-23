@@ -68,7 +68,7 @@ struct TrainData {
     void probabilities(Position::State &state, Position::Pool &pool, float (&natural)[256]);
     void collect(const Root &root, const std::filesystem::path &path, Record &record);
     Layout label(const Grid<char> &grid);
-    void finish(Position::State &state, Workspace &workspace);
+    void finish(Position::State &state, Position::Pool &positions, vector<bitMask<4>> &endings);
 };
 
 static_assert(sizeof(TrainData::Record) == 3872);
@@ -104,8 +104,9 @@ void TrainData::collect(const Root &root, const std::filesystem::path &path, Rec
     positions.clear();
     Position position;
     Condition condition;
-    condition.observe(root, workspace.board);
-    Position::State state = position.analyze(workspace.board, positions, {{probability::ShapeSolver::Config::Order::Auto}});
+    probability::ObservedBoard::Result &board = workspace.board;
+    condition.observe(root, board);
+    Position::State state = position.analyze(board, positions, {{probability::ShapeSolver::Config::Order::Auto}});
     Order order;
     condition.order(state, positions, order);
     assert_(root.prefix < order.count, "训练根缺少下一未知格");
@@ -176,13 +177,17 @@ void TrainData::cache(const std::filesystem::path &roots, const std::filesystem:
     files.publish(part, out);
 }
 
-void TrainData::finish(Position::State &state, Workspace &workspace) {
-    Position::Pool &positions = workspace.positions;
-    vector<bitMask<4>> &endings = workspace.endings;
+void TrainData::finish(Position::State &state, Position::Pool &positions, vector<bitMask<4>> &endings) {
+    Workspace &workspace = getWorkspace();
     endings.resize(0);
     probability::ShapeSolver::AssignmentPool assignments(positions.structure);
-    CompatibleLayouts().enumerate(state, positions, assignments, workspace.layout, workspace.solutions,
-                                  workspace.freeCells, workspace.suffixMin, workspace.suffixMax, [&](const Grid<char> &grid) {
+    Grid<char> &layout = workspace.layout;
+    vector<probability::ShapeSolver::Assignments> &solutions = workspace.solutions;
+    vector<int> &freeCells = workspace.freeCells;
+    vector<int> &suffixMin = workspace.suffixMin;
+    vector<int> &suffixMax = workspace.suffixMax;
+    CompatibleLayouts().enumerate(state, positions, assignments, layout, solutions,
+                                  freeCells, suffixMin, suffixMax, [&](const Grid<char> &grid) {
         bitMask<4> mines;
         for (int cell = 0; cell < 256; ++cell)
             if (grid[0][cell]) mines.set(cell);
@@ -199,6 +204,9 @@ void TrainData::serve() {
     Workspace &workspace = getWorkspace();
     Position::Pool &positions = workspace.positions;
     vector<probability::ObservedBoard::Delta::Change> &change = workspace.change;
+    Grid<char> &layout = workspace.layout;
+    probability::ObservedBoard::Result &board = workspace.board;
+    vector<bitMask<4>> &endings = workspace.endings;
     change.resize(1);
     Files files;
     Request req;
@@ -208,8 +216,8 @@ void TrainData::serve() {
             for (unsigned int i = 0; i < req.cell; ++i) {
                 bitMask<4> mines;
                 files.read(stdin, &mines, sizeof(mines));
-                for (int cell = 0; cell < 256; ++cell) workspace.layout[0][cell] = mines.test(cell);
-                const Layout result = label(workspace.layout);
+                for (int cell = 0; cell < 256; ++cell) layout[0][cell] = mines.test(cell);
+                const Layout result = label(layout);
                 files.write(stdout, &result.dom, 1);
                 files.write(stdout, &result.bv, 1);
             }
@@ -217,18 +225,18 @@ void TrainData::serve() {
             continue;
         }
         positions.clear();
-        for (int cell = 0; cell < 256; ++cell) workspace.board.cells[0][cell] = req.cells[cell];
+        for (int cell = 0; cell < 256; ++cell) board.cells[0][cell] = req.cells[cell];
         Position position;
-        Position::State state = position.analyze(workspace.board, positions, {{probability::ShapeSolver::Config::Order::Auto}});
+        Position::State state = position.analyze(board, positions, {{probability::ShapeSolver::Config::Order::Auto}});
         const long double ways = position.countWays(state, positions);
         assert_(ways > 0, "生成测试提交了不相容的前缀");
         if (req.action == 1) {
             assert_(ways < Condition::exactBelow, "精确接管超过枚举上限");
-            finish(state, workspace);
-            const unsigned int count = workspace.endings.size;
+            finish(state, positions, endings);
+            const unsigned int count = endings.size;
             assert_(count == ways, "末端枚举计数不一致");
             files.write(stdout, &count, sizeof(count));
-            files.write(stdout, workspace.endings.data, count * sizeof(bitMask<4>));
+            files.write(stdout, endings.data, count * sizeof(bitMask<4>));
         } else {
             assert_(req.action == 0 && req.cell < 256, "未知生成测试指令");
             Snapshot snap{(double)ways, 0, 0, {}};

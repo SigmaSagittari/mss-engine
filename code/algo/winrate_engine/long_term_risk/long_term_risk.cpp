@@ -264,7 +264,8 @@ const TemplateData::Prefix &LongTermRisk::match(const Position::State &position,
     const TemplateData::Prefix &rules = catalog.prefix(prefix);
     if (pool.prefix == prefix) return rules;
     using Offset = TemplateData::Offset;
-    Grid<unsigned char> &eligible = getWorkspace().eligible;
+    Workspace &workspace = getWorkspace();
+    Grid<unsigned char> &eligible = workspace.eligible;
     const vector<TemplateData::Pattern> &patterns = catalog.patterns(rules);
     const vectorPool<Offset> &points = catalog.points(rules);
     const probability::ObservedBoard::Result &board = position.board;
@@ -515,7 +516,8 @@ void LongTermRisk::score(Position::State &position, Position::Pool &positions, c
         pool.compensation.resize(pool.mine.size);
         std::fill_n(pool.compensation.data, pool.compensation.size, -1.0L);
     }
-    Workspace::Events &events = getWorkspace().events;
+    Workspace &workspace = getWorkspace();
+    Workspace::Events &events = workspace.events;
     for (int i = 0; i < (int)requested.size; ++i) {
         const probability::ObservedBoard::CellId cell = requested[i];
         result[0][cell] = influence<false>(position, positions, probability.totalWays, cell, rules, config.eventLimit, pool, events);
@@ -524,7 +526,8 @@ void LongTermRisk::score(Position::State &position, Position::Pool &positions, c
 
 void LongTermRisk::analyze(Position::State &position, Position::Pool &positions, probability::ObservedBoard::CellId cell,
                            const Config &config, Pool &pool, Result &result) {
-    Workspace::Events &events = getWorkspace().events;
+    Workspace &workspace = getWorkspace();
+    Workspace::Events &events = workspace.events;
     const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
     const TemplateData::Prefix &rules = match(position, probability, positions.probabilities, config.prefix, pool);
     result.compensation = influence<true>(position, positions, probability.totalWays, cell, rules, config.eventLimit, pool, events, &result);

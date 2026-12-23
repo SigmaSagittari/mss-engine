@@ -32,7 +32,8 @@ struct Condition {
         Position solver;
         const Position::ProbabilityResult probability = solver.analyzeProbability(position, positions);
         bitMask<4> initial;
-        vector<Change> &test = getWorkspace().test;
+        Workspace &workspace = getWorkspace();
+        vector<Change> &test = workspace.test;
         test.resize(1);
         for (int cell = 0; cell < 256; ++cell) {
             const Mark mark = position.basic.marks[0][cell];

@@ -922,9 +922,10 @@ bool Dom::runBatch(Cancellation *task, Sequence &sequence, Search &search, span<
 
 template <Dom::Trace trace, class Graph>
 int Dom::solve(Graph &graph, int budget, DynamicBitset &chosen) {
-    Workspace::Sequence &sequence = getWorkspace().sequence;
-    Workspace::Search &search = getWorkspace().search;
-    vector<Workspace::Choice> &history = getWorkspace().history;
+    Workspace &workspace = getWorkspace();
+    Workspace::Sequence &sequence = workspace.sequence;
+    Workspace::Search &search = workspace.search;
+    vector<Workspace::Choice> &history = workspace.history;
     if constexpr (trace != Trace::None) {
         chosen.resize(graph.cells);
         chosen.clear();
@@ -975,7 +976,8 @@ int Dom::solve(Graph &graph, int budget, DynamicBitset &chosen) {
 
 template <Dom::Trace trace, class Graph>
 Move Dom::replay(Graph &graph, DynamicBitset &chosen, const Position::State *position, vector<Move> *moves) {
-    DynamicBitset &flags = getWorkspace().flags;
+    Workspace &workspace = getWorkspace();
+    DynamicBitset &flags = workspace.flags;
     ClickPlans plans;
     DynamicBitset &hidden = graph.frontier.hidden;
     if (position) flags = position->flags;
@@ -1050,19 +1052,23 @@ int Dom::minimum(const Grid<char> &mines) { return minimum(mines, -1); }
 int Dom::minimum(const Grid<char> &mines, const Position::State &position) { return minimum(mines, position, -1); }
 
 int Dom::minimum(const Grid<char> &mines, int budget) {
-    Workspace::Graph &graph = getWorkspace().graph;
+    Workspace &workspace = getWorkspace();
+    Workspace::Graph &graph = workspace.graph;
     graph.load(mines, nullptr);
     buildGraph(graph, nullptr);
-    return solve<Trace::None>(graph, budget, getWorkspace().chosen);
+    DynamicBitset &chosen = workspace.chosen;
+    return solve<Trace::None>(graph, budget, chosen);
 }
 
 int Dom::minimum(const Grid<char> &mines, const Position::State &position, int budget) {
     const int paid = position.clicks();
     if (budget >= 0 && paid > budget) return -1;
-    Workspace::Graph &graph = getWorkspace().graph;
+    Workspace &workspace = getWorkspace();
+    Workspace::Graph &graph = workspace.graph;
     graph.load(mines, &position);
     buildGraph(graph, &position);
-    const int cost = solve<Trace::None>(graph, budget < 0 ? -1 : budget - paid, getWorkspace().chosen);
+    DynamicBitset &chosen = workspace.chosen;
+    const int cost = solve<Trace::None>(graph, budget < 0 ? -1 : budget - paid, chosen);
     return cost < 0 ? -1 : paid + cost;
 }
 
@@ -1070,10 +1076,11 @@ int Dom::plan(const Grid<char> &mines, vector<Move> &moves) { return plan(mines,
 
 int Dom::plan(const Grid<char> &mines, int budget, vector<Move> &moves) {
     moves.clear();
-    Workspace::Graph &graph = getWorkspace().graph;
+    Workspace &workspace = getWorkspace();
+    Workspace::Graph &graph = workspace.graph;
     graph.load(mines, nullptr);
     buildGraph(graph, nullptr);
-    DynamicBitset &chosen = getWorkspace().chosen;
+    DynamicBitset &chosen = workspace.chosen;
     const int cost = solve<Trace::All>(graph, budget, chosen);
     if (cost < 0) return -1;
     replay<Trace::All>(graph, chosen, nullptr, &moves);
@@ -1081,17 +1088,19 @@ int Dom::plan(const Grid<char> &mines, int budget, vector<Move> &moves) {
 }
 
 Move Dom::first(const Position::State &position, const DynamicBitset &mines, int minimum) {
-    Workspace::Graph &graph = getWorkspace().graph;
+    Workspace &workspace = getWorkspace();
+    Workspace::Graph &graph = workspace.graph;
     graph.load(position, mines);
     buildGraph(graph, &position);
-    DynamicBitset &chosen = getWorkspace().chosen;
+    DynamicBitset &chosen = workspace.chosen;
     if (solve<Trace::First>(graph, minimum - position.clicks(), chosen) < 0) return {};
     return replay<Trace::First>(graph, chosen, &position, nullptr);
 }
 
 void Dom::plan(const Position::State &position, const DynamicBitset &island, const DynamicBitset &mines, vector<Move> &moves) {
     moves.clear();
-    Workspace::Graph &graph = getWorkspace().graph;
+    Workspace &workspace = getWorkspace();
+    Workspace::Graph &graph = workspace.graph;
     graph.load(position, mines);
     assert_(island.size() == graph.cells && mines.size() == graph.cells, "孤岛位集与盘面尺寸不同");
     island.forEachSetBit([&](int cell) {
@@ -1110,7 +1119,7 @@ void Dom::plan(const Position::State &position, const DynamicBitset &island, con
     }
     graph.frontier.hidden &= island;
     buildGraph(graph, &position);
-    DynamicBitset &chosen = getWorkspace().chosen;
+    DynamicBitset &chosen = workspace.chosen;
     if (solve<Trace::All>(graph, -1, chosen) < 0) return;
     replay<Trace::All>(graph, chosen, &position, &moves);
 }
@@ -1123,11 +1132,12 @@ Dom::Status Dom::filterBatch(int rows, int cols, span<const std::uint64_t> words
     assert_(costs.size >= 0 && words.size == 1LL * stride * costs.size, "雷图批长度与输出盘数不匹配");
     if (!costs.size) return Status::Ok;
     assert_(words.data && costs.data, "非空雷图批须提供输入和输出缓冲区");
-    getWorkspace().clear();
-    Workspace::Graph &graph = getWorkspace().graph;
-    Workspace::Sequence &sequence = getWorkspace().sequence;
-    Workspace::Search &search = getWorkspace().search;
-    vector<int> &ids = getWorkspace().ids;
+    Workspace &workspace = getWorkspace();
+    workspace.clear();
+    Workspace::Graph &graph = workspace.graph;
+    Workspace::Sequence &sequence = workspace.sequence;
+    Workspace::Search &search = workspace.search;
+    vector<int> &ids = workspace.ids;
 
     Cancellation::Check check;
     const bool ok = check.dispatch([&]<bool Cancellable>(Cancellation *task) {
@@ -1175,7 +1185,7 @@ Dom::Status Dom::filterBatch(int rows, int cols, span<const std::uint64_t> words
         }
         return true;
     });
-    getWorkspace().clear();
+    workspace.clear();
     if (check.cancelled()) return Status::Cancelled;
     return ok ? Status::Ok : Status::MemoryLimit;
 }
