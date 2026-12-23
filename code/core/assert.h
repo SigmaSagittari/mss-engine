@@ -1,10 +1,29 @@
 #pragma once
 
 #include <cstdlib>
+#include <string_view>
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten/console.h>
+
+namespace mss {
+
+inline void assert_(bool condition, std::string_view message) {
+    if (condition) return;
+    emscripten_console_errorf("[assert] %.*s", (int)message.size(), message.data());
+    std::exit(1);
+}
+
+inline void warn_(std::string_view message) {
+    emscripten_console_warnf("[warn] %.*s", (int)message.size(), message.data());
+}
+
+} // 命名空间 mss
+
+#else
 #include <fstream>
 #include <mutex>
 #include <source_location>
-#include <string_view>
 
 namespace mss {
 
@@ -42,3 +61,5 @@ inline void warn_(std::string_view message, const std::source_location location 
 }
 
 } // 命名空间 mss
+
+#endif
