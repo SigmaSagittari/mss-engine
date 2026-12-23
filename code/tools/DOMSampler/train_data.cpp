@@ -106,7 +106,7 @@ void TrainData::collect(const Root &root, const std::filesystem::path &path, Rec
     Condition condition;
     probability::ObservedBoard::Result &board = workspace.board;
     condition.observe(root, board);
-    Position::State state = position.analyze(board, positions, {{probability::ShapeSolver::Config::Order::Auto}});
+    Position::State state = position.analyze(board, positions);
     Order order;
     condition.order(state, positions, order);
     assert_(root.prefix < order.count, "训练根缺少下一未知格");
@@ -227,7 +227,7 @@ void TrainData::serve() {
         positions.clear();
         for (int cell = 0; cell < 256; ++cell) board.cells[0][cell] = req.cells[cell];
         Position position;
-        Position::State state = position.analyze(board, positions, {{probability::ShapeSolver::Config::Order::Auto}});
+        Position::State state = position.analyze(board, positions);
         const long double ways = position.countWays(state, positions);
         assert_(ways > 0, "生成测试提交了不相容的前缀");
         if (req.action == 1) {

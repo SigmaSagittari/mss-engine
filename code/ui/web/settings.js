@@ -1,11 +1,9 @@
 import {byId, setLocalizedText} from "./view.js";
 import {applyLanguage} from "./i18n.js";
-import {request} from "./api.js";
 
 const environment = byId("environment");
 const settingsDialog = byId("settings-dialog");
 const templatePrefix = byId("template-prefix");
-const shapeAlgo = byId("shape-algo");
 const bruteEnabled = byId("endgame-enabled");
 const endgameCandidateLimit = byId("endgame-candidate-limit");
 const endgameCacheMemoryLimit = byId("endgame-cache-memory-limit");
@@ -50,7 +48,6 @@ function loadWinrateSettings(name) {
         else input[property] = property === "checked" ? saved === "true" : saved;
     }
     if (endgameMaxThreads.max === "1") endgameMultithread.checked = false;
-    updatePolicySettings();
 }
 
 function selectEnvironment(name) {
@@ -63,8 +60,8 @@ function selectEnvironment(name) {
     byId("settings-category-" + (efficiency ? "thrp" : "winrate")).checked = true;
     setLocalizedText(byId("settings-tab-winrate"), efficiency ? "fallbackSolver" : "winrateSolver");
     loadWinrateSettings(name);
-
     localStorage.setItem(environmentKey, name);
+    updateSettings();
 }
 
 function updateSettings() {
@@ -73,7 +70,7 @@ function updateSettings() {
     applyLanguage(language.value);
 }
 
-export async function initSettings(info, refresh) {
+export function initSettings(info, refresh) {
     const score = byId("thrp-score-table");
     const hint = byId("thrp-score-description");
     const ceffHelp = byId("thrp-ceff-help");
@@ -99,7 +96,6 @@ export async function initSettings(info, refresh) {
     target.addEventListener("input", updateScoreHint);
     score.addEventListener("change", updateScoreHint);
     byId("build-time").textContent = info.buildTime;
-    shapeAlgo.value = info.shapeAlgo;
     templatePrefix.max = info.templateCount;
     templatePrefix.value = Math.min(100, info.templateCount);
     bruteEnabled.checked = true;
@@ -115,7 +111,7 @@ export async function initSettings(info, refresh) {
         if (separate) winrateSettings.push({input, property, initial});
         else if (localStorage.getItem(key()) !== null)
             input[property] = property === "checked" ? localStorage.getItem(key()) === "true" : localStorage.getItem(key());
-        input.addEventListener("change", async () => {
+        input.addEventListener("change", () => {
             if (!input.checkValidity() || input.value === "") {
                 input[property] = localStorage.getItem(key()) ?? initial;
                 if (input === target) updateScoreHint();
@@ -123,21 +119,14 @@ export async function initSettings(info, refresh) {
             }
             localStorage.setItem(key(), input[property]);
             updateSettings();
-            if (input === shapeAlgo) await request("settings", {shapeAlgo: input.value});
-            refresh(input === shapeAlgo ? "shape" : input.closest("#settings-thrp,#settings-winrate") ? "solver" : input.id);
+            refresh(separate || input.closest("#settings-thrp") ? "solver" : input.id);
         });
     }
-    function select(name) {
-        selectEnvironment(name);
-        updateSettings();
-        return request("settings", {shapeAlgo: shapeAlgo.value});
-    }
-    environment.onchange = async () => {
-        const previous = shapeAlgo.value;
-        await select(environment.value);
-        refresh(previous === shapeAlgo.value ? "environment" : "shape");
+    environment.onchange = () => {
+        selectEnvironment(environment.value);
+        refresh("environment");
     };
-    await select(localStorage.getItem(environmentKey) ?? "efficiency");
+    selectEnvironment(localStorage.getItem(environmentKey) ?? "efficiency");
 }
 
 export {isEfficiency};

@@ -12,12 +12,6 @@
 namespace mss {
 
 struct Position {
-    struct Config {
-        probability::ShapeSolver::Config shapeSolver;
-
-        void hash(U128Hasher &hasher) const;
-    };
-
     struct State {
         probability::ObservedBoard::Result board;
         // 玩家操作记录不参与概率推演与 Delta。
@@ -28,11 +22,8 @@ struct Position {
         probability::Basic::Result basic;
         probability::Structure::Result structure; // 实例 ID 来自 Pool::structure。update 后在查询同步前仍是旧划分。
 
-        State(const probability::ObservedBoard::Result &board, const Config &config);
-        const Config &config() const { return config_; }
+        State(const probability::ObservedBoard::Result &board);
         int remainingSafe() const { return remainingSafe_; }
-        // 更新后续计算的求解参数；同盘已完成的分布和概率可继续使用。
-        void setShapeSolverConfig(const probability::ShapeSolver::Config &config) { config_.shapeSolver = config; }
 
       private:
         friend struct Position;
@@ -57,7 +48,6 @@ struct Position {
                 basic.clear();
             }
         } pending;
-        Config config_; // 该盘面及其所有假设局面共用的概率求解配置。
         int remainingSafe_; // 尚未揭开的安全格数，含已知安全格。
         std::uint64_t probabilityVersion;
     };
@@ -129,11 +119,11 @@ struct Position {
     };
 
     // 从可信盘面构建 Basic 和 Structure。
-    State analyze(const probability::ObservedBoard::Result &board, Pool &pool, const Config &config);
-    // 用 result.board 重建可信局面，沿用本局配置与容器容量。原局面的池切片与缓存全部失效。
+    State analyze(const probability::ObservedBoard::Result &board, Pool &pool);
+    // 用 result.board 重建可信局面，复用容器容量。原局面的池切片与缓存全部失效。
     void rebuild(State &result, Pool &pool);
     // 从人工盘面构建局面并返回合法摆法数。分布存入 probabilityPool.distributions，它须绑定 pool.structure。
-    CheckedResult analyzeChecked(const probability::ObservedBoard::Result &board, Pool &pool, const Config &config, probability::Probability::Pool &probabilityPool);
+    CheckedResult analyzeChecked(const probability::ObservedBoard::Result &board, Pool &pool, probability::Probability::Pool &probabilityPool);
 
     // 更新盘面和 Basic，暂存变更供下次查询合并更新 Structure。
     // 同批格号互异，previous 是当前观测值。支持 Hidden 变为数字、ForcedMine 或 ForcedSafe，以及 ForcedSafe 揭成数字。

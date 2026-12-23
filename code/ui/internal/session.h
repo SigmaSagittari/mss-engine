@@ -47,7 +47,7 @@ struct Session {
     //   Play = {board:Board,state:Running|Won|Lost,generated,cursor,length,clicks,actions:Action[]}，length 与 actions 均包含未来操作，按原始顺序记录 {kind,cell}。
     //
     // 种子局布雷后附 seed，终局附 layout,threeBV,solvedThreeBV，Lost 另附 exploded 格号。
-    // session/info {} -> {version,buildTime,templateCount,maxThreads,modelLoaded,modelRows,modelCols,shapeAlgo}。
+    // session/info {} -> {version,buildTime,templateCount,maxThreads,modelLoaded,modelRows,modelCols}。
     // 未加载模型时行列为 0。WASM 线程上限为 1。
     // Play
     // play/probability {} 仅用于进行中的对局，返回 {totalWays,mineProbability}，已揭格为 null。
@@ -71,7 +71,6 @@ struct Session {
     //   仅实旗或 opens 改变时仅失效 ThrP。G 改变时结束旧搜索并保留概率，观测改变时全部失效。
     //   analysis/probability {} -> {totalWays,mineProbability}，概率数组按格号排列，已揭格为 null。
     // 无解时附 checkError:None|BasicConflict|MineCountConflict|ComponentConflict。
-    //   settings {shapeAlgo:auto|autoSA} -> {templateCount}
     //   analysis/cell {cell,risk?:{prefix,eventLimit}} -> {cell,mineProbability,outcomes,risk?:{body,compensation,restrictions}}，未揭格的 outcomes 对应数字 0..8 和爆炸。
     //   胜率和效率搜索的 start、advance 可传 play:true，在当前对局上独立搜索，不修改分析草稿。
     //   analysis/winrate/start {config:WinConfig,requested?}、analysis/winrate/advance {nodeBudget}、

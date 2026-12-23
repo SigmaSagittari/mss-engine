@@ -60,23 +60,23 @@ MSS_NOINLINE Game::Workspace &Game::getWorkspace() {
     return workspace;
 }
 
-Game::Game(int rows, int cols, int mines, U128 seed, const Position::Config &config)
+Game::Game(int rows, int cols, int mines, U128 seed)
     : recording_(false), mines_(rows, cols, 0), firstCandidate_(seed), generated_(false), state_(State::Running),
-      position_(Position().analyze(probability::ObservedBoard::Result(rows, cols, mines), positions_, config)) {}
+      position_(Position().analyze(probability::ObservedBoard::Result(rows, cols, mines), positions_)) {}
 
-Game::Game(const Grid<char> &mines, const Position::Config &config)
+Game::Game(const Grid<char> &mines)
     : Game(mines, probability::ObservedBoard::Result(mines.rows(), mines.cols(),
-                (int)std::count(mines[0], mines[0] + mines.rows() * mines.cols(), 1)), config) {}
+                (int)std::count(mines[0], mines[0] + mines.rows() * mines.cols(), 1))) {}
 
-Game::Game(const Grid<char> &mines, const probability::ObservedBoard::Result &board, const Position::Config &config)
+Game::Game(const Grid<char> &mines, const probability::ObservedBoard::Result &board)
     : recording_(false), mines_(mines), firstCandidate_(), generated_(true), state_(State::Running),
-      position_(Position().analyze(board, positions_, config)) {
+      position_(Position().analyze(board, positions_)) {
     if (position_.remainingSafe() == 0) state_ = State::Won;
 }
 
 Game::Game(const Grid<char> &mines, const probability::ObservedBoard::Result &board, const DynamicBitset &flags,
-           const DynamicBitset &usedFlags, int opens, const Position::Config &config)
-    : Game(mines, board, config) {
+           const DynamicBitset &usedFlags, int opens)
+    : Game(mines, board) {
     position_.flags = flags;
     position_.usedFlags = usedFlags;
     position_.opens = opens;

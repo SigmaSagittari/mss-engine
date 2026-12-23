@@ -327,12 +327,11 @@ struct Codec::Stream {
         dst.cursor = end ? count : natural(src.cursor);
         if (!end && dst.cursor == count) return false;
         if (!valid || dst.cursor < 0 || dst.cursor > count) return false;
-        const Position::Config config{{probability::ShapeSolver::Config::Order::Auto}};
         if (!uniform(2, src.source == PlayState::Source::Seed)) {
             dst.source = PlayState::Source::Editor;
             dst.firstCell = -1;
             if (!layout(src.layout, dst.layout, dst.rows, dst.cols, dst.mines)) return false;
-            Game game(reading ? dst.layout : src.layout, config);
+            Game game(reading ? dst.layout : src.layout);
             return replay(game, src, dst, count, false);
         }
         dst.source = PlayState::Source::Seed;
@@ -342,7 +341,7 @@ struct Codec::Stream {
         dst.firstCell = -1;
         if (!reuse && uniform(2, src.firstCell >= 0)) dst.firstCell = uniform(size, src.firstCell);
         if (!valid) return false;
-        Game game(dst.rows, dst.cols, dst.mines, dst.seed, config);
+        Game game(dst.rows, dst.cols, dst.mines, dst.seed);
         if (dst.firstCell >= 0) game.generate(dst.firstCell);
         return replay(game, src, dst, count, reuse);
     }

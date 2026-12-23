@@ -138,7 +138,6 @@
     <ClInclude Include="..\code\algo\probability_engine\shape_solver\graph_solver\graph_solver.h" />
     <ClInclude Include="..\code\algo\probability_engine\shape_solver\graph_solver\graph_step.h" />
     <ClInclude Include="..\code\algo\probability_engine\shape_solver\shape_solver.h" />
-    <ClInclude Include="..\code\algo\probability_engine\shape_solver\shape_solver_config.h" />
     <ClInclude Include="..\code\algo\probability_engine\shape_solver\shape_solver_type.h" />
     <ClInclude Include="..\code\algo\probability_engine\structure\structure.h" />
     <ClInclude Include="..\code\algo\thrp_engine\base\click_plans.h" />

@@ -186,7 +186,7 @@ struct BruteForce::Pool::Search {
     }
 
     Search(const Position::State &position, const Config &config)
-        : config(config), state(position.board, position.config()), rootPaid(position.clicks()), hiddenSafe(0), prefix(1),
+        : config(config), state(position.board), rootPaid(position.clicks()), hiddenSafe(0), prefix(1),
           root(0), old(0), linked(0), recommendedScore(0), shift(0), running(false), specified(false), sharedQuery(false) {
         const Grid<probability::ObservedBoard::CellState> &cells = state.board.cells;
         topology.reset(cells.rows(), cells.cols());

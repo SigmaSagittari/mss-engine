@@ -5,10 +5,6 @@
 
 namespace mss::probability {
 
-void ShapeSolverConfig::hash(U128Hasher &hasher) const {
-    hasher.mix((int) order);
-}
-
 void ShapeSolver::DistributionPool::clear() {
     values.data.clear();
     list.clear();
@@ -32,15 +28,13 @@ void ShapeSolver::AssignmentPool::clear() {
     index.clear();
 }
 
-ShapeSolver::DistributionId ShapeSolver::analyze(const Structure::Instance &instance, const Config &config, DistributionPool &pool) {
+ShapeSolver::DistributionId ShapeSolver::analyze(const Structure::Instance &instance, DistributionPool &pool) {
     if (const DistributionId *cached = pool.byShape.find(instance.shape))
         return *cached;
-    const Structure::Pool &shapes = pool.shapes;
-    const Structure::Shape &shape = shapes.shapes.list.data[instance.shape];
-    const ShapeSolverType::Boxes boxes(shapes.instances.boxes.data.data + instance.boxes.offset, (int)instance.boxes.count);
-    const Distribution distribution = boxes.size < graphThreshold
-        ? ShapeSolverDfs().analyze(shape, shapes.shapes, boxes, pool.values)
-        : ShapeSolverGraph().analyze(shape, shapes.shapes, boxes, config, pool.values);
+    const Structure::Pool &structure = pool.shapes;
+    const Distribution distribution = instance.boxes.count < graphThreshold
+        ? ShapeSolverDfs().analyze(structure.shapes.list[instance.shape], structure.shapes, structure.instances.boxesOf(instance), pool.values)
+        : ShapeSolverGraph().analyze(instance, structure, pool.values);
     const DistributionId id = (DistributionId)pool.list.size;
     pool.list.push_back(distribution);
     pool.byShape.emplace(instance.shape, id);
@@ -58,13 +52,11 @@ ShapeSolver::DistributionId ShapeSolver::analyzeFreeCells(int tCount, Distributi
     return id;
 }
 
-void ShapeSolver::observe(const Structure::Instance &instance, const Structure::Pool &shapes, const vector<int> &adjacentBoxCells, Structure::BoxId xBox, const Config &config, Observed &result) {
-    const Structure::Shape &shape = shapes.shapes.list.data[instance.shape];
-    const ShapeSolverType::Boxes boxes(shapes.instances.boxes.data.data + instance.boxes.offset, (int)instance.boxes.count);
-    if (boxes.size < graphThreshold)
-        ShapeSolverDfs().observe(shape, shapes.shapes, boxes, adjacentBoxCells, xBox, result);
+void ShapeSolver::observe(const Structure::Instance &instance, const Structure::Pool &structure, const vector<int> &adjacentBoxCells, Structure::BoxId xBox, Observed &result) {
+    if (instance.boxes.count < graphThreshold)
+        ShapeSolverDfs().observe(structure.shapes.list[instance.shape], structure.shapes, structure.instances.boxesOf(instance), adjacentBoxCells, xBox, result);
     else
-        ShapeSolverGraph().observe(shape, shapes.shapes, boxes, adjacentBoxCells, xBox, config, result);
+        ShapeSolverGraph().observe(instance, structure, adjacentBoxCells, xBox, result);
 }
 
 const ShapeSolver::Assignments &ShapeSolver::assignments(const Structure::Instance &instance, AssignmentPool &pool) {
@@ -72,7 +64,7 @@ const ShapeSolver::Assignments &ShapeSolver::assignments(const Structure::Instan
         return pool.list[*cached];
     const Structure::Pool &shapes = pool.shapes;
     const Structure::Shape &shape = shapes.shapes.list.data[instance.shape];
-    const ShapeSolverType::Boxes boxes(shapes.instances.boxes.data.data + instance.boxes.offset, (int)instance.boxes.count);
+    const ShapeSolverType::Boxes boxes = shapes.instances.boxesOf(instance);
     const int id = pool.list.size;
     pool.list.push_back(ShapeSolverDfs().buildAssignments(shape, shapes.shapes, boxes, pool.storage));
     pool.index.emplace(instance.shape, id);
@@ -82,7 +74,7 @@ const ShapeSolver::Assignments &ShapeSolver::assignments(const Structure::Instan
 void ShapeSolver::forEachAssignment(const Structure::Instance &instance, const Structure::Pool &shapes,
                                     const std::function<void(const vector<char> &assignment, long double ways)> &callback) {
     const Structure::Shape &shape = shapes.shapes.list[instance.shape];
-    const ShapeSolverType::Boxes boxes(shapes.instances.boxes.data.data + instance.boxes.offset, (int)instance.boxes.count);
+    const ShapeSolverType::Boxes boxes = shapes.instances.boxesOf(instance);
     ShapeSolverDfs().forEachAssignment(shape, shapes.shapes, boxes, callback);
 }
 

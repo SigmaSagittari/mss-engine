@@ -4,6 +4,7 @@
 #include "core/datastructure/flat_hashtable.h"
 #include "core/datastructure/grid.h"
 #include "core/datastructure/hash.h"
+#include "core/datastructure/span.h"
 #include "core/datastructure/vector.h"
 #include "core/datastructure/vector_pool.h"
 
@@ -85,8 +86,22 @@ struct Structure {
             vector<Instance> list;
             FlatHashTable<U128, InstanceId, U128Hash> index;
 
+            Instances() : rows_(0), cols_(0) {}
+
+            // 同一池内的格号共用棋盘尺寸。更换尺寸前须清池。
+            void bindSize(int rows, int cols);
+            void clear();
+            int rows() const { return rows_; }
+            int cols() const { return cols_; }
+            span<const vectorPool<CellId>::vector> boxesOf(const Instance &instance) const {
+                return {boxes.data.data + instance.boxes.offset, (int)instance.boxes.count};
+            }
+
             // Box 格号按顺序连续追加，命中已有实例时退掉本次追加的数据。
             InstanceId intern(Instance instance);
+
+          private:
+            int rows_, cols_; // 0 表示空池尚未绑定棋盘。
         } instances;
 
         struct Deltas {

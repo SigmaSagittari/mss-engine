@@ -7,10 +7,6 @@
 
 namespace mss {
 
-void Position::Config::hash(U128Hasher &hasher) const {
-    shapeSolver.hash(hasher);
-}
-
 struct Position::Workspace {
     Enumeration enumeration;
     vector<probability::ObservedBoard::Delta::Change> confirmations;
@@ -48,8 +44,8 @@ void Position::DeltaPool::pop(const Delta &delta) {
     board.changes.pop_back(delta.board.changes);
 }
 
-Position::State::State(const probability::ObservedBoard::Result &board, const Config &config)
-    : board(board), opens(0), config_(config), remainingSafe_(0),
+Position::State::State(const probability::ObservedBoard::Result &board)
+    : board(board), opens(0), remainingSafe_(0),
       probabilityVersion(0) {
     flags.resize(board.cells.rows() * board.cells.cols());
     usedFlags.resize(board.cells.rows() * board.cells.cols());
@@ -63,8 +59,8 @@ void Position::State::recountSafe() {
         remainingSafe_ -= probability::ObservedBoard().isNumber(board.cells[0][cell]);
 }
 
-Position::State Position::analyze(const probability::ObservedBoard::Result &board, Pool &pool, const Config &config) {
-    State result(board, config);
+Position::State Position::analyze(const probability::ObservedBoard::Result &board, Pool &pool) {
+    State result(board);
     probability::Basic().analyze(result.basic, result.board);
     probability::Structure().analyze(result.structure, result.board, result.basic, pool.structure);
     return result;
@@ -79,8 +75,8 @@ void Position::rebuild(State &result, Pool &pool) {
     probability::Structure().analyze(result.structure, result.board, result.basic, pool.structure);
 }
 
-Position::CheckedResult Position::analyzeChecked(const probability::ObservedBoard::Result &board, Pool &pool, const Config &config, probability::Probability::Pool &probabilityPool) {
-    CheckedResult checked{{board, config}, CheckError::None, 0};
+Position::CheckedResult Position::analyzeChecked(const probability::ObservedBoard::Result &board, Pool &pool, probability::Probability::Pool &probabilityPool) {
+    CheckedResult checked{board, CheckError::None, 0};
     State &result = checked.state;
     probability::Basic().analyze(result.basic, result.board);
     if (!probability::Basic().checkValid(result.board, result.basic)) {
@@ -207,7 +203,7 @@ void Position::analyzeDistributions(const State &result, probability::ShapeSolve
     distributionIds.resize(structure.instanceIds.size + (basic.unknownSum != 0));
     for (int i = 0; i < (int)structure.instanceIds.size; ++i) {
         const probability::Structure::Instance &instance = instances.list[structure.instanceIds[i]];
-        distributionIds[i] = probability::ShapeSolver().analyze(instance, result.config_.shapeSolver, pool);
+        distributionIds[i] = probability::ShapeSolver().analyze(instance, pool);
     }
     if (basic.unknownSum != 0)
         distributionIds[structure.instanceIds.size] = probability::ShapeSolver().analyzeFreeCells(basic.unknownSum, pool);
@@ -298,7 +294,7 @@ long double Position::countWays(State &result, const vector<probability::Observe
 void Position::observe(const State &position, const ProbabilityResult &probability, const probability::Probability::Pool &probabilities,
                        probability::ObservedBoard::CellId cell, probability::Observe::Result &result) {
     probability::Observe().observe(position.board, position.basic, position.structure, probability.boxes, probability.totalWays,
-                      probabilities, position.config_.shapeSolver, cell, result);
+                      probabilities, cell, result);
 }
 
 Position::Enumeration &Position::prepareEnumeration(const State &state, const Pool &pool, const ProbabilityResult &probability) {

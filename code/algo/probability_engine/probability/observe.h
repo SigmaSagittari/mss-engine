@@ -18,7 +18,7 @@ struct Observe {
     // probabilities.distributions 须保留该盘面分析时生成的全部 Shape 分布。
     void observe(const ObservedBoard::Result &board, const Basic::Result &basic, const Structure::Result &structure,
                  const Probability::BoxResult &boxes, long double totalWays, const Probability::Pool &probabilities,
-                 const ShapeSolver::Config &config, ObservedBoard::CellId cell, Result &result);
+                 ObservedBoard::CellId cell, Result &result);
 
   private:
     struct Workspace;

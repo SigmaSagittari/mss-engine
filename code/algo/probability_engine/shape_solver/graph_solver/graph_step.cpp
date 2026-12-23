@@ -1,39 +1,105 @@
 #include "algo/probability_engine/shape_solver/graph_solver/graph_step.h"
 
 #include <algorithm>
-#include <cmath>
-#include <utility>
+#include <limits>
 
-#include "core/assert.h"
+#include "core/algorithm/rng.h"
 #include "core/compiler.h"
+#include "core/datastructure/dynamic_bitset.h"
+#include "core/datastructure/flat_hashtable.h"
+#include "core/datastructure/hash.h"
 
 namespace mss::probability {
 
+// 每个未闭合数字占四位。分配过的槽位决定状态字宽，闭合时清零，下一步才能复用。
+struct ShapeSolverGraphStep::Sequence {
+    struct Constraint {
+        int sum, remaining, slot; // 首个 Box 尚未处理时 slot 为 -1。
+    };
+    struct Link {
+        int constraint, next;
+    };
+    struct Check {
+        int slot, sum, remaining;
+    };
+    struct Mask {
+        unsigned long long increment, keep;
+    };
+
+    vector<int> heads, freeSlots;
+    vector<Constraint> constraints;
+    vector<Link> links;
+    vector<unsigned long long> current;
+    int slots, states;
+
+    // 连续槽位可能只有高位变化。选桶时混合两个字，键的相等判断仍比较全部 128 位。
+    struct StateHash {
+        unsigned long long operator()(const U128 &key) const { return splitmix64(splitmix64(key.lo) ^ key.hi); }
+    };
+    // 单步转移用的缓冲和索引，每步开始时只清理本次要用的部分。
+    struct Transition {
+        vector<Check> checks;
+        vector<Mask> masks;
+        vector<unsigned long long> next;
+        FlatHashTable<unsigned long long, int> single;
+        FlatHashTable<U128, int, StateHash> wide;
+    } transition;
+
+    Sequence() : slots(0), states(1) {}
+};
+
 struct ShapeSolverGraphStep::Workspace {
-    struct Adjacency {
-        struct Build {
-            // head/to/next 是按边组织的链表，marked 做邻居去重。
-            vector<int> head;
-            vector<int> next;
-            vector<Structure::BoxId> to;
-            vector<char> marked;
-        } build;
-    } adjacency;
-    struct Order {
-        vector<Structure::BoxId> candidate;
-        vector<Structure::BoxId> best;
-        vector<Structure::BoxId> current;
-        // SA 的初始顺序，与 current/candidate 分开。
-        vector<Structure::BoxId> seed;
-        struct Score {
-            vector<int> remaining;
-            vector<char> selected;
-        } score;
-        struct Bfs {
-            vector<int> distance;
-            vector<Structure::BoxId> queue;
-        } bfs;
-    } order;
+    struct Clue {
+        int remaining, used, limit, width;
+        int extra; // 本次试排分给该数字的格数，试排结束后清零。
+        bool dirty, changed;
+
+        Clue(const Sequence::Constraint &clue)
+            : remaining(clue.remaining), used(0), limit(std::min(clue.sum, clue.remaining - clue.sum)),
+              width(1), extra(0), dirty(true), changed(false) {}
+
+        // 已处理部分的雷数可取值个数，受两侧容量、总雷数和总安全格数共同限制。
+        int widthAfter(int count) const {
+            return 1 + std::min(limit, std::min(remaining - count, used + count));
+        }
+
+        void place(int count) {
+            width = widthAfter(count);
+            remaining -= count;
+            used += count;
+        }
+    };
+
+    struct Score {
+        double ratio; // 受影响数字的取值个数乘积，试排后与试排前的比值。
+        int delta, closed, shared, count;
+
+        bool better(const Score &other) const {
+            if (ratio != other.ratio) return ratio < other.ratio;
+            if (delta != other.delta) return delta < other.delta;
+            if (closed != other.closed) return closed > other.closed;
+            if (shared != other.shared) return shared > other.shared;
+            return count < other.count;
+        }
+    };
+
+    struct Evaluation {
+        double before, after;
+        int opened, closed, shared;
+
+        Evaluation() : before(1), after(1), opened(0), closed(0), shared(0) {}
+    };
+
+    vector<Clue> clues;
+    vector<Score> scores;
+    vector<int> touched;
+    vector<char> placed;
+    Sequence sequence;
+
+    struct Scan {
+        DynamicBitset first;
+        vector<Structure::BoxId> owner, candidate;
+    } scan;
 };
 
 MSS_NOINLINE ShapeSolverGraphStep::Workspace &ShapeSolverGraphStep::getWorkspace() {
@@ -41,424 +107,321 @@ MSS_NOINLINE ShapeSolverGraphStep::Workspace &ShapeSolverGraphStep::getWorkspace
     return workspace;
 }
 
-// Box b 的邻居视图；空邻居返回空 span，不对空存储做指针偏移。
-span<const Structure::BoxId> ShapeSolverGraphStep::neighbors(const vector<int> &offsets, const vector<Structure::BoxId> &adjacent, Structure::BoxId box) {
-    const int begin = offsets.data[box];
-    const int end = offsets.data[box + 1];
-    if (begin == end)
-        return {};
-    return span<const Structure::BoxId>(adjacent.data + begin, end - begin);
-}
+// 每轮先选一条数字约束，再逐个排入它剩下的 Box。同分时保留原顺序。
+void ShapeSolverGraphStep::makeOrder(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes, ShapeSolverType::Boxes boxes, const Sequence &sequence, vector<Structure::BoxId> &order) {
+    using Clue = Workspace::Clue;
+    using Score = Workspace::Score;
+    using Evaluation = Workspace::Evaluation;
 
-std::pair<int, int> ShapeSolverGraphStep::orderScore(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, const vector<Structure::BoxId> &order,
-                                   vector<int> &remaining, vector<char> &selected) {
-    const int boxCount = order.size;
-    remaining.resize(boxCount);
-    selected.resize(boxCount);
-    std::fill(selected.data, selected.data + boxCount, 0);
-    for (Structure::BoxId box = 0; box < boxCount; ++box)
-        remaining.data[box] = offsets[box + 1] - offsets[box];
-    int frontier = 0;
-    int peak = 0;
-    int area = 0;
-    for (int step = 0; step < boxCount; ++step) {
-        const Structure::BoxId box = order[step];
-        if (remaining.data[box] != 0)
-            ++frontier;
-        const span<const Structure::BoxId> adjacent = neighbors(offsets, adjacentBoxes, box);
-        for (Structure::BoxId neighbor : adjacent) {
-            --remaining[neighbor];
-            if (selected[neighbor] && remaining[neighbor] == 0) --frontier;
-        }
-        selected[box] = 1;
-        peak = std::max(peak, frontier);
-        area += frontier;
-    }
-    return {peak, area};
-}
-
-Structure::BoxId ShapeSolverGraphStep::farthestBox(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, Structure::BoxId source) {
     Workspace &workspace = getWorkspace();
-    vector<int> &distance = workspace.order.bfs.distance;
-    vector<Structure::BoxId> &queue = workspace.order.bfs.queue;
-    const int boxCount = (int)offsets.size - 1;
-    distance.resize(boxCount);
-    std::fill(distance.data, distance.data + boxCount, -1);
-    queue.clear();
-    distance.data[source] = 0;
-    queue.push_back(source);
-    Structure::BoxId farthest = source;
-    for (int head = 0; head < (int)queue.size; ++head) {
-        const Structure::BoxId box = queue.data[head];
-        if (distance.data[box] > distance.data[farthest] || (distance.data[box] == distance.data[farthest] && box < farthest))
-            farthest = box;
-        const span<const Structure::BoxId> adjacent = neighbors(offsets, adjacentBoxes, box);
-        for (int i = 0; i < adjacent.size; ++i)
-            if (distance.data[adjacent[i]] < 0) {
-                distance.data[adjacent[i]] = distance.data[box] + 1;
-                queue.push_back(adjacent[i]);
-            }
-    }
-    return farthest;
-}
+    vector<Clue> &clueBuffer = workspace.clues;
+    vector<Score> &scoreBuffer = workspace.scores;
+    vector<int> &touched = workspace.touched;
+    vector<char> &placed = workspace.placed;
+    const int clueCount = (int)sequence.constraints.size;
+    // 危险：为免预填整表，扩容前丢弃旧长度。每个数字首次比较前必先评分，touched 只读本轮写入的前缀。
+    clueBuffer.clear();
+    scoreBuffer.clear();
+    touched.clear();
+    placed.clear();
+    clueBuffer.resize(clueCount);
+    scoreBuffer.resize(clueCount);
+    touched.resize(clueCount);
+    placed.resize(boxes.size);
+    Clue *clues = clueBuffer.data;
+    Score *scores = scoreBuffer.data;
+    const int *heads = sequence.heads.data;
+    const Sequence::Link *links = sequence.links.data;
+    const Structure::Shape::Constraint *records = shapes.constraints.span(shape.constraints).begin();
+    std::fill(placed.data, placed.data + boxes.size, 0);
+    for (int i = 0; i < clueCount; ++i) clues[i] = Clue(sequence.constraints[i]);
 
-void ShapeSolverGraphStep::makeGreedyOrder(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, Structure::BoxId first, vector<Structure::BoxId> &order) {
-    Workspace &workspace = getWorkspace();
-    vector<int> &remaining = workspace.order.score.remaining;
-    vector<char> &selected = workspace.order.score.selected;
-    const int boxCount = (int)offsets.size - 1;
-    order.clear();
-    remaining.resize(boxCount);
-    selected.resize(boxCount);
-    std::fill(selected.data, selected.data + boxCount, 0);
-    for (Structure::BoxId box = 0; box < boxCount; ++box)
-        remaining.data[box] = offsets[box + 1] - offsets[box];
-    for (int step = 0; step < boxCount; ++step) {
-        Structure::BoxId best = -1;
-        if (step == 0 && first >= 0) {
-            best = first;
-        } else {
-            int bestDelta = 0;
-            for (Structure::BoxId candidate = 0; candidate < boxCount; ++candidate) {
-                if (selected.data[candidate])
-                    continue;
-                const span<const Structure::BoxId> adjacent = neighbors(offsets, adjacentBoxes, candidate);
-                int closes = 0;
-                for (int i = 0; i < adjacent.size; ++i)
-                    if (selected.data[adjacent[i]] && remaining.data[adjacent[i]] == 1)
-                        ++closes;
-                const int delta = (remaining.data[candidate] != 0) - closes;
-                if (best < 0 || delta < bestDelta) {
-                    best = candidate;
-                    bestDelta = delta;
-                }
-            }
-        }
-        assert_(best >= 0, "ShapeSolverGraphStep::makeGreedyOrder: 没有可选 Box");
-        selected.data[best] = 1;
-        order.push_back(best);
-        const span<const Structure::BoxId> adjacent = neighbors(offsets, adjacentBoxes, best);
-        for (int i = 0; i < adjacent.size; ++i)
-            remaining.data[adjacent[i]] -= 1;
-    }
-}
-
-void ShapeSolverGraphStep::makeWindow3Order(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, vector<Structure::BoxId> &order) {
-    Workspace::Order::Score &scoreBuffer = getWorkspace().order.score;
-    const int boxCount = (int)order.size;
-    std::pair<int, int> bestScore = orderScore(offsets, adjacentBoxes, order, scoreBuffer.remaining, scoreBuffer.selected);
-    for (int start = 0; start + 1 < boxCount; start += 3) {
-        const int length = std::min(3, boxCount - start);
-        Structure::BoxId candidate[3];
-        Structure::BoxId best[3];
-        for (int i = 0; i < length; ++i) {
-            candidate[i] = order.data[start + i];
-            best[i] = candidate[i];
-        }
-        auto consider = [&]() {
-            if (std::equal(candidate, candidate + length, best)) return;
-            for (int i = 0; i < length; ++i)
-                order.data[start + i] = candidate[i];
-            const std::pair<int, int> score = orderScore(offsets, adjacentBoxes, order, scoreBuffer.remaining, scoreBuffer.selected);
-            if (score < bestScore) {
-                bestScore = score;
-                for (int i = 0; i < length; ++i)
-                    best[i] = candidate[i];
-            }
-        };
-        if (length == 2) {
-            std::swap(candidate[0], candidate[1]);
-            consider();
-        } else {
-            std::sort(candidate, candidate + 3);
-            do {
-                consider();
-            } while (std::next_permutation(candidate, candidate + 3));
-        }
-        for (int i = 0; i < length; ++i)
-            order.data[start + i] = best[i];
-    }
-}
-
-// 从 seed 出发做模拟退火，最优顺序写入 best。
-void ShapeSolverGraphStep::makeSAOrder(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, const vector<Structure::BoxId> &seed, vector<Structure::BoxId> &best) {
-    Workspace &workspace = getWorkspace();
-    Workspace::Order::Score &scoreBuffer = workspace.order.score;
-    const int boxCount = seed.size;
-    auto nextRandom = [](unsigned long long &state) {
-        const unsigned long long value = splitmix64(state);
-        state += 0x9e3779b97f4a7c15ULL;
-        return value;
+    auto include = [](Evaluation &value, const Clue &clue, int amount) {
+        value.before *= clue.width;
+        value.after *= clue.widthAfter(amount);
+        value.opened += !clue.used && amount < clue.remaining;
+        value.closed += clue.used && amount == clue.remaining;
+        value.shared += clue.used != 0;
     };
-    auto unitRandom = [&](unsigned long long &state) { return (nextRandom(state) >> 11) * (1.0 / 9007199254740992.0); };
-    auto energy = [](std::pair<int, int> score) { return score.first * 20000 + score.second; };
-
-    vector<Structure::BoxId> &current = workspace.order.current;
-    vector<Structure::BoxId> &candidate = workspace.order.candidate;
-    best = seed;
-    std::pair<int, int> bestScore = orderScore(offsets, adjacentBoxes, best, scoreBuffer.remaining, scoreBuffer.selected);
-    const double cooling = std::pow(saEndTemperature / saStartTemperature, 1.0 / (saIterations - 1));
-    for (int round = 0; round < saRounds; ++round) {
-        unsigned long long state = 0x9e3779b97f4a7c15ULL + (unsigned long long)round * 0x6a09e667f3bcc909ULL;
-        current = seed;
-        for (int perturb = 0; perturb < round; ++perturb) {
-            const int left = (int)(nextRandom(state) % (unsigned long long)boxCount);
-            const int right = (int)(nextRandom(state) % (unsigned long long)boxCount);
-            std::swap(current.data[left], current.data[right]);
-        }
-        std::pair<int, int> currentScore = orderScore(offsets, adjacentBoxes, current, scoreBuffer.remaining, scoreBuffer.selected);
-        int currentEnergy = energy(currentScore);
-        double temperature = saStartTemperature;
-        for (int iteration = 0; iteration < saIterations; ++iteration) {
-            const int left = (int)(nextRandom(state) % (unsigned long long)boxCount);
-            const int right = (int)(nextRandom(state) % (unsigned long long)boxCount);
-            const bool swap = nextRandom(state) % 2 == 0;
-            candidate = current;
-            if (swap) {
-                std::swap(candidate.data[left], candidate.data[right]);
-            } else {
-                const Structure::BoxId value = candidate.data[left];
-                if (left < right) {
-                    for (int i = left; i < right; ++i)
-                        candidate.data[i] = candidate.data[i + 1];
-                } else if (right < left) {
-                    for (int i = left; i > right; --i)
-                        candidate.data[i] = candidate.data[i - 1];
+    auto score = [](const Evaluation &value, int count) {
+        return Score{value.after / value.before, value.opened - value.closed, value.closed, value.shared, count};
+    };
+    auto boxScore = [&](Structure::BoxId box) {
+        Evaluation value;
+        for (int link = heads[box]; link >= 0; link = links[link].next)
+            include(value, clues[links[link].constraint], (int)boxes[box].count);
+        return score(value, 1);
+    };
+    order.clear();
+    while (order.size < boxes.size) {
+        int target = -1;
+        for (int candidateId = 0; candidateId < clueCount; ++candidateId) {
+            if (!clues[candidateId].remaining) continue;
+            if (clues[candidateId].dirty) {
+                int touchedCount = 0, count = 0;
+                for (Structure::BoxId box : shapes.boxIds.span(records[candidateId].boxIds)) {
+                    if (placed[box]) continue;
+                    ++count;
+                    for (int link = heads[box]; link >= 0; link = links[link].next) {
+                        const int id = links[link].constraint;
+                        if (!clues[id].extra) touched[touchedCount++] = id;
+                        clues[id].extra += (int)boxes[box].count;
+                    }
                 }
-                candidate.data[right] = value;
+                Evaluation value;
+                for (int k = 0; k < touchedCount; ++k) {
+                    Clue &clue = clues[touched[k]];
+                    include(value, clue, clue.extra);
+                    clue.extra = 0;
+                }
+                scores[candidateId] = score(value, count);
+                clues[candidateId].dirty = false;
             }
-            const std::pair<int, int> candidateScore = left == right ? currentScore : orderScore(offsets, adjacentBoxes, candidate, scoreBuffer.remaining, scoreBuffer.selected);
-            const int candidateEnergy = energy(candidateScore);
-            const int difference = currentEnergy - candidateEnergy;
-            const bool accept = difference >= 0 || unitRandom(state) < std::exp(difference / temperature);
-            if (candidateScore < bestScore) {
-                bestScore = candidateScore;
-                best = candidate;
+            if (target < 0 || scores[candidateId].better(scores[target])) target = candidateId;
+        }
+
+        // 数字至多有八个邻格。单个 Box 对每个关联数字只贡献一次。
+        Structure::BoxId group[8];
+        int length = 0, changed = 0;
+        for (Structure::BoxId box : shapes.boxIds.span(records[target].boxIds))
+            if (!placed[box]) group[length++] = box;
+        while (length) {
+            int best = 0;
+            if (length > 1) {
+                Score minimum = boxScore(group[0]);
+                for (int k = 1; k < length; ++k) {
+                    const Score candidate = boxScore(group[k]);
+                    if (candidate.better(minimum)) {
+                        best = k;
+                        minimum = candidate;
+                    }
+                }
             }
-            if (accept) {
-                current.swap(candidate);
-                currentScore = candidateScore;
-                currentEnergy = candidateEnergy;
+            const Structure::BoxId box = group[best];
+            for (int k = best + 1; k < length; ++k) group[k - 1] = group[k];
+            --length;
+            order.push_back(box);
+            placed[box] = 1;
+            const int amount = (int)boxes[box].count;
+            for (int link = heads[box]; link >= 0; link = links[link].next) {
+                const int id = links[link].constraint;
+                Clue &clue = clues[id];
+                clue.place(amount);
+                if (!clue.changed) {
+                    touched[changed++] = id;
+                    clue.changed = true;
+                }
             }
-            temperature *= cooling;
+        }
+
+        // 候选若失去 Box，自身就发生了变化。否则只有与变化数字共享未排 Box 才会变分。
+        for (int k = 0; k < changed; ++k) {
+            const int id = touched[k];
+            clues[id].changed = false;
+            if (!clues[id].remaining) continue;
+            for (Structure::BoxId box : shapes.boxIds.span(records[id].boxIds)) {
+                if (placed[box]) continue;
+                for (int link = heads[box]; link >= 0; link = links[link].next)
+                    clues[links[link].constraint].dirty = true;
+            }
         }
     }
 }
 
-void ShapeSolverGraphStep::makeAutoOrder(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, vector<Structure::BoxId> &order) {
+// 各数字的可能雷数个数相乘，给出该步状态数的上界。按各步上界之和选序，同分保留先试的顺序。
+void ShapeSolverGraphStep::compareScans(const Structure::Pool::Instances &instances, ShapeSolverType::Boxes boxes, const Sequence &sequence, vector<Structure::BoxId> &order) {
+    using Clue = Workspace::Clue;
     Workspace &workspace = getWorkspace();
-    vector<Structure::BoxId> &candidate = workspace.order.candidate;
-    Workspace::Order::Score &scoreBuffer = workspace.order.score;
-    const Structure::BoxId initial = farthestBox(offsets, adjacentBoxes, 0);
-    makeGreedyOrder(offsets, adjacentBoxes, initial, order);
-    const std::pair<int, int> bestScore = orderScore(offsets, adjacentBoxes, order, scoreBuffer.remaining, scoreBuffer.selected);
-    if (bestScore.first > window3Threshold) {
-        candidate = order;
-        makeWindow3Order(offsets, adjacentBoxes, candidate);
-        if (orderScore(offsets, adjacentBoxes, candidate, scoreBuffer.remaining, scoreBuffer.selected) < bestScore)
+    vector<Clue> &clueBuffer = workspace.clues;
+    DynamicBitset &first = workspace.scan.first;
+    vector<Structure::BoxId> &owner = workspace.scan.owner;
+    vector<Structure::BoxId> &candidate = workspace.scan.candidate;
+    const int clueCount = (int)sequence.constraints.size;
+    const int *heads = sequence.heads.data;
+    const Sequence::Link *links = sequence.links.data;
+    clueBuffer.clear();
+    clueBuffer.resize(clueCount);
+    Clue *clues = clueBuffer.data;
+    auto estimate = [&](const vector<Structure::BoxId> &path, double bound) {
+        for (int i = 0; i < clueCount; ++i) clues[i] = Clue(sequence.constraints[i]);
+        double states = 1, total = 0;
+        for (int step = 0; step < boxes.size; ++step) {
+            const Structure::BoxId box = path[step];
+            const int amount = (int)boxes[box].count;
+            for (int link = heads[box]; link >= 0; link = links[link].next) {
+                Clue &clue = clues[links[link].constraint];
+                const int before = clue.width;
+                clue.place(amount);
+                if (clue.width != before) states = states / before * clue.width;
+            }
+            total += states;
+            if (total >= bound) break;
+        }
+        return total;
+    };
+
+    const int rows = instances.rows(), cols = instances.cols();
+    const int area = rows * cols;
+    first.resize(area);
+    // 危险：只写各 Box 首格的归属，按位集读取本次已写的位置。扩容前丢弃旧长度。
+    owner.clear();
+    owner.resize(area);
+    double best = estimate(order, std::numeric_limits<double>::infinity());
+    // 每个 Box 只在首次遇到它的格子上置位。先从左到右扫列，再从上到下扫行。
+    for (bool byColumn : {true, false}) {
+        first.clear();
+        for (Structure::BoxId box = 0; box < boxes.size; ++box) {
+            int key = area;
+            for (Structure::CellId cell : instances.cells.span(boxes[box]))
+                key = std::min(key, byColumn ? cell % cols * rows + cell / cols : cell);
+            owner[key] = box;
+            first.set(key);
+        }
+        candidate.clear();
+        first.forEachSetBit([&](int key) { candidate.push_back(owner[key]); });
+        const double cost = estimate(candidate, best);
+        if (cost < best) {
+            best = cost;
             order = candidate;
+        }
     }
 }
 
-void ShapeSolverGraphStep::makeAutoSAOrder(const vector<int> &offsets, const vector<Structure::BoxId> &adjacentBoxes, vector<Structure::BoxId> &order) {
+ShapeSolverGraphStep::Sequence &ShapeSolverGraphStep::prepareSteps(const Structure::Shape &shape, const Structure::Pool &pool, ShapeSolverType::Boxes boxes, vector<Structure::BoxId> &order) {
+    const Structure::Pool::Shapes &shapes = pool.shapes;
     Workspace &workspace = getWorkspace();
-    vector<Structure::BoxId> &seed = workspace.order.seed;
-    vector<Structure::BoxId> &best = workspace.order.best;
-    Workspace::Order::Score &scoreBuffer = workspace.order.score;
-    makeAutoOrder(offsets, adjacentBoxes, order);
-    const std::pair<int, int> bestScore = orderScore(offsets, adjacentBoxes, order, scoreBuffer.remaining, scoreBuffer.selected);
-    if (bestScore.first <= window3Threshold)
-        return;
-    makeGreedyOrder(offsets, adjacentBoxes, -1, seed);
-    makeSAOrder(offsets, adjacentBoxes, seed, best);
-    if (orderScore(offsets, adjacentBoxes, best, scoreBuffer.remaining, scoreBuffer.selected) < bestScore)
-        order = best;
+    Sequence &sequence = workspace.sequence;
+    sequence.heads.resize(boxes.size);
+    std::fill(sequence.heads.data, sequence.heads.data + boxes.size, -1);
+    sequence.constraints.clear();
+    sequence.links.clear();
+    for (const Structure::Shape::Constraint &clue : shapes.constraints.span(shape.constraints)) {
+        const int id = (int)sequence.constraints.size;
+        int remaining = 0;
+        for (Structure::BoxId box : shapes.boxIds.span(clue.boxIds)) {
+            remaining += (int)boxes[box].count;
+            sequence.links.push_back({id, sequence.heads[box]});
+            sequence.heads[box] = (int)sequence.links.size - 1;
+        }
+        sequence.constraints.push_back({clue.sum, remaining, -1});
+    }
+    makeOrder(shape, shapes, boxes, sequence, order);
+    constexpr int scanThreshold = 60;
+    if (boxes.size >= scanThreshold) compareScans(pool.instances, boxes, sequence, order);
+    sequence.freeSlots.clear();
+    sequence.slots = 0;
+    sequence.states = 1;
+    sequence.current.clear();
+    return sequence;
 }
 
-void ShapeSolverGraphStep::buildAdjacency(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes, int boxCount, vector<int> &offsets, vector<Structure::BoxId> &adjacent) {
-    Workspace &workspace = getWorkspace();
-    Workspace::Adjacency::Build &build = workspace.adjacency.build;
-    const Structure::Shape::Constraint *records = shapes.constraints.span(shape.constraints).begin();
-    offsets.resize(boxCount + 1);
-    std::fill(offsets.data, offsets.data + boxCount + 1, 0);
-    build.head.resize(boxCount);
-    std::fill(build.head.data, build.head.data + boxCount, -1);
-    build.to.clear();
-    build.next.clear();
-    build.marked.resize(boxCount);
-    std::fill(build.marked.data, build.marked.data + boxCount, 0);
-    for (int constraint = 0; constraint < (int)shape.constraints.count; ++constraint) {
-        const Structure::BoxId *members = shapes.boxIds.span(records[constraint].boxIds).begin();
-        const int memberCount = (int)records[constraint].boxIds.count;
-        for (int i = 0; i < memberCount; ++i)
-            for (int j = i + 1; j < memberCount; ++j) {
-                build.next.push_back(build.head.data[members[i]]);
-                build.to.push_back(members[j]);
-                build.head.data[members[i]] = (int)build.to.size - 1;
-                build.next.push_back(build.head.data[members[j]]);
-                build.to.push_back(members[i]);
-                build.head.data[members[j]] = (int)build.to.size - 1;
+int ShapeSolverGraphStep::makeStep(Sequence &sequence, Structure::BoxId box, int boxSize, int maxMines, vector<Edge> &edges) {
+    Sequence::Transition &transition = sequence.transition;
+    vector<Sequence::Mask> &masks = transition.masks;
+    vector<Sequence::Check> &checks = transition.checks;
+    const int oldWidth = (sequence.slots + 15) / 16;
+    int minMines = 0;
+    checks.clear();
+    for (int link = sequence.heads[box]; link >= 0; link = sequence.links[link].next) {
+        Sequence::Constraint &clue = sequence.constraints[sequence.links[link].constraint];
+        clue.remaining -= boxSize;
+        if (clue.slot < 0) {
+            // 整条约束只有当前 Box，雷数已经确定，无需占用跨步槽位。
+            if (!clue.remaining) {
+                minMines = std::max(minMines, clue.sum);
+                maxMines = std::min(maxMines, clue.sum);
+                continue;
             }
-    }
-    for (int box = 0; box < boxCount; ++box) {
-        for (int edge = build.head.data[box]; edge >= 0; edge = build.next.data[edge]) {
-            const Structure::BoxId target = build.to.data[edge];
-            if (build.marked.data[target])
-                continue;
-            build.marked.data[target] = 1;
-            offsets.data[box + 1] += 1;
+            if (sequence.freeSlots.size) clue.slot = sequence.freeSlots[--sequence.freeSlots.size];
+            else clue.slot = sequence.slots++;
         }
-        for (int edge = build.head.data[box]; edge >= 0; edge = build.next.data[edge])
-            build.marked.data[build.to.data[edge]] = 0;
+        checks.push_back({clue.slot, clue.sum, clue.remaining});
     }
-    for (int box = 0; box < boxCount; ++box)
-        offsets.data[box + 1] += offsets.data[box];
-    adjacent.resize(offsets.data[boxCount]);
-    for (int box = 0; box < boxCount; ++box) {
-        int write = offsets.data[box];
-        for (int edge = build.head.data[box]; edge >= 0; edge = build.next.data[edge]) {
-            const Structure::BoxId target = build.to.data[edge];
-            if (build.marked.data[target])
-                continue;
-            build.marked.data[target] = 1;
-            adjacent.data[write++] = target;
-        }
-        for (int edge = build.head.data[box]; edge >= 0; edge = build.next.data[edge])
-            build.marked.data[build.to.data[edge]] = 0;
-    }
-}
-
-void ShapeSolverGraphStep::makeOrder(const vector<int> &offsets, const vector<Structure::BoxId> &adjacent, const ShapeSolverConfig &config, vector<Structure::BoxId> &order) {
-    if (config.order == ShapeSolverConfig::Order::Adjacent) {
-        makeGreedyOrder(offsets, adjacent, farthestBox(offsets, adjacent, 0), order);
-        return;
-    }
-    if (config.order == ShapeSolverConfig::Order::Window3) {
-        makeGreedyOrder(offsets, adjacent, farthestBox(offsets, adjacent, 0), order);
-        makeWindow3Order(offsets, adjacent, order);
-        return;
-    }
-    if (config.order == ShapeSolverConfig::Order::SA) {
-        vector<Structure::BoxId> &seed = getWorkspace().order.seed;
-        makeGreedyOrder(offsets, adjacent, -1, seed);
-        makeSAOrder(offsets, adjacent, seed, order);
-        return;
-    }
-    if (config.order == ShapeSolverConfig::Order::Auto) {
-        makeAutoOrder(offsets, adjacent, order);
-        return;
-    }
-    if (config.order == ShapeSolverConfig::Order::AutoSA) {
-        makeAutoSAOrder(offsets, adjacent, order);
-        return;
-    }
-    assert_(false, "ShapeSolverGraphStep::makeOrder: 无效的消元顺序策略");
-}
-
-void ShapeSolverGraphStep::prepareSteps(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes, const vector<Structure::BoxId> &order, Sequence &sequence) {
-    Sequence::Constraints &constraints = sequence.constraints;
-    Sequence::Close &close = sequence.close;
-    Sequence::Frontier &frontier = sequence.frontier;
-    const int boxCount = order.size;
-    const int constraintCount = (int)shape.constraints.count;
-    const Structure::Shape::Constraint *records = shapes.constraints.span(shape.constraints).begin();
-
-    sequence.position.resize(boxCount);
-    for (int step = 0; step < boxCount; ++step)
-        sequence.position[order[step]] = step;
-    constraints.constraintLast.resize(constraintCount);
-    std::fill(constraints.constraintLast.data, constraints.constraintLast.data + constraintCount, -1);
-    constraints.boxHead.resize(boxCount);
-    std::fill(constraints.boxHead.data, constraints.boxHead.data + boxCount, -1);
-    constraints.nextLink.clear();
-    constraints.constraintIds.clear();
-    for (int constraint = 0; constraint < constraintCount; ++constraint) {
-        const Structure::BoxId *members = shapes.boxIds.span(records[constraint].boxIds).begin();
-        const int memberCount = (int)records[constraint].boxIds.count;
-        for (int i = 0; i < memberCount; ++i)
-            constraints.constraintLast.data[constraint] = std::max(constraints.constraintLast.data[constraint], sequence.position.data[members[i]]);
-        for (int i = 0; i < memberCount; ++i) {
-            constraints.nextLink.push_back(constraints.boxHead.data[members[i]]);
-            constraints.constraintIds.push_back(constraint);
-            constraints.boxHead.data[members[i]] = (int)constraints.constraintIds.size - 1;
+    const int width = (sequence.slots + 15) / 16;
+    masks.resize(width);
+    for (int i = 0; i < width; ++i) masks[i] = {0, ~0ULL};
+    for (int i = 0; i < (int)checks.size; ++i) {
+        const Sequence::Check &check = checks[i];
+        Sequence::Mask &mask = masks[check.slot / 16];
+        const int shift = (check.slot % 16) * 4;
+        if (check.remaining) mask.increment |= 1ULL << shift;
+        else {
+            mask.keep &= ~(15ULL << shift);
+            sequence.freeSlots.push_back(check.slot);
         }
     }
-    close.closeStep.resize(boxCount);
-    for (int box = 0; box < boxCount; ++box)
-        close.closeStep.data[box] = sequence.position.data[box];
-    for (int constraint = 0; constraint < constraintCount; ++constraint) {
-        const Structure::BoxId *members = shapes.boxIds.span(records[constraint].boxIds).begin();
-        const int memberCount = (int)records[constraint].boxIds.count;
-        for (int i = 0; i < memberCount; ++i)
-            close.closeStep.data[members[i]] = std::max(close.closeStep.data[members[i]], constraints.constraintLast.data[constraint]);
-    }
-    close.closeHead.resize(boxCount);
-    std::fill(close.closeHead.data, close.closeHead.data + boxCount, -1);
-    close.closeNext.resize(boxCount);
-    std::fill(close.closeNext.data, close.closeNext.data + boxCount, -1);
-    for (Structure::BoxId box = 0; box < boxCount; ++box) {
-        close.closeNext.data[box] = close.closeHead.data[close.closeStep.data[box]];
-        close.closeHead.data[close.closeStep.data[box]] = box;
-    }
 
-    frontier.layout.clear();
-    frontier.layoutNext.clear();
-    frontier.slotOf.resize(boxCount);
-    std::fill(frontier.slotOf.data, frontier.slotOf.data + boxCount, -1);
-}
-
-ShapeSolverGraphStep::StepPlan ShapeSolverGraphStep::makeStep(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes, ShapeSolverType::Boxes boxes, const vector<Structure::BoxId> &order, int step, Sequence &sequence) {
-    const Sequence::Constraints &constraints = sequence.constraints;
-    const Sequence::Close &close = sequence.close;
-    Sequence::Frontier &frontier = sequence.frontier;
-    Sequence::Plan &buffer = sequence.plan;
-    const Structure::Shape::Constraint *records = shapes.constraints.span(shape.constraints).begin();
-    const Structure::BoxId currentBox = order[step];
-    const int boxSize = (int)boxes[currentBox].count;
-    buffer.checks.clear();
-    buffer.gather.clear();
-    buffer.closings.clear();
-    for (int link = constraints.boxHead.data[currentBox]; link >= 0; link = constraints.nextLink.data[link]) {
-        const Structure::Shape::Constraint &constraint = records[constraints.constraintIds.data[link]];
-        const int index = (int)buffer.checks.size;
-        buffer.checks.resize(index + 1);
-        Check &check = buffer.checks.data[index];
-        check.sum = constraint.sum;
-        check.remainingSize = 0;
-        check.readCount = 0;
-        const Structure::BoxId *members = shapes.boxIds.span(constraint.boxIds).begin();
-        const int memberCount = (int)constraint.boxIds.count;
-        for (int i = 0; i < memberCount; ++i) {
-            const Structure::BoxId member = members[i];
-            if (sequence.position.data[member] < step)
-                check.readSlots[check.readCount++] = frontier.slotOf.data[member];
-            else if (sequence.position.data[member] > step)
-                check.remainingSize += (int)boxes[member].count;
+    const vector<unsigned long long> &current = sequence.current;
+    vector<unsigned long long> &next = transition.next;
+    next.clear();
+    if (width == 1) transition.single.clear();
+    if (width >= 2) transition.wide.clear();
+    int states = 0;
+    for (int from = 0; from < sequence.states; ++from) {
+        const mss::size_t base = (mss::size_t)from * oldWidth;
+        int lo = minMines, hi = maxMines;
+        for (int i = 0; i < (int)checks.size; ++i) {
+            const Sequence::Check &check = checks[i];
+            const int word = check.slot / 16;
+            const int shift = (check.slot % 16) * 4;
+            const int placed = word < oldWidth ? (int)((current[base + word] >> shift) & 15) : 0;
+            const int need = check.sum - placed;
+            lo = std::max(lo, need - check.remaining);
+            hi = std::min(hi, need);
         }
-    }
-    frontier.layoutNext.clear();
-    for (int oldSlot = 0; oldSlot < (int)frontier.layout.size; ++oldSlot) {
-        const Structure::BoxId box = frontier.layout.data[oldSlot];
-        if (close.closeStep.data[box] == step)
+        if (lo > hi) continue;
+        if (!width) {
+            // 没有跨步约束时，所有合法分支都到达同一个空状态。
+            states = 1;
+            for (int mines = lo; mines <= hi; ++mines) edges.push_back({from, 0, mines});
             continue;
-        buffer.gather.push_back(oldSlot);
-        frontier.layoutNext.push_back(box);
+        }
+        const unsigned long long low = oldWidth ? current[base] & masks[0].keep : 0;
+        if (width == 1) {
+            for (int mines = lo; mines <= hi; ++mines) {
+                const unsigned long long word = low + masks[0].increment * mines;
+                int &id = transition.single[word];
+                if (!id) {
+                    id = ++states;
+                    next.push_back(word);
+                }
+                edges.push_back({from, id - 1, mines});
+            }
+            continue;
+        }
+        if (width == 2) {
+            const unsigned long long high = oldWidth >= 2 ? current[base + 1] & masks[1].keep : 0;
+            for (int mines = lo; mines <= hi; ++mines) {
+                const U128 key(low + masks[0].increment * mines, high + masks[1].increment * mines);
+                int &id = transition.wide[key];
+                if (!id) {
+                    id = ++states;
+                    next.push_back(key.lo);
+                    next.push_back(key.hi);
+                }
+                edges.push_back({from, id - 1, mines});
+            }
+            continue;
+        }
+        for (int mines = lo; mines <= hi; ++mines) {
+            const mss::size_t start = next.size;
+            U128Hasher hash;
+            for (int i = 0; i < width; ++i) {
+                // 每个数字至多有八个邻格，四位相加不会向相邻槽进位。
+                const unsigned long long old = i < oldWidth ? current[base + i] : 0;
+                const unsigned long long word = (old & masks[i].keep) + masks[i].increment * mines;
+                next.push_back(word);
+                hash.mix(word);
+            }
+            int &id = transition.wide[hash.finalize()];
+            if (!id) id = ++states;
+            else next.size = start;
+            edges.push_back({from, id - 1, mines});
+        }
     }
-    if (close.closeStep.data[currentBox] > step) {
-        buffer.gather.push_back(-1);
-        frontier.layoutNext.push_back(currentBox);
-    }
-    for (Structure::BoxId box = close.closeHead.data[step]; box >= 0; box = close.closeNext.data[box])
-        buffer.closings.push_back({box, box == currentBox ? -1 : frontier.slotOf.data[box]});
-
-    const StepPlan plan{currentBox, boxSize, buffer.checks, buffer.gather, buffer.closings};
-
-    for (int i = 0; i < (int)frontier.layout.size; ++i)
-        frontier.slotOf.data[frontier.layout.data[i]] = -1;
-    for (int slot = 0; slot < (int)frontier.layoutNext.size; ++slot)
-        frontier.slotOf.data[frontier.layoutNext.data[slot]] = slot;
-    frontier.layout.swap(frontier.layoutNext);
-    return plan;
+    sequence.states = states;
+    sequence.current.swap(transition.next);
+    return states;
 }
 
 } // 命名空间 mss::probability

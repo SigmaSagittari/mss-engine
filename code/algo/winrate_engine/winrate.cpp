@@ -82,7 +82,6 @@ void WinRate::recommend(Position::State &position, Position::Pool &positions, co
         U128Hasher hasher;
         hasher.mix(board.cells.rows(), board.cells.cols(), board.totalMines);
         hasher.mixBytes(board.cells[0], board.cells.rows() * board.cells.cols());
-        position.config().hash(hasher);
         config.hash(hasher);
         key = hasher.finalize();
         if (const probability::ObservedBoard::CellId *cached = cache->find(key)) {

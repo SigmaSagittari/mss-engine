@@ -58,7 +58,7 @@ struct Sampler::Run {
             U128 stream;
 
             Analysis(const probability::ObservedBoard::Result &board, U128 seed, int paid)
-                : position(Position().analyze(board, positions, {{probability::ShapeSolver::Config::Order::Auto}})),
+                : position(Position().analyze(board, positions)),
                   assignments(positions.structure), stream(seed.lo ^ splitmix64(paid), seed.hi) {}
         };
 

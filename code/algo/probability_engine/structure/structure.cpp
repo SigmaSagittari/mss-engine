@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include "core/algorithm/neighbors.h"
+#include "core/assert.h"
 #include "core/compiler.h"
 
 namespace mss::probability {
@@ -41,11 +42,22 @@ void Structure::Pool::clear() {
     shapes.boxIds.data.clear();
     shapes.list.clear();
     shapes.index.clear();
-    instances.cells.data.clear();
-    instances.boxes.data.clear();
-    instances.constraintCells.data.clear();
-    instances.list.clear();
-    instances.index.clear();
+    instances.clear();
+}
+
+void Structure::Pool::Instances::bindSize(int rows, int cols) {
+    assert_((rows_ == 0 && cols_ == 0) || (rows_ == rows && cols_ == cols), "Structure 更换棋盘尺寸前必须清池");
+    rows_ = rows;
+    cols_ = cols;
+}
+
+void Structure::Pool::Instances::clear() {
+    rows_ = cols_ = 0;
+    cells.data.clear();
+    boxes.data.clear();
+    constraintCells.data.clear();
+    list.clear();
+    index.clear();
 }
 
 Structure::ShapeId Structure::Pool::Shapes::intern(Shape shape, const BoxPool &boxPool, BoxPool::vector boxes) {
@@ -258,6 +270,7 @@ void Structure::analyze(Result &result, const ObservedBoard::Result &board, cons
     const int rows = board.cells.rows();
     const int cols = board.cells.cols();
     const int cellCount = rows * cols;
+    pool.instances.bindSize(rows, cols);
     result.instanceIds.clear();
     result.cellLoc.resize(cellCount);
     std::fill_n(result.cellLoc.data, cellCount, Result::CellLocation{});

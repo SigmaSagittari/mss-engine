@@ -43,7 +43,6 @@ extern Checkup counters;
 Checkup counters{};
 
 int main(int argc, char **argv) {
-    const Position::Config config{{probability::ShapeSolver::Config::Order::Auto}};
     const Clock::time_point start = Clock::now();
     const int seconds = 1800;
     const char *levels[] = {"Beg", "Int", "Exp"};
@@ -62,7 +61,7 @@ int main(int argc, char **argv) {
                 assert_(Clock::now() - start < std::chrono::seconds(seconds), "生成超时");
                 EffBoardGen::Result field;
                 U128 seed{(unsigned)(77 + 1000 * d + i), 1};
-                Game random(rows, cols, mines, seed, config);
+                Game random(rows, cols, mines, seed);
                 if (stream) random.generate(0);
                 else {
                     bool found = EffBoardGen().find(rows, cols, mines, next, {{200 - d * 20, 100}, 0}, field,
@@ -71,7 +70,7 @@ int main(int argc, char **argv) {
                     next = field.nextSeed;
                     seed = field.seed;
                 }
-                Game game(stream ? random.mines() : field.mines, config);
+                Game game(stream ? random.mines() : field.mines);
                 int first = stream ? 0 : field.opening[0];
                 std::printf("%d %d %d %llu %llu %d ", stream, d, i, (unsigned long long)seed.lo, (unsigned long long)seed.hi, first);
                 for (int j = 0; j < rows * cols; ++j) std::putchar('0' + game.mines()[0][j]);
@@ -108,7 +107,7 @@ int main(int argc, char **argv) {
             }
         }
         // #pk4MILyb29glSUMb_ice5R7lBtYA，首格保护 2，实际单开 26。
-        Game pk(9, 9, 10, {9441848463180826962ULL, 5820620535649355705ULL}, config);
+        Game pk(9, 9, 10, {9441848463180826962ULL, 5820620535649355705ULL});
         pk.generate(2);
         std::printf("2 0 0 9441848463180826962 5820620535649355705 26 ");
         for (int j = 0; j < 81; ++j) std::putchar('0' + pk.mines()[0][j]);
@@ -132,7 +131,7 @@ int main(int argc, char **argv) {
         int rows = d ? 16 : 9, cols = d == 2 ? 30 : rows, gate = 200 - d * 20;
         Grid<char> mines(rows, cols, 0);
         for (int j = 0; j < rows * cols; ++j) mines[0][j] = bits[j] - '0';
-        Game game(mines, probability::ObservedBoard::Result(rows, cols, d == 2 ? 99 : d ? 40 : 10), config);
+        Game game(mines, probability::ObservedBoard::Result(rows, cols, d == 2 ? 99 : d ? 40 : 10));
         game.play(first % cols, first / cols);
         int cell, kind, add, remove;
         for (int h = 1; ; ++h) {

@@ -230,8 +230,8 @@ export function initAnalysis(host) {
         }
     });
     function settings(changed) {
-        if (changed === "environment" || changed === "shape" || changed === "solver") leave();
-        if (changed === "shape" || changed === "solver") {
+        if (changed === "environment" || changed === "solver") leave();
+        if (changed === "solver") {
             searches.play = {};
             searches.analysis = {};
         }
@@ -239,7 +239,6 @@ export function initAnalysis(host) {
             brush = null;
             for (const key of keys) key.setAttribute("aria-pressed","false");
         }
-        if (state && changed === "shape") return load(state.board,false,state.selected);
         host.render();
     }
     return {load,draw,leave,activate,settings,get state(){return state;},resetPlay(){ searches.play = {}; }};

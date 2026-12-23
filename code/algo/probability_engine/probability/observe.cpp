@@ -54,7 +54,7 @@ void Observe::multiplyPoly(const vector<long double> &left, const Poly &right, v
 
 void Observe::observe(const ObservedBoard::Result &board, const Basic::Result &basic, const Structure::Result &structure,
                       const Probability::BoxResult &boxes, long double totalWays, const Probability::Pool &probabilities,
-                      const ShapeSolver::Config &config, ObservedBoard::CellId cell, Result &result) {
+                      ObservedBoard::CellId cell, Result &result) {
     Workspace &workspace = getWorkspace();
     const Structure::Pool &pool = probabilities.distributions.shapes;
     const ShapeSolver::DistributionPool &distributions = probabilities.distributions;
@@ -137,7 +137,7 @@ void Observe::observe(const ObservedBoard::Result &board, const Basic::Result &b
         int addedLimit = 0;
         for (int box = 0; box < boxCount; ++box) addedLimit += components.adjacentBoxCells.data[box];
         const Structure::BoxId xBox = components.captured.data[index] == clickedComponent ? clickedBox : -1;
-        ShapeSolver().observe(instance, pool, components.adjacentBoxCells, xBox, config, components.observed);
+        ShapeSolver().observe(instance, pool, components.adjacentBoxCells, xBox, components.observed);
         next->resize(neighborLimit + addedLimit + 1, stride, 0.0L);
         for (int currentNeighborMines = 0; currentNeighborMines <= neighborLimit; ++currentNeighborMines)
             for (int addedNeighborMines = 0; addedNeighborMines <= addedLimit; ++addedNeighborMines) {

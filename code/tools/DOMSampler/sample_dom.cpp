@@ -84,7 +84,7 @@ struct DomSamples {
         Condition condition;
         condition.observe(root, board);
         Position solver;
-        Position::State state = solver.analyze(board, positions, {{probability::ShapeSolver::Config::Order::Auto}});
+        Position::State state = solver.analyze(board, positions);
         if (root.prefix) {
             Order order;
             condition.order(state, positions, order);

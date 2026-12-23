@@ -159,7 +159,6 @@ struct Session::State {
 #endif
     }
 
-    Position::Config config;
     PlayState play;
     vector<int> opening; // 仅当前找盘对局持有，不写入分享码。
     std::unique_ptr<Game> game;
@@ -175,9 +174,9 @@ struct Session::State {
 
 #ifndef __EMSCRIPTEN__
     State() : task(0), stopped(0), attempts(0), domCalls(0), active(0), snapshotTask(0), snapshotDetail(-1),
-              config{{probability::ShapeSolver::Config::Order::Auto}}, play{}, editor{}, exploded(-1) {}
+              play{}, editor{}, exploded(-1) {}
 #else
-    State() : task(0), config{{probability::ShapeSolver::Config::Order::Auto}}, play{}, editor{}, exploded(-1) {}
+    State() : task(0), play{}, editor{}, exploded(-1) {}
 #endif
 
     int field(int id, const char *key) const {
@@ -384,8 +383,8 @@ struct Session::State {
     }
 
     Game *create(const PlayState &s) const {
-        if (s.source == PlayState::Source::Editor) return new Game(s.layout, config);
-        Game *g = new Game(s.rows, s.cols, s.mines, s.seed, config);
+        if (s.source == PlayState::Source::Editor) return new Game(s.layout);
+        Game *g = new Game(s.rows, s.cols, s.mines, s.seed);
         if (s.firstCell >= 0) g->generate(s.firstCell);
         return g;
     }
@@ -567,14 +566,14 @@ struct Session::State {
                 else if (c == 'S') board.cells[0][i] = Cell::ForcedSafe;
                 else if (c >= '0' && c <= '8') board.cells[0][i] = (Cell)(c - '0');
             }
-            const Position::CheckedResult checked = Position().analyzeChecked(board, search.pool, config, search.pool.probabilities);
+            const Position::CheckedResult checked = Position().analyzeChecked(board, search.pool, search.pool.probabilities);
             analysis.error = checked.error;
             search.position.reset(new Position::State(checked.state));
         }
         return analysis.error == Position::CheckError::None;
     }
     void start(const Analysis &analysis, Search &search) {
-        search.position.reset(new Position::State(analysis.probability.position->board, config));
+        search.position.reset(new Position::State(analysis.probability.position->board));
         Position().rebuild(*search.position, search.pool);
         search.position->flags = analysis.board.flags;
         search.position->usedFlags = analysis.board.flags;
@@ -1193,7 +1192,7 @@ struct Session::State {
             (limit >= 0 && (!input.integer(limit, max) || max < -1 || max > (std::numeric_limits<int>::max)())) ||
             !layout(field(board, "layout"), b.rows, b.cols, b.mines, b.layout)) return false;
         editor = b;
-        Game g(b.layout, config);
+        Game g(b.layout);
         std::string numbers;
         for (int i = 0; i < b.rows * b.cols; ++i) numbers += (char)('0' + g.number(i % b.cols, i / b.cols));
         out.object();
@@ -1268,23 +1267,6 @@ struct Session::State {
             out.key("modelLoaded"); out.boolean(model != nullptr);
             out.key("modelRows"); out.integer(model ? model->rows() : 0);
             out.key("modelCols"); out.integer(model ? model->cols() : 0);
-            out.key("shapeAlgo"); out.string(config.shapeSolver.order == probability::ShapeSolver::Config::Order::Auto ? "auto" : "autoSA");
-            out.end();
-            return true;
-        }
-        if (path == "/api/settings") {
-            using Order = probability::ShapeSolver::Config::Order;
-            const std::string name = text(field("shapeAlgo"));
-            if (name != "auto" && name != "autoSA") return false;
-            const Order order = name == "auto" ? Order::Auto : Order::AutoSA;
-            if (order != config.shapeSolver.order) {
-                draft.invalidate(true, false);
-                playSearch.invalidate(true, false);
-                config.shapeSolver.order = order;
-                if (game) game->position().setShapeSolverConfig(config.shapeSolver);
-            }
-            out.object();
-            out.key("templateCount"); out.integer(winrate::TemplateData().count());
             out.end();
             return true;
         }

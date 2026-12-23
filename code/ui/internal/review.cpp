@@ -349,7 +349,7 @@ void Review::efficiency(Game &game, const thrp::Move &move, const ThrP::Config &
     Workspace &workspace = getWorkspace();
     Workspace::Board &board = workspace.board;
     Position::Pool &positions = workspace.positions;
-    Position::State state(position.board, position.config());
+    Position::State state(position.board);
     prepare(position, state, positions, board);
     DynamicBitset &island = workspace.island;
     islands(board, island);
@@ -366,7 +366,7 @@ void Review::efficiency(Game &game, const thrp::Move &move, const ThrP::Config &
         if (inside) {
             info.kind = Kind::Inside;
             info.spent = move.clicks(position);
-            Game trial(game.mines(), position.board, position.flags, position.usedFlags, position.opens, position.config());
+            Game trial(game.mines(), position.board, position.flags, position.usedFlags, position.opens);
             move.apply(trial);
             for (int cell = 0; cell < island.size(); ++cell)
                 if (probability::ObservedBoard().isNumber(trial.position().board.cells[0][cell])) island.reset(cell);
@@ -467,7 +467,7 @@ void Review::analyze(Game &game, const thrp::Move &move, const WinRate::Config &
     Workspace &workspace = getWorkspace();
     Workspace::Board &board = workspace.board;
     Position::Pool &positions = workspace.positions;
-    Position::State state(position.board, position.config());
+    Position::State state(position.board);
     prepare(position, state, positions, board);
     if (board.safe.any()) {
         result.engine = Engine::Safe;

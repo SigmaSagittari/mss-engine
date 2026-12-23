@@ -33,7 +33,7 @@ struct GamePlay::Match::State {
     int limit;
     OpeningMode mode;
 
-    State() : game(16, 16, 40, {}, {{probability::ShapeSolver::Config::Order::Auto}}),
+    State() : game(16, 16, 40, {}),
               limit(std::numeric_limits<int>::max()), mode(OpeningMode::Match) {}
 
     int paid() const { return game.clicks(); }

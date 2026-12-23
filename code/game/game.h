@@ -20,17 +20,17 @@ struct Game {
     enum class State { Running, Won, Lost };
 
     // rows 和 cols 为正，0 <= mines < rows * cols。布雷时从 seed 开始试盘，直到首格安全。
-    Game(int rows, int cols, int mines, U128 seed, const Position::Config &config);
+    Game(int rows, int cols, int mines, U128 seed);
     // 指定雷图直接开局，首击不重排。
-    Game(const Grid<char> &mines, const Position::Config &config);
+    Game(const Grid<char> &mines);
     // 雷位为 0 或 1，须与可见盘面的尺寸、总雷数、已揭数字及强制标记一致。
     // 从所给盘面开始计击，初始无玩家旗。
-    Game(const Grid<char> &mines, const probability::ObservedBoard::Result &board, const Position::Config &config);
+    Game(const Grid<char> &mines, const probability::ObservedBoard::Result &board);
 
     // 恢复进行中的对局。两组位集与盘面等大，flags 标记当前实旗，usedFlags 标记用过的雷位。
     // opens 仅含单开和双击，恢复时不额外计击。
     Game(const Grid<char> &mines, const probability::ObservedBoard::Result &board, const DynamicBitset &flags,
-         const DynamicBitset &usedFlags, int opens, const Position::Config &config);
+         const DynamicBitset &usedFlags, int opens);
 
     // 按原尺寸和雷数重开空盘。
     void reset(U128 seed);

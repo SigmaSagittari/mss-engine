@@ -3,7 +3,6 @@
 #include <functional>
 
 #include "algo/probability_engine/shape_solver/dfs_solver.h"
-#include "algo/probability_engine/shape_solver/shape_solver_config.h"
 #include "algo/probability_engine/shape_solver/shape_solver_type.h"
 #include "algo/probability_engine/structure/structure.h"
 #include "core/datastructure/flat_hashtable.h"
@@ -17,7 +16,6 @@ namespace mss::probability {
 // 求解实例分布和观测结果。
 struct ShapeSolver {
     using DistributionId = int;
-    using Config = ShapeSolverConfig;
     using Distribution = ShapeSolverType::Distribution;
     using Observed = ShapeSolverType::Observed;
 
@@ -53,8 +51,8 @@ struct ShapeSolver {
         void clear();
     };
 
-    // instance 来自 pool.shapes.instances；同一 ShapeId 共用分布。
-    DistributionId analyze(const Structure::Instance &instance, const Config &config, DistributionPool &pool);
+    // instance 来自 pool.shapes.instances。坐标只影响选序，同一 ShapeId 共用分布。
+    DistributionId analyze(const Structure::Instance &instance, DistributionPool &pool);
 
     // tCount 非负。相同数量的自由格共用分布。
     DistributionId analyzeFreeCells(int tCount, DistributionPool &pool);
@@ -62,7 +60,7 @@ struct ShapeSolver {
     // adjacentBoxCells 是点击格在本组件各 Box 中的相邻格数，长度必须等于 Box 数。
     // xBox 只在点击格属于本组件时非负：该 Box 的容量按点击格已知安全减 1；否则传 -1。
     // 多个组件各调一次，邻居雷数由调用方卷积；result 完整覆写。
-    void observe(const Structure::Instance &instance, const Structure::Pool &shapes, const vector<int> &adjacentBoxCells, Structure::BoxId xBox, const Config &config, Observed &result);
+    void observe(const Structure::Instance &instance, const Structure::Pool &structure, const vector<int> &adjacentBoxCells, Structure::BoxId xBox, Observed &result);
 
     // 按 ShapeId 缓存 DFS 枚举的全部赋值；返回的引用在添加赋值或清池后失效。
     const Assignments &assignments(const Structure::Instance &instance, AssignmentPool &pool);

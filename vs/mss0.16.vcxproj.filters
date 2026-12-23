@@ -289,9 +289,6 @@
     <ClInclude Include="..\code\algo\probability_engine\shape_solver\shape_solver.h">
       <Filter>algo\probability_engine\shape_solver</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\algo\probability_engine\shape_solver\shape_solver_config.h">
-      <Filter>algo\probability_engine\shape_solver</Filter>
-    </ClInclude>
     <ClInclude Include="..\code\algo\probability_engine\shape_solver\shape_solver_type.h">
       <Filter>algo\probability_engine\shape_solver</Filter>
     </ClInclude>

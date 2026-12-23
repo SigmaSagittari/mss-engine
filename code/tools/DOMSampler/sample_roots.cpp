@@ -41,7 +41,7 @@ struct RootDecisions {
         }
         positions.clear();
         Position solver;
-        Position::State position = solver.analyze(board, positions, {{probability::ShapeSolver::Config::Order::Auto}});
+        Position::State position = solver.analyze(board, positions);
         if (solver.countWays(position, positions) < Condition::exactBelow) return;
         GameRoot &game = games[decision.gameIndex];
         if (uniform(random, ++game.eligible)) return;
@@ -67,7 +67,7 @@ struct RootDecisions {
         probability::ObservedBoard::Result &board = workspace.observed;
         Random &random = workspace.random;
         condition.observe(root, board);
-        Position::State position = solver.analyze(board, positions, {{probability::ShapeSolver::Config::Order::Auto}});
+        Position::State position = solver.analyze(board, positions);
         Order order;
         condition.order(position, positions, order);
         using Cell = probability::ObservedBoard::CellState;
