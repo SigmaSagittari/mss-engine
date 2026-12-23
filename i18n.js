@@ -251,8 +251,6 @@ const messages = {
     fiftyFiftyRisk: ["50-50 与长期风险", "50-50 and long-term risk", "50-50 và rủi ro dài hạn"],
     templatePrefix: ["模板前缀", "Template Prefix", "Tiền tố mẫu"],
     riskEventLimit: ["事件容斥上限", "event inclusion-exclusion limit", "Giới hạn sự kiện bao hàm–loại trừ"],
-    shapeSolver: ["形状求解器", "Shape solver", "Bộ giải hình dạng"],
-    solverOrderTip: ["autoSA 用于人工构造的极端盘面。", "autoSA is for extreme, hand-crafted boards.", "autoSA dành cho các bàn cực đoan được tạo thủ công."],
     ackChatgpt: ["，帮我实现所有代码，编写了所有的 BUG。", ", for helping me implement all the code and writing all the BUGs.", ", giúp tôi triển khai toàn bộ mã và viết ra tất cả các BUG."],
     ackGemini: ["，打回 GPT 的所有胡说八道，使项目遵从我原本的设计。", ", for rejecting all of GPT's nonsense and keeping the project faithful to my original design.", ", bác bỏ mọi lời nói nhảm của GPT, giúp dự án tuân theo thiết kế ban đầu của tôi."],
     ackDom: ["，完成了 Zini-ThrP Algo 的最后一环，使用了很有启发式的 dp。", ", for completing the final piece of the Zini-ThrP algorithm with an insightful dynamic programming approach.", ", vì đã hoàn thiện phần cuối của thuật toán Zini-ThrP bằng một cách quy hoạch động rất gợi mở."],

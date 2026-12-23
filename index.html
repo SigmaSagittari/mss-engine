@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="mss-token" content="__MSS_TOKEN__">
     <title>mss 0.18</title>
-    <link rel="stylesheet" href="style.css?t=1797765273">
+    <link rel="stylesheet" href="style.css?t=1797994495">
 </head>
 <body>
     <header class="topbar">
@@ -361,9 +361,6 @@
                         <label class="settings-row"><span data-i18n="templatePrefix"></span><input id="template-prefix" type="number" min="1" max="1" value="100"></label>
                         <label class="settings-row"><span data-i18n="riskEventLimit"></span><input id="ltr-event-limit" type="number" min="1" max="2147483647" step="1" value="15"></label>
                     </section>
-                    <section class="settings-group">
-                        <div class="settings-row"><span><label for="shape-algo" data-i18n="shapeSolver"></label><button type="button" class="help-icon" data-i18n-title="solverOrderTip" data-i18n-aria-label="solverOrderTip">?</button></span><select id="shape-algo"><option value="auto" selected>auto</option><option value="autoSA">autoSA</option></select></div>
-                    </section>
                 </section>
                 <section id="settings-thrp" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-thrp">
                     <section class="settings-group">
@@ -444,7 +441,7 @@
         </fieldset>
     </dialog>
     <script type="module">
-        const entry = new URL("./main.js?t=1797765273", location.href);
+        const entry = new URL("./main.js?t=1797994495", location.href);
         const built = Number(entry.searchParams.get("t"));
         const page = new URL(location.href);
         if (built && page.searchParams.has("mss-update")) {

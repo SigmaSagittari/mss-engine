@@ -1,11 +1,11 @@
-import {byId, updateText} from "./view.js?t=1797765273";
-import {tr, formatCount} from "./i18n.js?t=1797765273";
-import {request,interrupt,interruptible} from "./api.js?t=1797765273";
-import {riskSettings, winConfig, thrConfig} from "./config.js?t=1797765273";
-import {isEfficiency} from "./settings.js?t=1797765273";
-import {cellButton, hoveredCell, drawViewport} from "./board.js?t=1797765273";
-import {activeMove, candidates, filterAt, resetSelection} from "./candidates.js?t=1797765273";
-import {renderDetail} from "./results.js?t=1797765273";
+import {byId, updateText} from "./view.js?t=1797994495";
+import {tr, formatCount} from "./i18n.js?t=1797994495";
+import {request,interrupt,interruptible} from "./api.js?t=1797994495";
+import {riskSettings, winConfig, thrConfig} from "./config.js?t=1797994495";
+import {isEfficiency} from "./settings.js?t=1797994495";
+import {cellButton, hoveredCell, drawViewport} from "./board.js?t=1797994495";
+import {activeMove, candidates, filterAt, resetSelection} from "./candidates.js?t=1797994495";
+import {renderDetail} from "./results.js?t=1797994495";
 
 const button = byId("analysis-button");
 const clicksUsed = byId("opens");
@@ -230,8 +230,8 @@ export function initAnalysis(host) {
         }
     });
     function settings(changed) {
-        if (changed === "environment" || changed === "shape" || changed === "solver") leave();
-        if (changed === "shape" || changed === "solver") {
+        if (changed === "environment" || changed === "solver") leave();
+        if (changed === "solver") {
             searches.play = {};
             searches.analysis = {};
         }
@@ -239,7 +239,6 @@ export function initAnalysis(host) {
             brush = null;
             for (const key of keys) key.setAttribute("aria-pressed","false");
         }
-        if (state && changed === "shape") return load(state.board,false,state.selected);
         host.render();
     }
     return {load,draw,leave,activate,settings,get state(){return state;},resetPlay(){ searches.play = {}; }};

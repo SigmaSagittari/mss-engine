@@ -1,15 +1,15 @@
-import {request} from "./api.js?t=1797765273";
-import {byId, textElement, updateText} from "./view.js?t=1797765273";
-import {tr, formatCount} from "./i18n.js?t=1797765273";
-import {displayBoard} from "./board.js?t=1797765273";
-import {initSettings, isEfficiency} from "./settings.js?t=1797765273";
-import {initNewGame} from "./new_game.js?t=1797765273";
-import {initEditor} from "./editor.js?t=1797765273";
+import {request} from "./api.js?t=1797994495";
+import {byId, textElement, updateText} from "./view.js?t=1797994495";
+import {tr, formatCount} from "./i18n.js?t=1797994495";
+import {displayBoard} from "./board.js?t=1797994495";
+import {initSettings, isEfficiency} from "./settings.js?t=1797994495";
+import {initNewGame} from "./new_game.js?t=1797994495";
+import {initEditor} from "./editor.js?t=1797994495";
 
-import {initAnalysis} from "./analysis.js?t=1797765273";
-import {initReviewer} from "./reviewer.js?t=1797765273";
-import {initData} from "./data.js?t=1797765273";
-import {initTrack} from "./track.js?t=1797765273";
+import {initAnalysis} from "./analysis.js?t=1797994495";
+import {initReviewer} from "./reviewer.js?t=1797994495";
+import {initData} from "./data.js?t=1797994495";
+import {initTrack} from "./track.js?t=1797994495";
 
 const probability = byId("probability-display");
 const track = initTrack(seek);
@@ -293,15 +293,15 @@ function restore() {
 }
 async function init() {
     host.info = await request("session/info");
-    await initSettings(host.info, changed => {
+    initSettings(host.info, changed => {
         if (!play) return;
         sequence(async () => {
-            const reset = ["environment","shape","solver"].includes(changed);
+            const reset = changed === "environment" || changed === "solver";
             if (reset) review.invalidate();
-            await analysis.settings(changed);
-            if (edited && ["environment","shape"].includes(changed)) await editor.inspect();
+            analysis.settings(changed);
+            if (edited && changed === "environment") await editor.inspect();
             if (mode === "review" && reset) return review.enter();
-            if (["shape","environment","probability-display"].includes(changed)) await refreshProbability();
+            if (changed === "environment" || changed === "probability-display") await refreshProbability();
         });
     });
     await start("play/new", {rows:16, cols:30, mines:99});

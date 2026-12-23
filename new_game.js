@@ -1,8 +1,8 @@
-import {byId} from "./view.js?t=1797765273";
-import {tr} from "./i18n.js?t=1797765273";
-import {isEfficiency} from "./settings.js?t=1797765273";
-import {showZntDistribution} from "./znt.js?t=1797765273";
-import {request,interruptible} from "./api.js?t=1797765273";
+import {byId} from "./view.js?t=1797994495";
+import {tr} from "./i18n.js?t=1797994495";
+import {isEfficiency} from "./settings.js?t=1797994495";
+import {showZntDistribution} from "./znt.js?t=1797994495";
+import {request,interruptible} from "./api.js?t=1797994495";
 
 const dialog = byId("new-dialog");
 const form = byId("new-form");
