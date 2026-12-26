@@ -167,7 +167,7 @@ export function initAnalysis(host) {
         }
         const probability = keep ? state.probability : await request("analysis/probability");
         if (id !== revision) return;
-        state = {...board,board,probability,selected,playerFlags:new Set(board.flags),
+        state = {...board,board,probability,selected,get brush(){return brush;},playerFlags:new Set(board.flags),
             candidates:new Set(board.candidates)};
         if (!keep || document.activeElement !== clicksUsed || board.flags.length !== Number(clicksUsed.min))
             clicksUsed.value = board.opens + board.flags.length;
@@ -175,28 +175,36 @@ export function initAnalysis(host) {
         host.render();
         if (host.mode === "analysis" && selected >= 0 && !detail) await select(selected);
     }
-    function edit(cell, value) {
+    function edit(cell, value, targets = [cell]) {
         host.sequence(async () => {
             if (host.mode !== "analysis") return;
             const patch = {};
             if (value === "opens") patch.opens = cell;
-            else if (value === "flag") {
-                if (/[0-8]/.test(state.cells[cell])) return;
-                const list = state.flags;
-                patch.flags = list.includes(cell) ? list.filter(id=>id!==cell) : [...list,cell];
-            } else if (value === "G") {
-                const marked = new Set(state.candidates);
-                if (!marked.delete(cell)) marked.add(cell);
-                patch.candidates = [...marked];
-            } else patch.changes = [{cell,value}];
+            else if (value === "flag" || value === "G") {
+                const flags = value === "flag";
+                let marked;
+                for (const id of targets) {
+                    if (flags && /[0-8]/.test(state.cells[id])) continue;
+                    marked ??= new Set(flags ? state.playerFlags : state.candidates);
+                    if (!marked.delete(id)) marked.add(id);
+                }
+                if (!marked) return;
+                patch[flags ? "flags" : "candidates"] = [...marked];
+            } else patch.changes = Array.from(targets, cell => ({cell,value}));
             cancel(!!(patch.changes || patch.candidates));
-            const next = await request("analysis/edit",patch);
-            await load(next,!patch.changes,value==="opens" ? state.selected : cell);
+            try {
+                const next = await request("analysis/edit",patch);
+                await load(next,!patch.changes,value==="opens" ? state.selected : cell);
+            } catch (error) {
+                host.render();
+                throw error;
+            }
         });
     }
-    function activate(cell,right) {
+    function activate(cell,right,stroke) {
         if (right) return isEfficiency() && edit(cell,"flag");
-        if (brush) return edit(cell,brush);
+        const value = stroke?.brush ?? brush;
+        if (value) return edit(cell,value,stroke?.targets);
         filterAt(cell);
         select(state.selected === cell ? -1 : cell).catch(host.fail);
     }
