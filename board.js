@@ -1,5 +1,5 @@
-import {tr} from "./i18n.js?t=1797996023";
-import {byId, textElement} from "./view.js?t=1797996023";
+import {tr} from "./i18n.js?t=1798354429";
+import {byId, textElement} from "./view.js?t=1798354429";
 
 const boardElement = byId("board");
 const coordinateDisplay = byId("coordinate-display");
@@ -171,11 +171,11 @@ export function drawViewport(refresh = false) {
     for (const cell of pinned) if (!mountedCells.has(cell)) cellButton(cell);
 }
 
-function redrawCells(cells) {
+function redrawCells(cells, brush) {
     const state = activeState();
     for (const cell of cells) {
         const button = mountedCells.get(cell);
-        if (button) paintCell(button, cell, state);
+        if (button) paintCell(button, cell, state, brush);
     }
 }
 
@@ -220,23 +220,33 @@ new ResizeObserver(() => drawViewport()).observe(boardScroll);
 
 window.addEventListener("resize", resizeBoard);
 
-function paintCell(button, cell, state) {
-    const value = state.cells[cell];
+function paintCell(button, cell, state, brush) {
+    // 拖动时直接传入画笔，滚动或分析结果刷新时才需要查找。
+    if (!brush && mode === "analysis" && boardPresses.size) {
+        for (const press of boardPresses.values())
+            if (press.targets?.has(cell)) brush = press.brush;
+    }
+    const writing = brush && brush !== "G" && brush !== "flag";
+    const value = writing ? brush : state.cells[cell];
+    const revealed = value >= "0" && value <= "8";
     const hidden = value === "?";
-    const flagged = state.playerFlags.has(cell);
-    const move = state.preview;
+    if (revealed && brush === "flag") brush = null;
+    let flagged = state.playerFlags.has(cell);
+    if (brush === "flag") flagged = !flagged;
+    if (writing && revealed) flagged = false;
+    const move = brush ? null : state.preview;
     const target = move?.cell === cell;
     const addFlag = move?.addFlags?.includes(cell);
     const removeFlag = move?.removeFlags?.includes(cell);
-    const score = state.scores?.get(cell);
-    const probabilities = state.finished ? null : state.probability?.mineProbability;
+    const score = brush ? null : state.scores?.get(cell);
+    const probabilities = state.finished || brush === "?" ? null : state.probability?.mineProbability;
     let classes = "cell", text = "", detail = "", title = "";
     let label = cellPosition(cell, state);
-    if (mode === "analysis" && state.candidates.has(cell)) {
+    if (mode === "analysis" && state.candidates.has(cell) !== (brush === "G")) {
         classes += " analysis-goal";
         label = tr("cellDescription", label, tr("candidate"));
     }
-    if ((value >= "0" && value <= "8") || pressedCells.has(cell)) classes += " open";
+    if (revealed || pressedCells.has(cell)) classes += " open";
     if (value >= "1" && value <= "8") classes += " number-" + value;
     if (value === "S") classes += " forced-safe";
     if (value === "M") classes += " forced-mine";
@@ -296,11 +306,12 @@ function activateBoardCell(cell, flag = false) {
     if (canPressCell(cell)) activate(cell, flag);
 }
 
-function clearBoardPress(pointerId) {
+function clearBoardPress(pointerId, cancelled = false) {
     const press = boardPresses.get(pointerId);
     if (press) {
         clearTimeout(press.timer);
         boardPresses.delete(pointerId);
+        if (cancelled && press.targets) redrawCells(press.targets);
         updatePressedCells();
     }
     return press;
@@ -320,6 +331,41 @@ function scheduleBoardFlag(pointerId, press) {
     }, Math.min(remaining, 0x7fffffff));
 }
 
+function paintBoardPress(press, event) {
+    const {left, top, width, height} = cellButton(0).getBoundingClientRect();
+    const added = [];
+    let hovered;
+    const add = (x, y) => {
+        hovered = cellFromTarget(document.elementFromPoint(x, y));
+        if (hovered < 0) return;
+        press.cell = hovered;
+        if (press.targets.has(hovered)) return;
+        press.targets.add(hovered);
+        added.push(hovered);
+    };
+    // 按格子边界分段，补齐相邻指针采样点之间经过的格子。
+    for (const {clientX, clientY} of [...(event.getCoalescedEvents?.() ?? []), event]) {
+        const {x, y} = press;
+        const cuts = [0, 1];
+        for (const [start, end, origin, size] of [[x, clientX, left, width], [y, clientY, top, height]]) {
+            const first = Math.floor((Math.min(start, end) - origin) / size) + 1;
+            for (let edge = origin + first * size; edge < Math.max(start, end); edge += size)
+                cuts.push((edge - start) / (end - start));
+        }
+        if (cuts.length > 2) cuts.sort((a, b) => a - b);
+        for (let i = 1; i < cuts.length; ++i) {
+            if (cuts[i] === cuts[i - 1]) continue;
+            const middle = (cuts[i - 1] + cuts[i]) / 2;
+            add(x + (clientX - x) * middle, y + (clientY - y) * middle);
+        }
+        add(clientX, clientY);
+        press.x = clientX;
+        press.y = clientY;
+    }
+    redrawCells(added, press.brush);
+    selectAnalysisCell(hovered);
+}
+
 function beginBoardPress(event) {
     if ((event.button !== 0 && event.button !== 2) || !boardElement.contains(event.target))
         return;
@@ -328,6 +374,13 @@ function beginBoardPress(event) {
     event.preventDefault();
     document.activeElement.blur();
     if (event.button === 2) return activateBoardCell(cell, true);
+    if (mode === "analysis" && state.brush) {
+        const press = {cell, brush:state.brush, targets:new Set([cell]), x:event.clientX, y:event.clientY};
+        boardPresses.set(event.pointerId, press);
+        boardElement.setPointerCapture(event.pointerId);
+        redrawCells(press.targets, press.brush);
+        return;
+    }
     const flagAt = mode === "play" && longPressFlag.checked ? event.timeStamp + longPressDuration.valueAsNumber : Infinity;
     const press = { startCell: cell, cell, flagAt, timer: undefined };
     boardPresses.set(event.pointerId, press);
@@ -342,6 +395,10 @@ function finishBoardPress(event) {
     const press = clearBoardPress(event.pointerId);
     if (!press)
         return;
+    if (press.targets) {
+        paintBoardPress(press, event);
+        return activate(press.cell, false, press);
+    }
     const cell = cellFromTarget(document.elementFromPoint(event.clientX, event.clientY));
     if (mode === "analysis" && cell !== press.startCell)
         return;
@@ -369,6 +426,7 @@ document.addEventListener("pointermove", (event) => {
 
     const press = boardPresses.get(event.pointerId);
     if (!press) return;
+    if (press.targets) return paintBoardPress(press, event);
     const cell = cellFromTarget(document.elementFromPoint(event.clientX, event.clientY));
     if (press.cell !== cell) {
         press.cell = cell;
@@ -376,9 +434,9 @@ document.addEventListener("pointermove", (event) => {
     }
 });
 function cancelPresses() {
-    for (const id of boardPresses.keys()) clearBoardPress(id);
+    for (const id of boardPresses.keys()) clearBoardPress(id, true);
 }
-document.addEventListener("pointercancel", event => clearBoardPress(event.pointerId));
+document.addEventListener("pointercancel", event => clearBoardPress(event.pointerId, true));
 window.addEventListener("blur", cancelPresses);
 boardElement.addEventListener("click", (event) => {
     // 指针事件已经处理棋盘操作，这里接收键盘和程序触发的点击。

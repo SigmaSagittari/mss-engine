@@ -37,7 +37,7 @@ const messages = {
     exportDavid: ["复制 David N. Hill 盘面", "Copy David N. Hill board", "Sao chép bàn David N. Hill"],
     exportJson: ["复制 JSON", "Copy JSON", "Sao chép JSON"],
     importData: ["导入", "Import", "Nhập"],
-    importHint: ["粘贴内容或拖入文件：openms.top 录像链接、#p / #a / #e / #review= 链接、David N. Hill 盘面、JSON 或 v1 回放", "Paste or drop a file: openms.top replay links, #p / #a / #e / #review= links, David N. Hill boards, JSON or v1 replays", "Dán hoặc thả tệp: liên kết bản phát lại openms.top, liên kết #p / #a / #e / #review=, bàn David N. Hill, JSON hoặc bản ghi v1"],
+    importHint: ["粘贴内容或拖入文件：openms.top 录像链接、#p / #a / #e / #review= 链接、David N. Hill 盘面或 JSON", "Paste or drop a file: openms.top replay links, #p / #a / #e / #review= links, David N. Hill boards, or JSON", "Dán hoặc thả tệp: liên kết bản phát lại openms.top, liên kết #p / #a / #e / #review=, bàn David N. Hill hoặc JSON"],
     copyDone: ["已复制", "Copied", "Đã sao chép"],
     manualCopy: ["已选中内容，请按 Ctrl+C 复制", "Text selected. Press Ctrl+C to copy.", "Đã chọn nội dung. Nhấn Ctrl+C để sao chép."],
     badImport: ["导入失败，请检查链接、盘面或回放数据。", "Import failed. Check the link, board or replay data.", "Không thể nhập. Kiểm tra liên kết, bàn hoặc bản ghi."],
