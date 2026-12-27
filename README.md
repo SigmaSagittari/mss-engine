@@ -40,7 +40,7 @@ The win rates, throughput figures and batch DOM speedups below were measured for
 
 - **Exact DOM (minimum clicks)**: Built on the DP algorithm from [clmpk/min-clicks](https://github.com/clmpk/min-clicks) with single-board optimizations, plus a Joint Filter (batch DOM) engine using a shared active-frontier decision diagram. On ~1M compatible layouts sharing the same parent board, batch DOM achieves a double-digit (tens of times) speedup.
 - **MoveProof**: Proves globally optimal single opens, chords, and isolated-island plays directly without exhaustive search.
-- **Neural network midgame**: The Intermediate policy (`16×16`, 40 mines) uses Monte Carlo rollouts to evaluate candidate moves and iterates on the policy using the Policy Improvement Theorem. In v0.17, `v3-tau` substantially outperformed davidnhill’s `JavaSafeEff` in play. The v0.18 web and native builds share [`w64.f32`](code/ui/web/w64.f32). See the [research notes](docs/README.md) for model history, independent v5 evaluation and work on training variance.
+- **Neural network midgame**: The Intermediate policy (`16×16`, 40 mines) uses [`anchor v1`](docs/report/2026-12-27-anchor-v1-single-board-exp.md), trained with single-board multi-first-move EXP supervision and trust-region anchoring, outperforming `tau v5` by `+24.18 ± 4.71 Exp` (`CEFF +2.11%`) on 300,000 independent games. Web and native builds share the single-network weights [`w64.f32`](code/ui/web/w64.f32) (`tau = 0`). See the [research notes](docs/README.md) for the earlier `tau` series and model history.
 
 ### ZNT Distribution & Rare Board Sampling
 

@@ -27,7 +27,8 @@
 
 ## 研究报告
 
-- [ThrP 历代模型与 v5 定版](report/2026-12-09-thrp-model-training-and-evaluation.md) · 训练与独立评测记录
+- [ThrP `anchor v1` 单图多首招训练与评测](report/2026-12-27-anchor-v1-single-board-exp.md) · 新底座信任域锚定训练与 30 万盘独立终测
+- [ThrP 历代模型与 v5 定版](report/2026-12-09-thrp-model-training-and-evaluation.md) · `tau` 系列训练与独立评测记录
 - [DOMSampler 分裂采样与自然概率估计](report/DOMSampler-Splitting.md) · 四分裂推导和历史实验
 - [逐行前缀的 ZNT 分布与训练方案](report/DOMSampler-PrefixSplitting.md) · 研究方案及待验证问题
 
