@@ -19,7 +19,7 @@ Minesweeper for play, position analysis, board editing and replay review. The lo
 | Winrate (any board) | Far above top human level |
 | Beginner Efficiency | Far above top human level |
 | Intermediate Efficiency | Slightly below top human level |
-| Expert Efficiency | Slightly below top human level |
+| Expert Efficiency | Not implemented yet |
 
 The win rates, throughput figures and batch DOM speedups below were measured for v0.17.
 
@@ -40,7 +40,7 @@ The win rates, throughput figures and batch DOM speedups below were measured for
 
 - **Exact DOM (minimum clicks)**: Built on the DP algorithm from [clmpk/min-clicks](https://github.com/clmpk/min-clicks) with single-board optimizations, plus a Joint Filter (batch DOM) engine using a shared active-frontier decision diagram. On ~1M compatible layouts sharing the same parent board, batch DOM achieves a double-digit (tens of times) speedup.
 - **MoveProof**: Proves globally optimal single opens, chords, and isolated-island plays directly without exhaustive search.
-- **Neural network midgame**: The Intermediate policy (`16×16`, 40 mines) uses [`anchor v1`](docs/report/2026-12-27-anchor-v1-single-board-exp.md), trained with single-board multi-first-move EXP supervision and trust-region anchoring, outperforming `tau v5` by `+24.18 ± 4.71 Exp` (`CEFF +2.11%`) on 300,000 independent games. Web and native builds share the single-network weights [`w64.f32`](code/ui/web/w64.f32) (`tau = 0`). See the [research notes](docs/README.md) for the earlier `tau` series and model history.
+- **Neural network midgame**: [anchor v2](docs/report/2026-12-28-anchor-v2-w96-slope-model.md) supports standard Intermediate (16×16, 40 mines) only. It adjusts aggressiveness automatically. You can also set it manually under Settings → ThrP Solver. It scored **912.95 EXP** on 300,000 independent boards, **+51.37 ± 11.68** over anchor v1. Both builds share [network.bin](code/ui/web/network.bin) (3,019,580 bytes).
 
 ### ZNT Distribution & Rare Board Sampling
 
@@ -66,7 +66,7 @@ The UI supports English, Simplified Chinese (汉语), and Vietnamese (Tiếng Vi
 
 ### Efficiency
 
-- **ThrP Solver**: Combines `MoveProof`, exact root filtering (`JointFilter`), and strategy search with Exponential, CEFF (TOPAZ), and Goal Eff scoring tables (separate takeover settings for Beginner and custom boards), plus `NN` / `JavaSafeEff` midgame fallback.
+- **ThrP Solver**: Combines `MoveProof`, exact root filtering (`JointFilter`), and strategy search with Exponential, CEFF (TOPAZ), and Goal Eff scoring tables (separate takeover settings for Beginner and custom boards). With `Network` selected, other boards use only `MoveProof` and brute force. You can select `JavaSafeEff` on any board.
 - **Game Reviewer**: Import replay codes/files or pull finished standard games directly from Minesweeper Online (WoM) via the built-in bookmarklet. Grades each move (`Great`, `Best`, `Good`, `Inaccurate`, `Mistake`, `Blunder`), computes isolated-island ZiNi losses, and generates shareable review links.
 - **Eff Board generator**: Screen boards at a target ZNT using eight scan orders and optional exact DOM verification. The standalone [ZNT_Sampler](code/tools/ZNT_Sampler/README.md) uses multi-level splitting to study rare boards.
 - **ZNT Distribution Viewer**: Interactive frequency table (1-in-N odds & 95% CI) and zoomable log-scale heatmap (ZNT / CLS axes, with optional split-sample overlay).
@@ -113,6 +113,8 @@ mss-engine/
 ### Research Reports
 
 - [Documentation Index](docs/README.md)
+- [ThrP `anchor v2` (W96-B4 Slope-Conditioned Model) Report](docs/report/2026-12-28-anchor-v2-w96-slope-model.md)
+- [ThrP `anchor v1` Single-Board Multi-First-Move Report](docs/report/2026-12-27-anchor-v1-single-board-exp.md)
 - [ThrP Neural Network Iterations & v5 Report](docs/report/2026-12-09-thrp-model-training-and-evaluation.md)
 - [DOMSampler: Estimating Natural Probabilities of High-Efficiency Boards via Splitting](docs/report/DOMSampler-Splitting.md)
 - [DOMSampler: Row-by-Row Prefix ZNT Distribution & Training Plan](docs/report/DOMSampler-PrefixSplitting.md)
@@ -144,7 +146,7 @@ Build these separately from the application. Use `g++ -std=c++20 -O2 -Wall -Wext
 - **[DOMSampler](code/tools/DOMSampler/README.md)** uses sample-roots followed by sample-dom. The CPU-only build (`build.sh --cpu`) processes existing roots without neural inference.
 - **[ZNT_Sampler](code/tools/ZNT_Sampler/README.md)** includes its own splitting implementation. Use run.bat on Windows. Run the sampler from a dedicated output directory.
 
-See [NN_trainer](code/tools/NN_trainer/README.md) for W64 export and the weight format.
+See [NN_trainer](code/tools/NN_trainer/README.md) for the weight format and export instructions.
 
 [Documentation](docs/README.md) · [MIT license](LICENSE)
 

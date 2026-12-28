@@ -31,10 +31,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char *session_handle(const char *path, con
     return response.c_str();
 }
 
-extern "C" EMSCRIPTEN_KEEPALIVE int session_load_model(int rows, int cols, const float *weights, int count) {
+extern "C" EMSCRIPTEN_KEEPALIVE int session_load_model(const unsigned char *weights, int bytes) {
     mss::ui::Worker::Workspace &workspace = mss::ui::Worker().getWorkspace();
     mss::ui::Session &session = workspace.session;
-    return session.loadModel(rows, cols, {weights, count});
+    return session.loadModel({weights, bytes});
 }
 
 #endif

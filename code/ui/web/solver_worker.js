@@ -2,13 +2,16 @@ importScripts("./mss.js");
 
 async function load() {
     const module = await createMss({locateFile: file => new URL(file, self.location.href).href + self.location.search});
-    const response = await fetch("./w64.f32");
+    const response = await fetch("./network.bin");
     if (response.ok) {
-        const weights = new Float32Array(await response.arrayBuffer());
-        const address = module._malloc(weights.byteLength);
-        module.HEAPF32.set(weights, address / 4);
-        module._session_load_model(16, 16, address, weights.length);
-        module._free(address);
+        const weights = new Uint8Array(await response.arrayBuffer());
+        const address = module._malloc(weights.length);
+        try {
+            module.HEAPU8.set(weights, address);
+            if (!module._session_load_model(address, weights.length)) console.error("Invalid network.bin");
+        } finally {
+            module._free(address);
+        }
     }
     return module;
 }

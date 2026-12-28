@@ -2,7 +2,7 @@ import {byId, updateText} from "./view.js";
 import {tr, formatCount} from "./i18n.js";
 import {request,interrupt,interruptible} from "./api.js";
 import {riskSettings, winConfig, thrConfig} from "./config.js";
-import {isEfficiency} from "./settings.js";
+import {isEfficiency, displayAggressiveness} from "./settings.js";
 import {cellButton, hoveredCell, drawViewport} from "./board.js";
 import {activeMove, candidates, filterAt, resetSelection} from "./candidates.js";
 import {renderDetail} from "./results.js";
@@ -39,17 +39,19 @@ export function initAnalysis(host) {
         const tasks = searches[host.mode];
         const current = tasks[type()];
         const result = current?.result;
+        displayAggressiveness(result?.lambda);
         const check = state?.probability?.checkError;
         const editing = host.mode === "analysis";
         const active = editing || host.mode === "play" && !board?.finished;
         button.disabled = !active || !!(editing && check);
         button.textContent = tr(job ? "pauseSearch" : current?.more ? "resumeSearch" : "startAnalysis");
-        byId("analysis-summary").hidden = !result;
-        byId("thrp-result").hidden = !result || current.path === "winrate";
+        byId("analysis-summary").hidden = !result || result.engine === "None";
+        byId("thrp-result").hidden = !result || result.engine === "None" || current.path === "winrate";
         byId("thrp-calculate-details").hidden = result?.engine !== "MoveProof";
         const message = byId("analysis-message");
         message.textContent = editing && check ? tr(conflicts[check]) : result?.eligibleLayouts != null && !Number(result.eligibleLayouts) ?
-            tr("unreachable") : result?.engine === "None" ? tr("thrpNoMove") : job && !result ? tr("startingSearch") : "";
+            tr("unreachable") : result?.outOfRange ? tr("thrpOutOfRange") :
+            result?.engine === "None" ? tr("thrpNoMove") : job && !result ? tr("startingSearch") : "";
         message.hidden = !message.textContent;
         if (result) {
             const {engine,kind,nodes,queries,completedDepth,totalLayouts,eligibleLayouts} = result;

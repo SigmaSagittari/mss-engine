@@ -169,7 +169,6 @@ struct Session::State {
     JsonValue input;
     vector<int> requested, safe;
     vector<thrp::Move> moves;
-    vector<float> weights;
     DynamicBitset seen;
 
 #ifndef __EMSCRIPTEN__
@@ -486,15 +485,22 @@ struct Session::State {
         }
         return true;
     }
-    bool thrConfig(int id, int rows, int cols, ThrP::Config &out, Error &error) const {
+    bool thrConfig(int id, int rows, int cols, int mines, ThrP::Config &out) const {
         const std::string fallback = text(field(id, "fallback"));
-        const bool preferNetwork = fallback == "PreferNetwork";
-        if ((preferNetwork || fallback == "Network") && model && model->supports(rows, cols))
-            out = ThrP::Config(thrp::Network::Config{rows, cols});
-        else if (fallback == "Network") {
-            error = Error::ModelMismatch;
-            return false;
-        } else if (preferNetwork || fallback == "JavaSafeEff") {
+        if (fallback == "Network" || fallback == "PreferNetwork") {
+            if (model && thrp::Network().supports(rows, cols, mines)) {
+                thrp::Network::Config cfg(rows, cols);
+                const int network = field(id, "network");
+                if (network >= 0) {
+                    const int automatic = field(network, "auto"), value = field(network, "lambda");
+                    double lambda;
+                    if (automatic < 0 || input[automatic].kind != Json::Boolean || value < 0 ||
+                        !input.number(value, lambda) || !(lambda >= 0.15 && lambda <= 1.20)) return false;
+                    if (input.value(automatic) == "false") cfg.manualLambda = (float)lambda;
+                }
+                out = ThrP::Config(cfg);
+            }
+        } else if (fallback == "JavaSafeEff") {
             thrp::JavaSafeEff::Config java;
             if (!winConfig(field(id, "winRate"), java.winRate)) return false;
             if (java.winRate.anytime.hasValue() && !java.winRate.anytime->recommendationBudget.hasValue()) return false;
@@ -572,11 +578,12 @@ struct Session::State {
         }
         return analysis.error == Position::CheckError::None;
     }
-    void start(const Analysis &analysis, Search &search) {
+    void start(const Analysis &analysis, Search &search, bool playing) {
         search.position.reset(new Position::State(analysis.probability.position->board));
         Position().rebuild(*search.position, search.pool);
         search.position->flags = analysis.board.flags;
-        search.position->usedFlags = analysis.board.flags;
+        // 游玩时新插但未用过的旗不计击，分析草稿没有用旗历史。
+        search.position->usedFlags = playing ? game->position().usedFlags : analysis.board.flags;
         search.position->opens = analysis.board.opens;
     }
     bool targets(const Analysis &analysis, bool win) {
@@ -756,6 +763,9 @@ struct Session::State {
         out.object();
         out.key("engine"); out.string(name(r.engine));
         out.key("searching"); out.boolean(analysis.exact.searching());
+        if (r.outOfRange) {
+            out.key("outOfRange"); out.boolean(true);
+        }
         int recommended = -1;
         if (r.engine == Eff::MoveProof) {
             const char *kinds[] = {"LocalCheck", "IsolatedIsland", "UniqueCandidate"};
@@ -764,8 +774,12 @@ struct Session::State {
         } else if (r.engine == Eff::JavaSafeEff) {
             out.key("source"); out.string(r.javaSafeEff->source == thrp::JavaSafeEff::Result::Source::SafeEff ? "SafeEff" : "WinRate");
             recommended = 0;
-        } else if (r.engine == Eff::Network) recommended = r.network->recommended;
-        else if (r.engine == Eff::BruteForce) {
+        } else if (r.engine == Eff::Network) {
+            recommended = r.network->recommended;
+            if (r.network->lambda) {
+                out.key("lambda"); out.number(r.network->lambda);
+            }
+        } else if (r.engine == Eff::BruteForce) {
             const Result &b = *r.bruteForce;
             out.key("scoring"); out.string(name(b.scoring.mode));
             out.key("minThrPPercent"); out.number(100.0 * b.minThrP.numerator / b.minThrP.denominator);
@@ -848,14 +862,14 @@ struct Session::State {
                 WinRate::Config cfg;
                 if (!winConfig(field("config"), cfg)) return false;
                 a.anytime.clear();
-                start(a, a.win);
+                start(a, a.win, playing);
                 WinRate().start(*a.win.position, a.win.pool, cfg, requested, a.anytime, a.winResult);
                 a.hasWin = true;
             } else {
                 ThrP::Config cfg;
-                if (!thrConfig(field("config"), a.board.rows, a.board.cols, cfg, error)) return false;
+                if (!thrConfig(field("config"), a.board.rows, a.board.cols, a.board.mines, cfg)) return false;
                 a.exact.clear();
-                start(a, a.thr);
+                start(a, a.thr, playing);
                 if (cfg.fallback() == ThrP::Config::Fallback::Network) ThrP().start(*a.thr.position, a.thr.pool, cfg, *model, requested, a.exact, a.thrResult);
                 else ThrP().start(*a.thr.position, a.thr.pool, cfg, requested, a.exact, a.thrResult);
                 a.hasThr = true;
@@ -934,8 +948,6 @@ struct Session::State {
             for (int i = 0; i < ends.size; ++i) out.integer(ends[i]);
             out.end();
         }
-        out.key("efficiencySupported");
-        out.boolean(Review().difficulty(s.rows, s.cols, s.mines) != Review::Difficulty::Unsupported);
         out.key("generated"); out.boolean(review.browsing->generated());
         out.key("length"); out.integer(review.frames.size);
         out.key("rows"); out.integer(s.rows);
@@ -1045,14 +1057,13 @@ struct Session::State {
         }
         out.end();
     }
-    bool next(JsonWriter &out, Error &error) {
+    bool next(JsonWriter &out) {
         const std::string mode = text(field("mode"));
         const PlayState &s = review.stream;
         ThrP::Config thr;
         WinRate::Config win;
         if (mode == "Efficiency") {
-            if (Review().difficulty(s.rows, s.cols, s.mines) == Review::Difficulty::Unsupported) return false;
-            if (!thrConfig(field("config"), s.rows, s.cols, thr, error)) return false;
+            if (!thrConfig(field("config"), s.rows, s.cols, s.mines, thr)) return false;
         } else if (mode != "WinRate" || !winConfig(field("config"), win)) return false;
         Game &g = *review.scoring;
         const bool more = review.scored < review.frames.size;
@@ -1072,6 +1083,12 @@ struct Session::State {
                 if (thr.fallback() == ThrP::Config::Fallback::Network) Review().analyze(g, frame.move, thr, *model, r);
                 else Review().analyze(g, frame.move, thr, r);
                 rating(out, r);
+                if (r.outOfRange) {
+                    out.key("outOfRange"); out.boolean(true);
+                }
+                if (r.lambda) {
+                    out.key("lambda"); out.number(r.lambda);
+                }
                 if (r.engine == Eff::BruteForce) {
                     out.key("scoring"); out.string(name(r.scoring.mode));
                 }
@@ -1251,7 +1268,7 @@ struct Session::State {
         out.end();
         return true;
     }
-    bool route(Session &session, const std::string &path, JsonWriter &out, Error &error) {
+    bool route(const std::string &path, JsonWriter &out, Error &error) {
         if (path == "/api/url/encode" || path == "/api/url/decode") return share(path.ends_with("encode"), out, error);
         if (path == "/api/session/info") {
             out.object();
@@ -1265,29 +1282,9 @@ struct Session::State {
             out.integer(std::max(1u, std::thread::hardware_concurrency()));
 #endif
             out.key("modelLoaded"); out.boolean(model != nullptr);
+            out.key("conditional"); out.boolean(model && model->conditional());
             out.key("modelRows"); out.integer(model ? model->rows() : 0);
             out.key("modelCols"); out.integer(model ? model->cols() : 0);
-            out.end();
-            return true;
-        }
-        if (path == "/api/model/load") {
-            int rows = 0, cols = 0;
-            const int id = field("weights");
-            if (!number(field("rows"), rows) || !number(field("cols"), cols) || id < 0 || input[id].kind != Json::Array ||
-                input[id].end - id != 357315) return false;
-            weights.clear();
-            for (int i = id + 1; i < input[id].end; ++i) {
-                double value = 0;
-                if (!input.number(i, value) || std::abs(value) > (std::numeric_limits<float>::max)()) return false;
-                weights.push_back((float)value);
-            }
-            if (!session.loadModel(rows, cols, {weights.data, (int)weights.size})) {
-                error = Error::ModelMismatch;
-                return false;
-            }
-            out.object();
-            out.key("rows"); out.integer(rows);
-            out.key("cols"); out.integer(cols);
             out.end();
             return true;
         }
@@ -1411,7 +1408,7 @@ struct Session::State {
                 error = Error::InvalidState;
                 return false;
             }
-            if (path == "/api/reviewer/next") return next(out, error);
+            if (path == "/api/reviewer/next") return next(out);
             if (path == "/api/reviewer/editor") {
                 if (!review.browsing->generated()) {
                     error = Error::InvalidState;
@@ -1431,10 +1428,9 @@ struct Session::State {
 Session::Session() : state(new State()) {}
 Session::~Session() { delete state; }
 
-bool Session::loadModel(int rows, int cols, span<const float> weights) {
-    if (rows < 1 || rows > 100 || cols < 1 || cols > 100) return false;
-    std::unique_ptr<thrp::Network::Model> model(new thrp::Network::Model(rows, cols));
-    if (!model->loadWeights(weights)) return false;
+bool Session::loadModel(span<const unsigned char> bytes) {
+    std::unique_ptr<thrp::Network::Model> model(new thrp::Network::Model(16, 16));
+    if (!model->loadBundle(bytes)) return false;
     state->model.swap(model);
     return true;
 }
@@ -1490,7 +1486,7 @@ std::string Session::handle(const std::string &path, const std::string &jsonBody
 #endif
         auto keepRunning = [&] { return state->running(); };
         Cancellation task(keepRunning);
-        const bool ok = state->route(*this, path, result, error);
+        const bool ok = state->route(path, result, error);
 #ifndef __EMSCRIPTEN__
         state->active.store(0);
 #endif
@@ -1503,7 +1499,7 @@ std::string Session::handle(const std::string &path, const std::string &jsonBody
         }
     }
     const char *names[] = {"InvalidJson", "InvalidRequest", "UnknownEndpoint", "InvalidState", "IllegalAction",
-                           "InvalidFragment", "ModelMismatch", "NoTask", "BudgetExceeded"};
+                           "InvalidFragment", "NoTask", "BudgetExceeded"};
     JsonWriter failure;
     failure.object();
     failure.key("ok"); failure.boolean(false);

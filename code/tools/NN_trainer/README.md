@@ -46,7 +46,7 @@ code/tools/NN_trainer/
 └── train/                        # 极薄 Python 纯训练层（不含任何闭环推理）
     ├── model.py                  # SingleNet 网络结构、D4 变换表、Exp / Ceff 标签计算
     ├── read_shards.py            # THRPNN1 分片读取与校验（目录/单文件通吃，兼容历史 24 平面/14 标量块）
-    ├── export_cpp.py             # 从 W64-B2 检查点导出桌面与 Wasm 共用的无头 FP32 w64.f32 权重
+    ├── export_cpp.py             # 导出桌面与 Wasm 共用的 network.bin
     ├── export_onnx.py            # 自动导出 FP16 分头 ONNX、图与数值校验、时间戳双文件发布
     ├── train.py                  # 算子 2：离线训练 Exp / Ceff 单网
     └── distill.py                # 算子 5 后半段：读紧凑样本在 GPU 还原平面与 D4，蒸馏出单网
@@ -179,7 +179,17 @@ bash code/tools/NN_trainer/distill.sh \
 - **防脏读产物发布**：`train.py` 与 `distill.py` 仅在本次验证集产出有限最佳 epoch 权重且配套 FP16 分头 ONNX 图与数值校验通过后，以同一时间戳原子发布 `<name>_<YYYYMMDD_HHMMSS>.pt` 与 `<name>_<YYYYMMDD_HHMMSS>.onnx`，绝不覆写旧文件；校验失败或无有效权重时不写盘并返回非零退出码。
 - **资产存放**：所有 `.pt`、`.onnx`、`.bin`、`.json`、可执行文件等二进制与数据资产统一放在 `.gitignore` 忽略的 `bin_source/NN_trainer/`，不放进 `code/`。
 
-## 导出桌面与 WebAssembly 共用的 W64 权重
+## 桌面与 WebAssembly 权重
+
+在仓库根目录执行以下命令。归档根目录须包含 `physics.pt` 和相同训练所用的 `calib.json`。
+
+```sh
+python code/tools/NN_trainer/train/export_cpp.py w96-144280206.pt code/ui/web/network.bin --archive w96-results.zip
+```
+
+`network.bin` 仅用于标准中级（16×16、40 雷），当前为 3,019,580 字节。36 字节的小端文件头依次写入 8 字节标识 `MSSNN03\0`、六个 uint32（主网宽度、块数、条件标志、两段权重各自的元素数、校准节点数）和一个 FP32 效率偏置。随后是 FP32 校准表、17 组效率右端点与对数斜率，以及折叠批归一化后的两段 FP16 权重（W96-B4 条件策略和 W32-B2 估分网）。引擎载入时展开为 FP32。若改用相同输入、FiLM 结构及斜率范围的 W64-B2 条件策略，随权重一起更新校准表即可。
+
+### 离线单网工具（独立文件）
 
 先确保输出目录 `bin_source/NN_trainer/` 已存在。在仓库根目录使用 PyTorch 和 NumPy 导出 W64-B2 检查点。导出器折叠批归一化参数，写入 357,314 个小端 FP32，无文件头。
 

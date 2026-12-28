@@ -26,14 +26,14 @@ def build(code, output):
         compiler, "-std=c++20", "-O2", "-I", str(code), *map(str, sources), "--no-entry",
         "-sMODULARIZE=1", "-sEXPORT_NAME=createMss", "-sALLOW_MEMORY_GROWTH=1",
         "-sEXPORTED_FUNCTIONS=_malloc,_free,_session_handle,_session_load_model",
-        "-sEXPORTED_RUNTIME_METHODS=ccall,UTF8ToString,HEAPF32",
+        "-sEXPORTED_RUNTIME_METHODS=ccall,UTF8ToString,HEAPU8",
         "-o", str(output / "mss.js")
     ], check=True)
 
 
 def package(web, output):
     timestamp = str(int(time.time()))
-    references = re.compile(r'"((?:\./)?[\w-]+\.(?:js|css|f32))"')
+    references = re.compile(r'"((?:\./)?[\w-]+\.(?:js|css|bin))"')
     for file in web.iterdir():
         if not file.is_file() or file.name in ("mss.js", "mss.wasm", "timestamp.json"):
             continue

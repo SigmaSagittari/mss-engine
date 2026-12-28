@@ -2,7 +2,7 @@ import {request} from "./api.js";
 import {byId, textElement, updateText} from "./view.js";
 import {tr, formatCount} from "./i18n.js";
 import {displayBoard} from "./board.js";
-import {initSettings, isEfficiency} from "./settings.js";
+import {initSettings, isEfficiency, displayAggressiveness} from "./settings.js";
 import {initNewGame} from "./new_game.js";
 import {initEditor} from "./editor.js";
 
@@ -129,6 +129,7 @@ function render() {
     else {
         for (const id of ["analysis-summary","analysis-message","thrp-result","candidate-list","cell-detail"]) byId(id).hidden = true;
         if (reviewing && state) review.draw();
+        else displayAggressiveness();
     }
 }
 

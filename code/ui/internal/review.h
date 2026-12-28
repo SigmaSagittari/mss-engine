@@ -25,9 +25,6 @@ struct Review {
 
     enum class Grade { Opening, Great, Best, Good, Inaccurate, Mistake, Blunder, Unknown };
 
-    enum class Difficulty { Beginner, Intermediate, Expert, Unsupported };
-    Difficulty difficulty(int rows, int cols, int mines) const;
-
     struct Candidate {
         thrp::Move move;
         bool hasScore;
@@ -49,14 +46,16 @@ struct Review {
         ThrP::Result::Engine engine; // MoveProof、BruteForce、JavaSafeEff 或 Network，未调用引擎时为 None。
         Grade grade; // 首手 clicks() == 0 且全盘隐藏时直接判 Opening。
         thrp::Scoring::Config scoring; // 仅 BruteForce 使用。
+        bool outOfRange; // 暴力未接管且没有适用的后备策略。
+        float lambda; // 本帧实际使用的条件斜率，0 表示未使用条件网。
         bool proved; // 玩家该手是否已证优。
         Island island;
-        // Eff、Ceff 使用 log2 分差，网络使用输出分差，ThrP 和 ZiniMatch 使用达标概率差。孤岛击数损失单独见 island。
+        // Eff、Ceff 使用 log2 分差，条件网使用校准后的分差，ThrP 和 ZiniMatch 使用达标概率差。孤岛击数损失单独见 island。
         bool hasLoss;
         double loss; // 仅 hasLoss 时读取。
         vector<Candidate> candidates;
 
-        EfficiencyResult() : engine(ThrP::Result::Engine::None), grade(Grade::Unknown), scoring{}, proved(false), hasLoss(false), loss(0) {}
+        EfficiencyResult() : engine(ThrP::Result::Engine::None), grade(Grade::Unknown), scoring{}, outOfRange(false), lambda(0), proved(false), hasLoss(false), loss(0) {}
     };
 
     struct WinRateResult {

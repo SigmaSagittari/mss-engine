@@ -217,17 +217,17 @@ struct HttpServer::Connection {
 };
 
 void HttpServer::loadDefault() {
-    std::ifstream input("code/ui/web/w64.f32", std::ios::binary | std::ios::ate);
+    std::ifstream input("code/ui/web/network.bin", std::ios::binary | std::ios::ate);
     if (!input) return;
-    const int count = 357314;
-    if (input.tellg() != (std::streamoff)(count * sizeof(float))) {
-        warn_("默认 W64 权重文件长度错误");
+    const std::streamoff count = input.tellg();
+    if (count <= 0 || count > 0x7fffffff) {
+        warn_("默认权重文件长度错误");
         return;
     }
     weights.resize(count);
     input.seekg(0);
-    if (!input.read((char *)weights.data, count * sizeof(float)) || !session.loadModel(16, 16, {weights.data, count}))
-        warn_("无法加载默认 W64 权重");
+    if (!input.read((char *)weights.data, count) || !session.loadModel({weights.data, (int)count}))
+        warn_("无法加载默认网络权重");
     weights.release();
 }
 

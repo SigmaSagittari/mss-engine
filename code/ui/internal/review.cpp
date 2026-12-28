@@ -290,13 +290,6 @@ bool Review::local(const Board &board, const Position::State &position, const th
     return false;
 }
 
-Review::Difficulty Review::difficulty(int rows, int cols, int mines) const {
-    if (rows == 9 && cols == 9 && mines == 10) return Difficulty::Beginner;
-    if (rows == 16 && cols == 16 && mines == 40) return Difficulty::Intermediate;
-    if (rows == 16 && cols == 30 && mines == 99) return Difficulty::Expert;
-    return Difficulty::Unsupported;
-}
-
 template <class Result>
 void Review::grade(const thrp::Move &move, Result &result, double tolerance, const Thresholds &thresholds) {
     vector<Candidate> &moves = result.candidates;
@@ -338,9 +331,8 @@ void Review::efficiency(Game &game, const thrp::Move &move, const ThrP::Config &
     const Cancellation::Check check;
     result = EfficiencyResult();
     const Position::State &position = game.position();
-    const Difficulty level = difficulty(position.board.cells.rows(), position.board.cells.cols(), position.board.totalMines);
-    if (level == Difficulty::Unsupported) return;
-    const Thresholds points = level == Difficulty::Beginner ? Thresholds{1, 0.2L, 0.5L, 1} : Thresholds{1, 0.5L, 1, 2};
+    const bool beginner = position.board.cells.rows() == 9 && position.board.cells.cols() == 9 && position.board.totalMines == 10;
+    const Thresholds points = beginner ? Thresholds{1, 0.2L, 0.5L, 1} : Thresholds{1, 0.5L, 1, 2};
     if (opening(position)) {
         result.grade = Grade::Opening;
         return;
@@ -389,14 +381,13 @@ void Review::efficiency(Game &game, const thrp::Move &move, const ThrP::Config &
     }
     ThrP::Result &answer = workspace.efficiency;
     thrp::BruteForce::Pool &search = workspace.exact;
-    if (model) ThrP().start(state, positions, config, move, *model, search, answer);
-    else {
-        vector<int> &requested = workspace.requested;
-        requested.clear();
-        ThrP().start(state, positions, config, requested, search, answer);
-    }
+    vector<int> &requested = workspace.requested;
+    requested.clear();
+    if (model) ThrP().start(state, positions, config, *model, requested, search, answer);
+    else ThrP().start(state, positions, config, requested, search, answer);
     if (!check.running()) return;
     result.engine = answer.engine;
+    result.outOfRange = answer.outOfRange;
     if (answer.engine == Engine::MoveProof) {
         const thrp::Move &proof = answer.moveProof->move;
         result.candidates.push_back({proof, false, 0});
@@ -416,6 +407,7 @@ void Review::efficiency(Game &game, const thrp::Move &move, const ThrP::Config &
         if (move == chosen) result.grade = Grade::Best;
     } else if (answer.engine == Engine::Network) {
         const vector<thrp::Network::Result::Score> &moves = answer.network->moves;
+        result.lambda = answer.network->lambda;
         for (int i = 0; i < moves.size; ++i) result.candidates.push_back({moves[i].move, true, moves[i].score});
         grade(move, result, 0, points);
     } else if (answer.engine == Engine::BruteForce) {

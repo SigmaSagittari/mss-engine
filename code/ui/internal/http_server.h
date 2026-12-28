@@ -15,7 +15,7 @@ struct HttpServer {
   private:
     Session session;
     std::string host, token;
-    vector<float> weights;
+    vector<unsigned char> weights;
     void loadDefault();
     struct Connection;
 };

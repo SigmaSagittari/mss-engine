@@ -21,12 +21,13 @@ struct ThrP {
         enum class Engine { None = 0, MoveProof = 1, BruteForce = 2, JavaSafeEff = 3, Network = 4 };
 
         Engine engine;
+        bool outOfRange; // 证优未给出招法，暴力未接管且没有适用的后备策略。
         optional<thrp::MoveProof::Result> moveProof;
         optional<thrp::BruteForce::Result> bruteForce;
         optional<thrp::JavaSafeEff::Result> javaSafeEff;
         optional<thrp::Network::Result> network;
 
-        Result() : engine(Engine::None) {}
+        Result() : engine(Engine::None), outOfRange(false) {}
 
         // 有推荐时覆写 move。暴力证明无达标雷图时保留 BruteForce 结果，返回 false。
         bool recommendation(thrp::Move &move) const;
@@ -50,7 +51,7 @@ struct ThrP {
 
     // recommend、prepare 和 start 在暴力证明零达标时直接结束，禁止回退。分析结果保留 BruteForce。
     // recommend 和 prepare 使用 solve。存在达标雷图但首批完成前用尽 queryLimit 时，必须走配置的后备策略。
-    // 网络后备须使用带模型的重载，模型规格须匹配且已加载权重。无推荐返回 false。
+    // 仅标准中级使用网络后备，须传入已加载的模型。其余规格按 None 处理。
     bool recommend(Position::State &position, Position::Pool &positions, const Config &config, thrp::Move &move);
     bool recommend(Position::State &position, Position::Pool &positions, const Config &config, const thrp::Network::Model &model,
                    thrp::Move &move);
@@ -78,9 +79,6 @@ struct ThrP {
         start(position, positions, config, model, requested, search, result);
         return !task.cancelled();
     }
-    // 效率复盘自动分析，网络评分额外保留通过存活校验的玩家实招。
-    void start(Position::State &position, Position::Pool &positions, const Config &config, const thrp::Move &played,
-               const thrp::Network::Model &model, thrp::BruteForce::Pool &search, Result &result);
     // 仅在 result.engine == Result::Engine::BruteForce 且 search.searching() 时按本批新增查询额度推进，覆写 result。
     void advance(unsigned long long queryBudget, thrp::BruteForce::Pool &search, Result &result);
     template <class KeepRunning>
@@ -103,7 +101,7 @@ struct ThrP {
     Workspace &getWorkspace();
     bool dispatch(Position::State &position, Position::Pool &positions, const Config &config, const thrp::Network::Model *model,
                   const vector<int> &requested, thrp::BruteForce::Pool *search, thrp::Network::Decision &decision,
-                  thrp::Move *move, Result *result, const thrp::Move *played = nullptr);
+                  thrp::Move *move, Result *result);
 };
 
 } // 命名空间 mss

@@ -68,14 +68,6 @@ void ThrP::start(Position::State &position, Position::Pool &positions, const Con
     dispatch(position, positions, config, &model, requested, &search, decision, nullptr, &result);
 }
 
-void ThrP::start(Position::State &position, Position::Pool &positions, const Config &config, const thrp::Move &played,
-                     const thrp::Network::Model &model, thrp::BruteForce::Pool &search, Result &result) {
-    Workspace &workspace = getWorkspace();
-    const vector<int> &empty = workspace.empty;
-    thrp::Network::Decision &decision = workspace.decision;
-    dispatch(position, positions, config, &model, empty, &search, decision, nullptr, &result, &played);
-}
-
 bool ThrP::prepare(Position::State &position, Position::Pool &positions, const Config &config, thrp::Network::Decision &decision,
                    Result &result) {
     decision.moves.clear();
@@ -89,17 +81,12 @@ bool ThrP::prepare(Position::State &position, Position::Pool &positions, const C
 // recommend 返回有无推荐，prepare 返回是否需要外部推理，start 通过 result 发布。
 bool ThrP::dispatch(Position::State &position, Position::Pool &positions, const Config &config, const thrp::Network::Model *model,
                     const vector<int> &requested, thrp::BruteForce::Pool *search, thrp::Network::Decision &decision,
-                    thrp::Move *move, Result *result, const thrp::Move *played) {
+                    thrp::Move *move, Result *result) {
     using Engine = Result::Engine;
     using Fallback = Config::Fallback;
     using Proof = thrp::MoveProof;
     if (search) search->clear();
     if (result) *result = Result{};
-    const Fallback fallback = config.fallback();
-    if (fallback == Fallback::Network && (move || search)) {
-        assert_(model && model->supports(config.network->rows, config.network->cols) && model->hasWeights(),
-                "同步推理需要匹配规格且已加载权重的模型");
-    }
     if (!position.remainingSafe()) return false;
     const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
     if (!probability.totalWays) return false;
@@ -146,6 +133,13 @@ bool ThrP::dispatch(Position::State &position, Position::Pool &positions, const 
             return false;
         }
     }
+    const Fallback fallback = config.fallback();
+    thrp::Network network;
+    if (fallback == Fallback::None || (fallback == Fallback::Network &&
+        !network.supports(position.board.cells.rows(), position.board.cells.cols(), position.board.totalMines))) {
+        if (result) result->outOfRange = true;
+        return false;
+    }
     if (fallback == Fallback::JavaSafeEff && !requested.size) {
         thrp::JavaSafeEff::Result answer;
         if (!thrp::JavaSafeEff().analyze(position, positions, probability, *config.javaSafeEff, answer)) return false;
@@ -168,23 +162,25 @@ bool ThrP::dispatch(Position::State &position, Position::Pool &positions, const 
             targets.set(cell);
         }
     }
-    thrp::Network network;
     thrp::Move unique;
-    const int surviving = network.prepare(position, positions, probability, *config.network, unique, decision, played);
+    const int surviving = network.prepare(position, positions, probability, *config.network, unique, decision);
     if (!surviving) return false;
     if (surviving == 1) {
         if (requested.size && !targets.test(unique.cell)) return false;
         return publish({Proof::Result::Kind::UniqueCandidate, unique});
     }
     if (!move && !search) return true;
+    assert_(model && model->hasWeights(), "同步推理需要已加载的网络模型");
     vector<float> &scores = workspace.scores;
     const int count = decision.moves.size;
-    network.infer(*model, decision, scores);
+    const float lambda = network.infer(*model, decision, scores);
+    if (Cancellation::Check().cancelled()) return false;
     if (move) {
         *move = network.finish(decision, {scores.data, count});
         return true;
     }
     finish(decision, {scores.data, count}, *result);
+    result->network->lambda = lambda;
     if (requested.size) {
         thrp::Network::Result &out = *result->network;
         int kept = 0;

@@ -19,7 +19,7 @@
 | 胜率（任意棋盘） | 远超人类顶尖水平 |
 | 初级效率 | 远超人类顶尖水平 |
 | 中级效率 | 略低于人类顶尖水平 |
-| 高级效率 | 略低于人类顶尖水平 |
+| 高级效率 | 暂未实现 |
 
 以下胜率、吞吐量和批量 DOM 加速数据来自 0.17 的测试记录。
 
@@ -40,7 +40,7 @@
 
 - **精确 DOM（最少点击数）**：算法源自 [clmpk/min-clicks](https://github.com/clmpk/min-clicks)，在单盘小幅优化的基础上新增了联合筛选 / 批量 DOM（`JointFilter`，基于共享活跃前沿的决策图）。对于来自同一母图的约 100 万张相容摆法，批量 DOM 可带来两位数倍的计算加速。
 - **单招证优（MoveProof）**：无需搜索即可直接证明全局最优的单开、双击与独立孤岛走法。
-- **神经网络中局策略**：中级（`16×16`、40 雷）当前采用 [`anchor v1`](docs/report/2026-12-27-anchor-v1-single-board-exp.md)，基于单图多首招无偏 EXP 监督与信任域锚定训练，在 30 万盘独立评测中领先上一代 `tau v5` `+24.18 ± 4.71 Exp`（`CEFF +2.11%`）。网页与原生版共用同一单网权重 [`w64.f32`](code/ui/web/w64.f32)（`tau = 0`）。早期 `tau` 系列与历代评测见[研究文档](docs/README.md)。
+- **神经网络中局策略**：[anchor v2](docs/report/2026-12-28-anchor-v2-w96-slope-model.md) 仅支持标准中级（16×16、40 雷），默认自动调整激进度，也可在 ThrP 设置中手动调节。30 万盘独立终测 **912.95 EXP**，领先 anchor v1 **51.37 ± 11.68**。网页与原生版共用 [network.bin](code/ui/web/network.bin)（3,019,580 字节）。
 
 ### ZNT 分布与极罕见雷图采样
 
@@ -66,7 +66,7 @@
 
 ### 效率环境（Efficiency）
 
-- **ThrP 求解器**：串联 `MoveProof` 证优、根筛联合过滤（`JointFilter`）与残局策略搜索，支持指数表（Exponential）、CEFF (TOPAZ)、Goal Eff 三种评分口径（初级与自定义盘面可分别配置接管条件），中局可选择 `NN` 或 `JavaSafeEff` 回退。
+- **ThrP 求解器**：串联 `MoveProof` 证优、根筛联合过滤（`JointFilter`）与残局策略搜索，支持指数表（Exponential）、CEFF (TOPAZ)、Goal Eff 三种评分口径（初级与自定义盘面可分别配置接管条件）。选用 `Network` 时，其他规格只做证优和暴力计算。所有规格都可手动选择 `JavaSafeEff`。
 - **对局复盘（Reviewer）**：支持粘贴录像码、拖入录像文件，或通过内置书签脚本直接导入 Minesweeper Online（WoM）已结束的标准局回放；逐手给出评级（`Great` / `Best` / `Good` / `Inaccurate` / `Mistake` / `Blunder`）、独立孤岛 ZiNi 损失计算及复盘分享链接。
 - **Eff Board 高效率盘面生成**：按目标 ZNT 门槛筛选盘面，采用八方向启发式初筛，可选精确 DOM 复核。极罕见雷图的多层分裂采样见独立工具 [ZNT_Sampler](code/tools/ZNT_Sampler/README.md)。
 - **ZNT 分布面板**：提供达到下限的 `1 in N` 概率与 95% 置信区间表，以及可缩放的对数色阶热力图（支持 ZNT / CLS 横轴切换与分裂样本叠加）。
@@ -113,6 +113,8 @@ mss-engine/
 ### 研究报告与文档
 
 - [文档索引](docs/README.md)
+- [ThrP `anchor v2`（W96-B4 斜率条件模型）报告](docs/report/2026-12-28-anchor-v2-w96-slope-model.md)
+- [ThrP `anchor v1` 单图多首招训练与评测报告](docs/report/2026-12-27-anchor-v1-single-board-exp.md)
 - [ThrP 历代模型与 v5 定版报告](docs/report/2026-12-09-thrp-model-training-and-evaluation.md)
 - [DOMSampler 分裂采样与自然概率估计](docs/report/DOMSampler-Splitting.md)
 - [DOMSampler 逐行前缀的 ZNT 分布与训练方案](docs/report/DOMSampler-PrefixSplitting.md)
@@ -144,7 +146,7 @@ mss-engine/
 - **[DOMSampler](code/tools/DOMSampler/README.md)** 先用 sample-roots 生成根局面，再运行 sample-dom。已有根局面可用 `build.sh --cpu` 构建无需网络推理的版本。
 - **[ZNT_Sampler](code/tools/ZNT_Sampler/README.md)** 自带分裂采样实现。Windows 可用 run.bat，单独启动采样器时请在专用输出目录运行。
 
-W64 模型导出与权重格式见 [NN_trainer 使用说明](code/tools/NN_trainer/README.md)。
+模型导出与权重格式见 [NN_trainer 使用说明](code/tools/NN_trainer/README.md)。
 
 [文档索引](docs/README.md) · [MIT 许可证](LICENSE)
 

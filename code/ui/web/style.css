@@ -166,6 +166,14 @@ dialog::backdrop { background: #17203366; }
 .actions { flex-wrap: wrap; }
 .settings-caption, .muted { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .settings-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 12px; }
+#thrp-aggression-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#thrp-aggression-row label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+#thrp-aggression-row > label:last-child { margin-left: auto; }
+#thrp-aggression-value { flex: 0 0 64px; width: 64px; padding-inline: 6px; text-align: center; }
+#thrp-aggression-value:disabled { background: var(--tint); color: var(--muted); }
+#thrp-aggression-slider { flex: 1 1 140px; min-width: 120px; display: flex; flex-direction: column; gap: 2px; }
+#thrp-aggression { min-width: 0; min-height: 20px; width: 100%; margin: 0; padding: 0; border: 0; background: transparent; }
+.aggression-limits { display: flex; justify-content: space-between; font-size: 12px; line-height: 1; color: var(--muted); }
 .settings-panel .settings-row { min-height: 36px; }
 .settings-row select, .settings-row input[type=number], .search-widths input { min-width: 0; width: 100%; }
 .settings-row input[type=checkbox] { justify-self: start; width: 18px; height: 18px; margin-inline-start: 0; }

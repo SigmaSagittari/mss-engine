@@ -383,6 +383,15 @@
                             <option value="java">JavaSafeEff</option>
                         </select></label>
                         <p class="settings-caption" id="thrp-nn-hint" data-i18n="thrpNNHint"></p>
+                        <div class="settings-row" id="thrp-aggression-row" hidden>
+                            <label id="thrp-aggression-label" for="thrp-aggression-value" data-i18n="aggressiveness"></label>
+                            <input id="thrp-aggression-value" type="number" inputmode="numeric" min="14" max="70" step="1" value="36" placeholder="—" disabled>
+                            <div id="thrp-aggression-slider" hidden>
+                                <input id="thrp-aggression" type="range" aria-labelledby="thrp-aggression-label" min="14" max="70" step="1" value="36" disabled>
+                                <div class="aggression-limits" aria-hidden="true"><span>14</span><span>70</span></div>
+                            </div>
+                            <label><input id="thrp-auto" type="checkbox" checked><span data-i18n="aggressionAuto"></span></label>
+                        </div>
                     </section>
                     <section class="settings-group">
                         <h3 data-i18n="thrpBeginnerTakeover"></h3>

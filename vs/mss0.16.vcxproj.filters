@@ -685,7 +685,7 @@
     <None Include="..\code\ui\web\view.js">
       <Filter>ui\web</Filter>
     </None>
-    <None Include="..\code\ui\web\w64.f32">
+    <None Include="..\code\ui\web\network.bin">
       <Filter>ui\web</Filter>
     </None>
     <None Include="..\code\ui\web\znt.js">

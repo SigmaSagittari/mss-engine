@@ -272,7 +272,7 @@
     <None Include="..\code\ui\web\style.css" />
     <None Include="..\code\ui\web\track.js" />
     <None Include="..\code\ui\web\view.js" />
-    <None Include="..\code\ui\web\w64.f32" />
+    <None Include="..\code\ui\web\network.bin" />
     <None Include="..\code\ui\web\znt.js" />
     <None Include="..\code\ui\web\znt_data.js" />
   </ItemGroup>
