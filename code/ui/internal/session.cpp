@@ -489,16 +489,10 @@ struct Session::State {
         const std::string fallback = text(field(id, "fallback"));
         if (fallback == "Network" || fallback == "PreferNetwork") {
             if (model && thrp::Network().supports(rows, cols, mines)) {
-                thrp::Network::Config cfg(rows, cols);
-                const int network = field(id, "network");
-                if (network >= 0) {
-                    const int automatic = field(network, "auto"), value = field(network, "lambda");
-                    double lambda;
-                    if (automatic < 0 || input[automatic].kind != Json::Boolean || value < 0 ||
-                        !input.number(value, lambda) || !(lambda >= 0.15 && lambda <= 1.20)) return false;
-                    if (input.value(automatic) == "false") cfg.manualLambda = (float)lambda;
-                }
-                out = ThrP::Config(cfg);
+                out = ThrP::Config(thrp::Network::Config(rows, cols));
+                const int win = field(id, "winRate");
+                if (win >= 0 && !winConfig(win, out.winRate)) return false;
+                if (out.winRate.anytime.hasValue() && !out.winRate.anytime->recommendationBudget.hasValue()) return false;
             }
         } else if (fallback == "JavaSafeEff") {
             thrp::JavaSafeEff::Config java;
@@ -670,7 +664,7 @@ struct Session::State {
         return names[(int)engine];
     }
     const char *name(Eff engine) const {
-        const char *names[] = {"None", "MoveProof", "BruteForce", "JavaSafeEff", "Network"};
+        const char *names[] = {"None", "MoveProof", "BruteForce", "JavaSafeEff", "Network", "WinRate"};
         return names[(int)engine];
     }
     const char *name(thrp::Scoring::Config::Mode mode) const {
@@ -771,6 +765,8 @@ struct Session::State {
             const char *kinds[] = {"LocalCheck", "IsolatedIsland", "UniqueCandidate"};
             out.key("kind"); out.string(kinds[(int)r.moveProof->kind]);
             recommended = 0;
+        } else if (r.engine == Eff::WinRate) {
+            recommended = 0;
         } else if (r.engine == Eff::JavaSafeEff) {
             out.key("source"); out.string(r.javaSafeEff->source == thrp::JavaSafeEff::Result::Source::SafeEff ? "SafeEff" : "WinRate");
             recommended = 0;
@@ -794,9 +790,11 @@ struct Session::State {
         if (recommended >= 0) out.integer(recommended);
         out.end();
         out.key("moves"); out.array();
-        if (r.engine == Eff::MoveProof || r.engine == Eff::JavaSafeEff) {
+        if (r.engine == Eff::MoveProof || r.engine == Eff::JavaSafeEff || r.engine == Eff::WinRate) {
+            thrp::Move move;
+            r.recommendation(move);
             out.object();
-            out.key("move"); writeMove(out, r.engine == Eff::MoveProof ? r.moveProof->move : r.javaSafeEff->move);
+            out.key("move"); writeMove(out, move);
             out.end();
         } else if (r.engine == Eff::Network) {
             for (int i = 0; i < r.network->moves.size; ++i) {

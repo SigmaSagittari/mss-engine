@@ -16,9 +16,9 @@ namespace mss {
 
 // 概率分析后依次尝试局部证优、孤岛证优、暴力接管和所选后备策略。
 struct ThrP {
-    // 已发布的结果自持全部数据，可独立复制和读取。engine 指定唯一有值项，None 时四项均为空。
+    // 已发布的结果自持全部数据，可独立复制和读取。engine 指定唯一有值项，None 时没有推荐。
     struct Result {
-        enum class Engine { None = 0, MoveProof = 1, BruteForce = 2, JavaSafeEff = 3, Network = 4 };
+        enum class Engine { None = 0, MoveProof = 1, BruteForce = 2, JavaSafeEff = 3, Network = 4, WinRate = 5 };
 
         Engine engine;
         bool outOfRange; // 证优未给出招法，暴力未接管且没有适用的后备策略。
@@ -26,6 +26,7 @@ struct ThrP {
         optional<thrp::BruteForce::Result> bruteForce;
         optional<thrp::JavaSafeEff::Result> javaSafeEff;
         optional<thrp::Network::Result> network;
+        thrp::Move winRate; // 自定义盘无必安招时的胜率推荐。
 
         Result() : engine(Engine::None), outOfRange(false) {}
 
@@ -37,9 +38,10 @@ struct ThrP {
         enum class Fallback { None, Network, JavaSafeEff };
 
         optional<thrp::BruteForce::Config> exact; // 为空时关闭暴力接管。
+        WinRate::Config winRate; // 自定义盘 Network 的猜测策略。
 
         Config() = default; // 无后备策略。
-        Config(const thrp::Network::Config &config) : network(config) {}
+        Config(const thrp::Network::Config &config) : network(thrp::Network::Config(config.rows, config.cols)) {}
         Config(const thrp::JavaSafeEff::Config &config) : javaSafeEff(config) {}
         Fallback fallback() const;
 
@@ -51,7 +53,7 @@ struct ThrP {
 
     // recommend、prepare 和 start 在暴力证明零达标时直接结束，禁止回退。分析结果保留 BruteForce。
     // recommend 和 prepare 使用 solve。存在达标雷图但首批完成前用尽 queryLimit 时，必须走配置的后备策略。
-    // 仅标准中级使用网络后备，须传入已加载的模型。其余规格按 None 处理。
+    // 网络后备须传入已加载的模型，标准初级按 None 处理。
     bool recommend(Position::State &position, Position::Pool &positions, const Config &config, thrp::Move &move);
     bool recommend(Position::State &position, Position::Pool &positions, const Config &config, const thrp::Network::Model &model,
                    thrp::Move &move);

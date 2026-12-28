@@ -2,7 +2,7 @@ import {byId, updateText} from "./view.js";
 import {tr, formatCount} from "./i18n.js";
 import {request,interrupt,interruptible} from "./api.js";
 import {riskSettings, winConfig, thrConfig} from "./config.js";
-import {isEfficiency, displayAggressiveness} from "./settings.js";
+import {isEfficiency} from "./settings.js";
 import {cellButton, hoveredCell, drawViewport} from "./board.js";
 import {activeMove, candidates, filterAt, resetSelection} from "./candidates.js";
 import {renderDetail} from "./results.js";
@@ -39,7 +39,6 @@ export function initAnalysis(host) {
         const tasks = searches[host.mode];
         const current = tasks[type()];
         const result = current?.result;
-        displayAggressiveness(result?.lambda);
         const check = state?.probability?.checkError;
         const editing = host.mode === "analysis";
         const active = editing || host.mode === "play" && !board?.finished;

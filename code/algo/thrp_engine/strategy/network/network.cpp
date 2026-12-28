@@ -36,7 +36,8 @@ Network::Model::Model(int rows, int cols)
 int Network::Model::rows() const { return rows_; }
 int Network::Model::cols() const { return cols_; }
 bool Network::supports(int rows, int cols, int mines) const {
-    return rows == 16 && cols == 16 && mines == 40;
+    return rows > 0 && rows <= 100 && cols > 0 && cols <= 100 && mines >= 0 && mines < rows * cols &&
+           !(rows == 9 && cols == 9 && mines == 10);
 }
 bool Network::Model::hasWeights() const { return weights_.size != 0; }
 
@@ -56,7 +57,7 @@ bool Network::Model::conditional() const { return knots_ != 0; }
 
 bool Network::Model::loadBundle(span<const unsigned char> bytes) {
     // 小端版本 03：规格、标志、两段长度、校准点数、效率偏置，随后是两张 FP32 表和 FP16 权重。
-    if (rows_ != 16 || cols_ != 16 || bytes.size < 36 || std::memcmp(bytes.data, "MSSNN03", 8)) return false;
+    if (bytes.size < 36 || std::memcmp(bytes.data, "MSSNN03", 8)) return false;
     auto word = [&](int offset) {
         const unsigned char *p = bytes.data + offset;
         return (unsigned)p[0] | (unsigned)p[1] << 8 | (unsigned)p[2] << 16 | (unsigned)p[3] << 24;
@@ -131,7 +132,9 @@ int Network::prepare(Position::State &position, Position::Pool &positions, const
     decision.rows = rows;
     decision.cols = cols;
     decision.mines = position.board.totalMines;
-    decision.manualLambda = config.manualLambda;
+    const bool safeOnly = decision.safeOnly();
+    // 高级固定 18%，自定义盘取模型斜率下限。
+    decision.manualLambda = decision.intermediate() ? config.manualLambda : decision.expert() ? (float)-std::log(0.82) : 0.15f;
     Workspace &workspace = getWorkspace();
     Topology &topology = workspace.topology;
     topology.reset(rows, cols);
@@ -170,8 +173,8 @@ int Network::prepare(Position::State &position, Position::Pool &positions, const
         bool safe = true;
         assumptions.clear();
         if (move.kind == Move::Kind::Open) {
-            if (risk[cell] == 1 || !reachable(cell)) continue;
             safe = risk[cell] == 0;
+            if (safeOnly ? !safe : risk[cell] == 1 || !reachable(cell)) continue;
         } else {
             if (board[0][cell] == Cell::Num0 ||
                 (CountBits()(plan.opened) == 1 && move.clicks(position) >= 2 && !move.removeFlags))
@@ -181,7 +184,7 @@ int Network::prepare(Position::State &position, Position::Pool &positions, const
             int bit = 1;
             for (int x : topology.adjacent(cell)) {
                 if (plan.opened & bit) {
-                    if (risk[x] == 1) {
+                    if (risk[x] == 1 || (safeOnly && risk[x] != 0)) {
                         possible = false;
                         break;
                     }
@@ -238,7 +241,7 @@ void Network::features(const Position::State &position, Decision &decision) {
         planes[15 * n + i] = (float)std::log(std::max(1e-12L, 1 - risk[i]));
     }
     const double safeCells = std::max(1, n - mines), mineCount = std::max(1, mines);
-    std::fill_n(planes.data + 16 * n, n, (float)(position.clicks() / safeCells));
+    std::fill_n(planes.data + 16 * n, n, (float)std::min(1., position.clicks() / safeCells));
     std::fill_n(planes.data + 17 * n, n, (float)(position.remainingSafe() / safeCells));
     std::fill_n(planes.data + 18 * n, n, (float)(unknown / mineCount));
     std::fill_n(planes.data + 19 * n, n, (float)(position.flags.popcount() / mineCount));
@@ -392,7 +395,7 @@ float Network::infer(const Model &model, const Decision &decision, vector<float>
             for (int j = 0; j < 96; ++j) mid[j] = silu(mid[j]);
             dense(cursor + 69*96, mid, 96, 2, fields);
             const float bv = std::max(1.f, 80 + 12*fields[0]), rem = std::max(1.f, 30 + 16*fields[1]);
-            const float eff = bv / (std::round(global[64] * 216) + rem);
+            const float eff = bv / (std::round(global[64] * (n - decision.mines)) + rem);
             const vector<float> &table = model.tables_;
             int i = 2*model.knots_;
             while (i + 2 < (int)table.size && eff + model.boost_ > table[i]) i += 2;

@@ -3,7 +3,7 @@ import {request,interrupt} from "./api.js";
 import {tr} from "./i18n.js";
 import {isBeginner,thrConfig,winConfig} from "./config.js";
 import {isProbabilityScore} from "./results.js";
-import {isEfficiency, displayAggressiveness} from "./settings.js";
+import {isEfficiency} from "./settings.js";
 import {candidates,moveLabel,resetSelection} from "./candidates.js";
 import {bookmark,parseReplay} from "./replay_import.js";
 import {follow} from "./track.js";
@@ -61,7 +61,6 @@ export function initReviewer(host) {
     function draw() {
         if (!frame) return;
         const item = ratings[index];
-        displayAggressiveness(dirty ? undefined : item?.lambda);
         const grade = item?.grade ?? "Pending";
         const label = get("title");
         label.textContent = index === game.length ? tr("gameOver") : title(grade);

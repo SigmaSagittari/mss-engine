@@ -401,8 +401,9 @@ void Review::efficiency(Game &game, const thrp::Move &move, const ThrP::Config &
             if (result.proved) result.candidates.push_back({move, false, 0});
         }
         if (result.proved) result.grade = Grade::Best;
-    } else if (answer.engine == Engine::JavaSafeEff) {
-        const thrp::Move &chosen = answer.javaSafeEff->move;
+    } else if (answer.engine == Engine::JavaSafeEff || answer.engine == Engine::WinRate) {
+        thrp::Move chosen;
+        answer.recommendation(chosen);
         result.candidates.push_back({chosen, false, 0});
         if (move == chosen) result.grade = Grade::Best;
     } else if (answer.engine == Engine::Network) {

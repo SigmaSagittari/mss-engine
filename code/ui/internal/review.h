@@ -43,7 +43,7 @@ struct Review {
             Island() : kind(Kind::None), before(0), spent(0), after(0) {}
         };
 
-        ThrP::Result::Engine engine; // MoveProof、BruteForce、JavaSafeEff 或 Network，未调用引擎时为 None。
+        ThrP::Result::Engine engine; // MoveProof、BruteForce、JavaSafeEff、Network 或 WinRate，未调用引擎时为 None。
         Grade grade; // 首手 clicks() == 0 且全盘隐藏时直接判 Opening。
         thrp::Scoring::Config scoring; // 仅 BruteForce 使用。
         bool outOfRange; // 暴力未接管且没有适用的后备策略。

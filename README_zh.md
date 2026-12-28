@@ -19,7 +19,10 @@
 | 胜率（任意棋盘） | 远超人类顶尖水平 |
 | 初级效率 | 远超人类顶尖水平 |
 | 中级效率 | 略低于人类顶尖水平 |
-| 高级效率 | 暂未实现 |
+| 中级安全效率 | 略低于人类顶尖水平 |
+| 高级效率 | 略低于人类顶尖水平 |
+| 高级安全效率 | 略高于人类顶尖水平 |
+| 自定义效率 | 视情况而定 |
 
 以下胜率、吞吐量和批量 DOM 加速数据来自 0.17 的测试记录。
 
@@ -40,7 +43,7 @@
 
 - **精确 DOM（最少点击数）**：算法源自 [clmpk/min-clicks](https://github.com/clmpk/min-clicks)，在单盘小幅优化的基础上新增了联合筛选 / 批量 DOM（`JointFilter`，基于共享活跃前沿的决策图）。对于来自同一母图的约 100 万张相容摆法，批量 DOM 可带来两位数倍的计算加速。
 - **单招证优（MoveProof）**：无需搜索即可直接证明全局最优的单开、双击与独立孤岛走法。
-- **神经网络中局策略**：[anchor v2](docs/report/2026-12-28-anchor-v2-w96-slope-model.md) 仅支持标准中级（16×16、40 雷），默认自动调整激进度，也可在 ThrP 设置中手动调节。30 万盘独立终测 **912.95 EXP**，领先 anchor v1 **51.37 ± 11.68**。网页与原生版共用 [network.bin](code/ui/web/network.bin)（3,019,580 字节）。
+- **神经网络中局策略**：[anchor v2](docs/report/2026-12-28-anchor-v2-w96-slope-model.md) 在标准中级由 W32 自动调节 W96，30 万盘独立终测 **912.95 EXP**，领先 anchor v1 **51.37 ± 11.68**。网页与原生版共用 [network.bin](code/ui/web/network.bin)（3,019,580 字节）。
 
 ### ZNT 分布与极罕见雷图采样
 
@@ -66,7 +69,7 @@
 
 ### 效率环境（Efficiency）
 
-- **ThrP 求解器**：串联 `MoveProof` 证优、根筛联合过滤（`JointFilter`）与残局策略搜索，支持指数表（Exponential）、CEFF (TOPAZ)、Goal Eff 三种评分口径（初级与自定义盘面可分别配置接管条件）。选用 `Network` 时，其他规格只做证优和暴力计算。所有规格都可手动选择 `JavaSafeEff`。
+- **ThrP 求解器**：串联 `MoveProof` 证优、根筛联合过滤（`JointFilter`）与残局策略搜索。初级与自定义盘面可分别配置接管条件。初级可选 EXP、CEFF、Target ThrP 和 Zini Match，其余板子统一只留 EXP。选用 Network 时，证优与暴力未接管后，初级提示超出范围，中级自动调节，高级固定 18%，自定义盘固定 14% 且只选必安招，无必安招时交给胜率求解器。所有规格都可手动选择 `JavaSafeEff`。
 - **对局复盘（Reviewer）**：支持粘贴录像码、拖入录像文件，或通过内置书签脚本直接导入 Minesweeper Online（WoM）已结束的标准局回放；逐手给出评级（`Great` / `Best` / `Good` / `Inaccurate` / `Mistake` / `Blunder`）、独立孤岛 ZiNi 损失计算及复盘分享链接。
 - **Eff Board 高效率盘面生成**：按目标 ZNT 门槛筛选盘面，采用八方向启发式初筛，可选精确 DOM 复核。极罕见雷图的多层分裂采样见独立工具 [ZNT_Sampler](code/tools/ZNT_Sampler/README.md)。
 - **ZNT 分布面板**：提供达到下限的 `1 in N` 概率与 95% 置信区间表，以及可缩放的对数色阶热力图（支持 ZNT / CLS 横轴切换与分裂样本叠加）。
@@ -128,7 +131,7 @@ mss-engine/
 
 原生版支持多线程残局暴力接管，启动后会自动开启本地服务并打开浏览器界面。
 
-- **MinGW-w64（C++20）**：Windows 下使用 PowerShell 和安装在 `D:/codeenvset/mingw64` 的 MinGW-w64。双击 `build.bat` 编译并启动。仅编译用 `build.bat --build-only`。从仓库根目录运行 `build-mingw/mss018.exe`，以便读取 `code/ui/web/` 及其中的 16×16 模型。
+- **MinGW-w64（C++20）**：Windows 下使用 PowerShell 和安装在 `D:/codeenvset/mingw64` 的 MinGW-w64。双击 `build.bat` 编译并启动。仅编译用 `build.bat --build-only`。从仓库根目录运行 `build-mingw/mss018.exe`，以便读取 `code/ui/web/` 及其中的共享模型。
   注：`build.bat` 默认使用本机路径 `D:/codeenvset/mingw64/bin/`，在其他机器上构建请按需修改脚本中的编译器与 `mingw32-make.exe` 路径；或手动将 `code/` 下除 `code/tools/`、`code/test/` 和 `code/ui/wasm_entry.cpp` 外的全部 `.cpp` 以 `-std=c++20 -O2 -march=x86-64 -Icode` 编译，并链接 `-ldbghelp -lws2_32 -lshell32 -luser32 -lole32 -lshlwapi`。
 - **Visual Studio**：打开 `vs/mss0.16.sln`（源码增删后可通过 `sync_vs.bat` 同步工程文件）。
 

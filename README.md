@@ -19,7 +19,10 @@ Minesweeper for play, position analysis, board editing and replay review. The lo
 | Winrate (any board) | Far above top human level |
 | Beginner Efficiency | Far above top human level |
 | Intermediate Efficiency | Slightly below top human level |
-| Expert Efficiency | Not implemented yet |
+| Intermediate Safe Efficiency | Slightly below top human level |
+| Expert Efficiency | Slightly below top human level |
+| Expert Safe Efficiency | Slightly above top human level |
+| Custom Efficiency | Depends on board |
 
 The win rates, throughput figures and batch DOM speedups below were measured for v0.17.
 
@@ -40,7 +43,7 @@ The win rates, throughput figures and batch DOM speedups below were measured for
 
 - **Exact DOM (minimum clicks)**: Built on the DP algorithm from [clmpk/min-clicks](https://github.com/clmpk/min-clicks) with single-board optimizations, plus a Joint Filter (batch DOM) engine using a shared active-frontier decision diagram. On ~1M compatible layouts sharing the same parent board, batch DOM achieves a double-digit (tens of times) speedup.
 - **MoveProof**: Proves globally optimal single opens, chords, and isolated-island plays directly without exhaustive search.
-- **Neural network midgame**: [anchor v2](docs/report/2026-12-28-anchor-v2-w96-slope-model.md) supports standard Intermediate (16×16, 40 mines) only. It adjusts aggressiveness automatically. You can also set it manually under Settings → ThrP Solver. It scored **912.95 EXP** on 300,000 independent boards, **+51.37 ± 11.68** over anchor v1. Both builds share [network.bin](code/ui/web/network.bin) (3,019,580 bytes).
+- **Neural network midgame**: [anchor v2](docs/report/2026-12-28-anchor-v2-w96-slope-model.md) uses W32 to adjust W96 automatically on standard Intermediate boards, scoring **912.95 EXP** on 300,000 independent boards (**+51.37 ± 11.68** over anchor v1). Both builds share [network.bin](code/ui/web/network.bin) (3,019,580 bytes).
 
 ### ZNT Distribution & Rare Board Sampling
 
@@ -66,7 +69,7 @@ The UI supports English, Simplified Chinese (汉语), and Vietnamese (Tiếng Vi
 
 ### Efficiency
 
-- **ThrP Solver**: Combines `MoveProof`, exact root filtering (`JointFilter`), and strategy search with Exponential, CEFF (TOPAZ), and Goal Eff scoring tables (separate takeover settings for Beginner and custom boards). With `Network` selected, other boards use only `MoveProof` and brute force. You can select `JavaSafeEff` on any board.
+- **ThrP Solver**: Combines `MoveProof`, exact root filtering (`JointFilter`), and strategy search. Beginner and custom boards have separate takeover settings. Beginner offers EXP, CEFF, Target ThrP and Zini Match; all other boards use EXP. After proofs and brute force, Network reports out of range on Beginner, adapts automatically on Intermediate, uses a fixed 18% setting on Expert, and ranks only guaranteed safe moves at 14% on custom boards, switching to WinRate when none exist. You can select `JavaSafeEff` on any board.
 - **Game Reviewer**: Import replay codes/files or pull finished standard games directly from Minesweeper Online (WoM) via the built-in bookmarklet. Grades each move (`Great`, `Best`, `Good`, `Inaccurate`, `Mistake`, `Blunder`), computes isolated-island ZiNi losses, and generates shareable review links.
 - **Eff Board generator**: Screen boards at a target ZNT using eight scan orders and optional exact DOM verification. The standalone [ZNT_Sampler](code/tools/ZNT_Sampler/README.md) uses multi-level splitting to study rare boards.
 - **ZNT Distribution Viewer**: Interactive frequency table (1-in-N odds & 95% CI) and zoomable log-scale heatmap (ZNT / CLS axes, with optional split-sample overlay).
@@ -128,7 +131,7 @@ mss-engine/
 
 The native build enables multi-threaded endgame bruteforce and starts a local HTTP server that opens the UI in your browser.
 
-- **MinGW-w64 (C++20)**: On Windows, run `build.bat` with PowerShell and MinGW-w64 installed under `D:/codeenvset/mingw64`. Use `build.bat --build-only` to compile without launching. Run `build-mingw/mss018.exe` from the repository root so it can serve `code/ui/web/` and load its 16×16 model.
+- **MinGW-w64 (C++20)**: On Windows, run `build.bat` with PowerShell and MinGW-w64 installed under `D:/codeenvset/mingw64`. Use `build.bat --build-only` to compile without launching. Run `build-mingw/mss018.exe` from the repository root so it can serve `code/ui/web/` and load the shared network weights.
   *Note:* `build.bat` defaults to the local toolchain path `D:/codeenvset/mingw64/bin/`. Update `$compiler` and the `mingw32-make.exe` path in `build.bat` to match your environment, or compile all `code/**/*.cpp` excluding `code/tools/`, `code/test/` and `code/ui/wasm_entry.cpp` with `-std=c++20 -O2 -march=x86-64 -Icode` and link `-ldbghelp -lws2_32 -lshell32 -luser32 -lole32 -lshlwapi`.
 - **Visual Studio**: Open `vs/mss0.16.sln` (kept in sync via `sync_vs.bat`).
 

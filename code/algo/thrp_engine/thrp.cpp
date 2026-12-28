@@ -10,7 +10,7 @@ struct ThrP::Workspace {
     thrp::BruteForce::Result exact;
     thrp::Network::Decision decision;
     vector<float> scores;
-    vector<int> empty;
+    vector<int> empty, guesses;
     DynamicBitset targets;
 };
 
@@ -32,6 +32,8 @@ bool ThrP::Result::recommendation(thrp::Move &move) const {
         move = bruteForce->moves[bruteForce->recommended].move;
     else if (engine == Engine::JavaSafeEff)
         move = javaSafeEff->move;
+    else if (engine == Engine::WinRate)
+        move = winRate;
     else if (engine == Engine::Network && network->recommended >= 0)
         move = network->moves[network->recommended].move;
     else
@@ -164,7 +166,20 @@ bool ThrP::dispatch(Position::State &position, Position::Pool &positions, const 
     }
     thrp::Move unique;
     const int surviving = network.prepare(position, positions, probability, *config.network, unique, decision);
-    if (!surviving) return false;
+    if (!surviving) {
+        if (!decision.safeOnly()) return false;
+        vector<int> &guesses = workspace.guesses;
+        WinRate().recommend(position, positions, config.winRate, guesses);
+        if (!guesses.size || (requested.size && !targets.test(guesses[0]))) return false;
+        const thrp::Move guess(thrp::Move::Kind::Open, guesses[0], 0, 0);
+        if (move) {
+            *move = guess;
+            return true;
+        }
+        result->engine = Engine::WinRate;
+        result->winRate = guess;
+        return false;
+    }
     if (surviving == 1) {
         if (requested.size && !targets.test(unique.cell)) return false;
         return publish({Proof::Result::Kind::UniqueCandidate, unique});

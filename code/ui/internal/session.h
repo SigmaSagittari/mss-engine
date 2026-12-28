@@ -25,7 +25,7 @@ struct Session {
     // detail 为胜率格号或效率招法下标，-1 省略胜率明细或取效率推荐招。终态始终完整。
     std::string progress(int task, int detail) const;
 
-    // 原生文件与 Worker 只加载中级二进制权重包，校验通过后替换。
+    // 原生文件与 Worker 共用二进制权重包，校验通过后替换。
     bool loadModel(span<const unsigned char> bytes);
 
     // 长任务可传正整数 task。task/stop 与 task/progress 由原生传输层直接处理。
@@ -80,15 +80,15 @@ struct Session {
     //   WinConfig = {exact?:{layoutLimit,threads,rootMode,cacheMemoryLimit},
     //     anytime?:{rootWidth,secondWidth,deeperWidth,templatePrefix,risk?:{coarsePrefix,eventLimit},recommendationBudget?}}。
     //   ThrConfig = {exact?:{scoring:ThrP|Eff|Ceff|ZiniMatch,minThrP:Ratio,jointLimit,jointMemoryBytes,queryLimit},
-    //     fallback:None|JavaSafeEff|Network|PreferNetwork,network?:{auto,lambda},winRate?:WinConfig}，JavaSafeEff 使用 winRate。
-    //   Network（旧名 PreferNetwork）仅在标准中级且有权重时启用，其余按 None 处理。
+    //     fallback:None|JavaSafeEff|Network|PreferNetwork,winRate?:WinConfig}。
+    //   Network（旧名 PreferNetwork）初级按 None 处理，中级自动调节，高级固定低斜率。
     //   两种搜索输出均含 {engine,searching,moves,recommended}，recommended 为 moves 下标数组，无推荐为 []。
     //   WinResult.engine = None|Safe|LowRisk|Anytime|BruteForce，moves 每项含 cell；LowRisk 附 safety，
     //   BruteForce 附 wins 和顶层 layouts,nodes；Anytime 附 value,depth,outcomes:[{digit,value}],
     //   history:[{depth,value}] 和顶层 completion,reason,nodes,completedDepth。
-    //   network.lambda 为手动斜率，范围 [0.15,1.20]。自动模式由模型估计。
+    //   自定义盘的网络只选必安招，无必安招时使用 winRate。
     //   ThrResult 和效率复盘帧仅在用到条件网时附带实际 lambda。暴力未接管且无后备时附 outOfRange:true。
-    //   ThrResult.engine = None|MoveProof|BruteForce|JavaSafeEff|Network，moves 每项含 move:Move。
+    //   ThrResult.engine = None|MoveProof|BruteForce|JavaSafeEff|Network|WinRate，moves 每项含 move:Move。
     //   MoveProof 返回顶层 kind，JavaSafeEff 返回顶层 source，Network 每招附 score,safe。
     //   BruteForce 顶层含 scoring,minThrPPercent,completion,totalLayouts,eligibleLayouts,queries,rootDomCalls，每招附
     //   score,completed,won,reachedUpperBound,distribution:[{ratio:Ratio,won,discarded,unsearched}]，

@@ -16,7 +16,7 @@ struct Network {
         Config(int rows, int cols, float manualLambda = 0) : rows(rows), cols(cols), manualLambda(manualLambda) {}
     };
 
-    // 仅标准中级盘面可交给网络，包括外部推理。
+    // 标准初级只走证优和暴力。
     bool supports(int rows, int cols, int mines) const;
 
     struct Model {
@@ -56,6 +56,9 @@ struct Network {
         Decision() : rows(0), cols(0), mines(40), manualLambda(0) {}
         Decision(const Decision &) = delete;
         Decision &operator=(const Decision &) = delete;
+        bool intermediate() const { return rows == 16 && cols == 16 && mines == 40; }
+        bool expert() const { return rows == 16 && cols == 30 && mines == 99; }
+        bool safeOnly() const { return !intermediate() && !expert(); }
         void swap(Decision &other);
     };
 
@@ -73,7 +76,7 @@ struct Network {
         Result() : recommended(-1), lambda(0) {}
     };
 
-    // 仅处理标准中级。先清空 decision，返回通过精确存活校验的招数。
+    // 自定义盘只保留必安招。先清空 decision，返回通过精确存活校验的招数。
     // 只有一招时只写 unique，至少两招时按 decision.moves.size 推理。
     int prepare(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
                 const Config &config, Move &unique, Decision &decision);
