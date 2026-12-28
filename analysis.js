@@ -1,11 +1,11 @@
-import {byId, updateText} from "./view.js?t=1798423853";
-import {tr, formatCount} from "./i18n.js?t=1798423853";
-import {request,interrupt,interruptible} from "./api.js?t=1798423853";
-import {riskSettings, winConfig, thrConfig} from "./config.js?t=1798423853";
-import {isEfficiency, displayAggressiveness} from "./settings.js?t=1798423853";
-import {cellButton, hoveredCell, drawViewport} from "./board.js?t=1798423853";
-import {activeMove, candidates, filterAt, resetSelection} from "./candidates.js?t=1798423853";
-import {renderDetail} from "./results.js?t=1798423853";
+import {byId, updateText} from "./view.js?t=1798432237";
+import {tr, formatCount} from "./i18n.js?t=1798432237";
+import {request,interrupt,interruptible} from "./api.js?t=1798432237";
+import {riskSettings, winConfig, thrConfig} from "./config.js?t=1798432237";
+import {isEfficiency} from "./settings.js?t=1798432237";
+import {cellButton, hoveredCell, drawViewport} from "./board.js?t=1798432237";
+import {activeMove, candidates, filterAt, resetSelection} from "./candidates.js?t=1798432237";
+import {renderDetail} from "./results.js?t=1798432237";
 
 const button = byId("analysis-button");
 const clicksUsed = byId("opens");
@@ -39,7 +39,6 @@ export function initAnalysis(host) {
         const tasks = searches[host.mode];
         const current = tasks[type()];
         const result = current?.result;
-        displayAggressiveness(result?.lambda);
         const check = state?.probability?.checkError;
         const editing = host.mode === "analysis";
         const active = editing || host.mode === "play" && !board?.finished;

@@ -1,5 +1,6 @@
-import {byId, setLocalizedText} from "./view.js?t=1798423853";
-import {applyLanguage} from "./i18n.js?t=1798423853";
+import {isBeginner} from "./config.js?t=1798432237";
+import {byId, setLocalizedText} from "./view.js?t=1798432237";
+import {applyLanguage} from "./i18n.js?t=1798432237";
 
 const environment = byId("environment");
 const settingsDialog = byId("settings-dialog");
@@ -27,31 +28,24 @@ settingsDialog.addEventListener("click", event => {
 });
 
 const thrpStrategy = byId("thrp-strategy");
-const aggressionSlider = byId("thrp-aggression-slider");
-const aggression = byId("thrp-aggression");
-const aggressionValue = byId("thrp-aggression-value");
-const automatic = byId("thrp-auto");
-let manual;
+const score = byId("thrp-score-table");
+let scoreKey;
 
-export function networkConfig() {
-    const lambda = Math.min(1.20, Math.max(0.15, -Math.log(1 - manual / 100)));
-    return {auto:automatic.checked, lambda};
-}
-
-export function displayAggressiveness(lambda) {
-    if (!aggression.disabled) return;
-    aggressionValue.value = !automatic.disabled && Number.isFinite(lambda) && lambda > 0
-        ? Math.min(70, Math.max(14, Math.round((1 - Math.exp(-lambda)) * 100))) : "";
-}
-
-function updateAggressionMode() {
-    aggressionSlider.hidden = aggression.disabled = aggressionValue.disabled = automatic.checked || automatic.disabled;
-    if (aggression.disabled) return displayAggressiveness();
-    aggressionValue.value = aggression.value = manual;
+export function syncScoring(board) {
+    const beginner = board && isBeginner(board);
+    const key = storagePrefix + score.id + (beginner ? ".beginner" : ".exp");
+    if (key === scoreKey) return;
+    scoreKey = key;
+    const saved = localStorage.getItem(key) ?? localStorage.getItem(storagePrefix + score.id);
+    score.value = "Eff";
+    for (const option of score.options) {
+        option.disabled = option.hidden = !(beginner || option.value === "Eff");
+        if (!option.disabled && option.value === saved) score.value = saved;
+    }
 }
 
 function updateThrPStrategy() {
-    byId("thrp-aggression-row").hidden = byId("thrp-nn-hint").hidden = thrpStrategy.value !== "nn";
+    byId("thrp-nn-hint").hidden = thrpStrategy.value !== "nn";
 }
 function updatePolicySettings() {
     byId("brute-settings").hidden = !bruteEnabled.checked;
@@ -94,28 +88,6 @@ function updateSettings() {
 }
 
 export function initSettings(info, refresh) {
-    automatic.disabled = !info.conditional;
-    const aggressionKey = storagePrefix + "thrp-aggression-percent";
-    const saved = Number(localStorage.getItem(aggressionKey));
-    manual = Number.isInteger(saved) && saved >= aggression.min && saved <= aggression.max
-        ? saved : Number(aggression.defaultValue);
-    aggression.addEventListener("input", () => {
-        if (!aggression.disabled) aggressionValue.value = aggression.value;
-    });
-    function changeAggression({target}) {
-        if (target.disabled) return;
-        if (target.value === "" || !target.checkValidity()) {
-            target.value = manual;
-            return;
-        }
-        manual = target.valueAsNumber;
-        aggressionValue.value = aggression.value = manual;
-        localStorage.setItem(aggressionKey, manual);
-        refresh("solver");
-    }
-    aggression.addEventListener("change", changeAggression);
-    aggressionValue.addEventListener("change", changeAggression);
-    const score = byId("thrp-score-table");
     const hint = byId("thrp-score-description");
     const ceffHelp = byId("thrp-ceff-help");
     const beginner = byId("thrp-min-percent");
@@ -138,7 +110,11 @@ export function initSettings(info, refresh) {
         settingsDialog.showModal();
     });
     target.addEventListener("input", updateScoreHint);
-    score.addEventListener("change", updateScoreHint);
+    score.addEventListener("change", () => {
+        localStorage.setItem(scoreKey, score.value);
+        updateScoreHint();
+        refresh("solver");
+    });
     byId("build-time").textContent = info.buildTime;
     templatePrefix.max = info.templateCount;
     templatePrefix.value = Math.min(100, info.templateCount);
@@ -148,7 +124,7 @@ export function initSettings(info, refresh) {
     endgameMultithread.checked = info.maxThreads > 1;
     endgameMultithread.closest("label").hidden = info.maxThreads === 1;
     for (const input of settingsDialog.querySelectorAll("input:not([type=radio]), select")) {
-        if (input === aggression || input === aggressionValue) continue;
+        if (input === score) continue;
         const separate = input.closest("#settings-winrate");
         const key = () => storagePrefix + (separate ? environment.value + "." : "") + input.id;
         const property = input.type === "checkbox" ? "checked" : "value";
@@ -162,13 +138,11 @@ export function initSettings(info, refresh) {
                 if (input === target) updateScoreHint();
                 return;
             }
-            if (input === automatic) updateAggressionMode();
             localStorage.setItem(key(), input[property]);
             updateSettings();
             refresh(separate || input.closest("#settings-thrp") ? "solver" : input.id);
         });
     }
-    updateAggressionMode();
     environment.onchange = () => {
         selectEnvironment(environment.value);
         refresh("environment");

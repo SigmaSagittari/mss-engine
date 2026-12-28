@@ -1,5 +1,4 @@
-import {byId} from "./view.js?t=1798423853";
-import {networkConfig} from "./settings.js?t=1798423853";
+import {byId} from "./view.js?t=1798432237";
 const value = id => byId(id).valueAsNumber;
 
 export function riskSettings() {
@@ -38,7 +37,6 @@ export function thrConfig(board) {
         jointMemoryBytes:value(prefix+"root-memory-limit") * 1048576,
         queryLimit:value(prefix+"dom-limit")
     };
-    if (byId("thrp-strategy").value === "nn")
-        return {exact, fallback:"Network", network:networkConfig()};
-    return {exact, fallback:"JavaSafeEff", winRate:winConfig()};
+    const fallback = byId("thrp-strategy").value === "nn" ? "Network" : "JavaSafeEff";
+    return {exact, fallback, winRate:winConfig()};
 }

@@ -1,15 +1,15 @@
-import {request} from "./api.js?t=1798423853";
-import {byId, textElement, updateText} from "./view.js?t=1798423853";
-import {tr, formatCount} from "./i18n.js?t=1798423853";
-import {displayBoard} from "./board.js?t=1798423853";
-import {initSettings, isEfficiency, displayAggressiveness} from "./settings.js?t=1798423853";
-import {initNewGame} from "./new_game.js?t=1798423853";
-import {initEditor} from "./editor.js?t=1798423853";
+import {request} from "./api.js?t=1798432237";
+import {byId, textElement, updateText} from "./view.js?t=1798432237";
+import {tr, formatCount} from "./i18n.js?t=1798432237";
+import {displayBoard} from "./board.js?t=1798432237";
+import {initSettings, isEfficiency, syncScoring} from "./settings.js?t=1798432237";
+import {initNewGame} from "./new_game.js?t=1798432237";
+import {initEditor} from "./editor.js?t=1798432237";
 
-import {initAnalysis} from "./analysis.js?t=1798423853";
-import {initReviewer} from "./reviewer.js?t=1798423853";
-import {initData} from "./data.js?t=1798423853";
-import {initTrack} from "./track.js?t=1798423853";
+import {initAnalysis} from "./analysis.js?t=1798432237";
+import {initReviewer} from "./reviewer.js?t=1798432237";
+import {initData} from "./data.js?t=1798432237";
+import {initTrack} from "./track.js?t=1798432237";
 
 const probability = byId("probability-display");
 const track = initTrack(seek);
@@ -64,6 +64,7 @@ initData(host,importState);
 function render() {
     const playing = mode === "play", editing = mode === "editor";
     const state = host.current();
+    syncScoring(state);
     const reviewing = mode === "review";
     const analyzing = mode === "analysis";
     document.querySelector("main").hidden = reviewing && !state;
@@ -129,7 +130,6 @@ function render() {
     else {
         for (const id of ["analysis-summary","analysis-message","thrp-result","candidate-list","cell-detail"]) byId(id).hidden = true;
         if (reviewing && state) review.draw();
-        else displayAggressiveness();
     }
 }
 

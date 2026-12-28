@@ -1,7 +1,7 @@
-import {byId, textElement, updateText} from "./view.js?t=1798423853";
-import {tr} from "./i18n.js?t=1798423853";
-import {cellCoordinate, neighbors, drawViewport} from "./board.js?t=1798423853";
-import {formatPercent, formatWeightedScore, isProbabilityScore, distribution} from "./results.js?t=1798423853";
+import {byId, textElement, updateText} from "./view.js?t=1798432237";
+import {tr} from "./i18n.js?t=1798432237";
+import {cellCoordinate, neighbors, drawViewport} from "./board.js?t=1798432237";
+import {formatPercent, formatWeightedScore, isProbabilityScore, distribution} from "./results.js?t=1798432237";
 
 const rows = byId("candidate-rows");
 let chosen, hovered, filter, entries = [], board, result, win;
