@@ -1,5 +1,5 @@
-import {byId, setLocalizedText} from "./view.js?t=1798354429";
-import {applyLanguage} from "./i18n.js?t=1798354429";
+import {byId, setLocalizedText} from "./view.js?t=1798423853";
+import {applyLanguage} from "./i18n.js?t=1798423853";
 
 const environment = byId("environment");
 const settingsDialog = byId("settings-dialog");
@@ -27,8 +27,31 @@ settingsDialog.addEventListener("click", event => {
 });
 
 const thrpStrategy = byId("thrp-strategy");
+const aggressionSlider = byId("thrp-aggression-slider");
+const aggression = byId("thrp-aggression");
+const aggressionValue = byId("thrp-aggression-value");
+const automatic = byId("thrp-auto");
+let manual;
+
+export function networkConfig() {
+    const lambda = Math.min(1.20, Math.max(0.15, -Math.log(1 - manual / 100)));
+    return {auto:automatic.checked, lambda};
+}
+
+export function displayAggressiveness(lambda) {
+    if (!aggression.disabled) return;
+    aggressionValue.value = !automatic.disabled && Number.isFinite(lambda) && lambda > 0
+        ? Math.min(70, Math.max(14, Math.round((1 - Math.exp(-lambda)) * 100))) : "";
+}
+
+function updateAggressionMode() {
+    aggressionSlider.hidden = aggression.disabled = aggressionValue.disabled = automatic.checked || automatic.disabled;
+    if (aggression.disabled) return displayAggressiveness();
+    aggressionValue.value = aggression.value = manual;
+}
+
 function updateThrPStrategy() {
-    byId("thrp-nn-hint").hidden = thrpStrategy.value !== "nn";
+    byId("thrp-aggression-row").hidden = byId("thrp-nn-hint").hidden = thrpStrategy.value !== "nn";
 }
 function updatePolicySettings() {
     byId("brute-settings").hidden = !bruteEnabled.checked;
@@ -71,6 +94,27 @@ function updateSettings() {
 }
 
 export function initSettings(info, refresh) {
+    automatic.disabled = !info.conditional;
+    const aggressionKey = storagePrefix + "thrp-aggression-percent";
+    const saved = Number(localStorage.getItem(aggressionKey));
+    manual = Number.isInteger(saved) && saved >= aggression.min && saved <= aggression.max
+        ? saved : Number(aggression.defaultValue);
+    aggression.addEventListener("input", () => {
+        if (!aggression.disabled) aggressionValue.value = aggression.value;
+    });
+    function changeAggression({target}) {
+        if (target.disabled) return;
+        if (target.value === "" || !target.checkValidity()) {
+            target.value = manual;
+            return;
+        }
+        manual = target.valueAsNumber;
+        aggressionValue.value = aggression.value = manual;
+        localStorage.setItem(aggressionKey, manual);
+        refresh("solver");
+    }
+    aggression.addEventListener("change", changeAggression);
+    aggressionValue.addEventListener("change", changeAggression);
     const score = byId("thrp-score-table");
     const hint = byId("thrp-score-description");
     const ceffHelp = byId("thrp-ceff-help");
@@ -104,6 +148,7 @@ export function initSettings(info, refresh) {
     endgameMultithread.checked = info.maxThreads > 1;
     endgameMultithread.closest("label").hidden = info.maxThreads === 1;
     for (const input of settingsDialog.querySelectorAll("input:not([type=radio]), select")) {
+        if (input === aggression || input === aggressionValue) continue;
         const separate = input.closest("#settings-winrate");
         const key = () => storagePrefix + (separate ? environment.value + "." : "") + input.id;
         const property = input.type === "checkbox" ? "checked" : "value";
@@ -117,11 +162,13 @@ export function initSettings(info, refresh) {
                 if (input === target) updateScoreHint();
                 return;
             }
+            if (input === automatic) updateAggressionMode();
             localStorage.setItem(key(), input[property]);
             updateSettings();
             refresh(separate || input.closest("#settings-thrp") ? "solver" : input.id);
         });
     }
+    updateAggressionMode();
     environment.onchange = () => {
         selectEnvironment(environment.value);
         refresh("environment");

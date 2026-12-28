@@ -1,12 +1,12 @@
-import {byId,textElement} from "./view.js?t=1798354429";
-import {request,interrupt} from "./api.js?t=1798354429";
-import {tr} from "./i18n.js?t=1798354429";
-import {isBeginner,thrConfig,winConfig} from "./config.js?t=1798354429";
-import {isProbabilityScore} from "./results.js?t=1798354429";
-import {isEfficiency} from "./settings.js?t=1798354429";
-import {candidates,moveLabel,resetSelection} from "./candidates.js?t=1798354429";
-import {bookmark,parseReplay} from "./replay_import.js?t=1798354429";
-import {follow} from "./track.js?t=1798354429";
+import {byId,textElement} from "./view.js?t=1798423853";
+import {request,interrupt} from "./api.js?t=1798423853";
+import {tr} from "./i18n.js?t=1798423853";
+import {isBeginner,thrConfig,winConfig} from "./config.js?t=1798423853";
+import {isProbabilityScore} from "./results.js?t=1798423853";
+import {isEfficiency, displayAggressiveness} from "./settings.js?t=1798423853";
+import {candidates,moveLabel,resetSelection} from "./candidates.js?t=1798423853";
+import {bookmark,parseReplay} from "./replay_import.js?t=1798423853";
+import {follow} from "./track.js?t=1798423853";
 
 const get = name => byId("review-"+name);
 const colors = {Great:"#5c8bb0",Best:"#81b64c",Good:"#96af8b",Inaccurate:"#f7c631",
@@ -17,7 +17,6 @@ export function initReviewer(host) {
     bookmark();
     let epoch = 0, view = 0, index = 0, target = 0, frame, game, fragment, timer;
     let ratings = [], counts = {}, dirty, running, paused;
-    const unsupported = () => isEfficiency() && !game.efficiencySupported;
     const safe = item => item?.hasSafe && item.playedSafe;
     const first = i => ratings[i]?.start ?? i;
     const after = i => ratings[first(i)]?.end ?? i+1;
@@ -39,10 +38,6 @@ export function initReviewer(host) {
         get("error").hidden = true;
     }
     function legend() {
-        if (unsupported()) {
-            get("legend").replaceChildren();
-            return;
-        }
         const items = [];
         for (const [grade,color] of Object.entries(colors)) {
             if (!counts[grade] && ["Opening","Unknown","Pending"].includes(grade)) continue;
@@ -66,14 +61,16 @@ export function initReviewer(host) {
     function draw() {
         if (!frame) return;
         const item = ratings[index];
-        const grade = item?.grade ?? (unsupported() ? "Unknown" : "Pending");
+        displayAggressiveness(dirty ? undefined : item?.lambda);
+        const grade = item?.grade ?? "Pending";
         const label = get("title");
         label.textContent = index === game.length ? tr("gameOver") : title(grade);
         label.style.setProperty("--grade",colors[grade]);
         get("action").textContent = frame.move ? moveLabel(frame.move,frame) : "";
-        const lines = unsupported() ? [tr("reviewUnsupported")] : [];
+        const lines = [];
         if (item) {
-            lines.push(item.engine);
+            if (item.outOfRange) lines.push(tr("thrpOutOfRange"));
+            else if (item.engine !== "None") lines.push(item.engine);
             if (item.proved) lines.push(tr("reviewProved"));
             if (item.loss != null) lines.push(tr("loss")+" "+(item.loss === "∞" ? item.loss : item.hasSafe != null || isProbabilityScore(item.scoring) ?
                 (item.loss*100).toFixed(3)+"%" : Number(item.loss.toPrecision(5))));
@@ -137,7 +134,7 @@ export function initReviewer(host) {
     }
     function resume() {
         paused = false;
-        if (unsupported() || running === epoch) return;
+        if (running === epoch) return;
         const id = running = epoch;
         score(id).catch(error=>{ if (id===epoch) host.fail(error); }).finally(()=>{
             if (running === id) running = null;
@@ -163,7 +160,7 @@ export function initReviewer(host) {
             const bar = document.createElement("button");
             bar.onclick = () => { stop(); go(i).catch(host.fail); };
             track.append(bar);
-            gradeBar(i,unsupported() ? "Unknown" : "Pending");
+            gradeBar(i,"Pending");
         }
         await go(current);
         if (id === epoch) resume();

@@ -1,4 +1,4 @@
-import {byId} from "./view.js?t=1798354429";
+import {byId} from "./view.js?t=1798423853";
 async function encode(record) {
     const bytes = new Blob([JSON.stringify(record)]).stream().pipeThrough(new CompressionStream("deflate"));
     const data = new Uint8Array(await new Response(bytes).arrayBuffer());
