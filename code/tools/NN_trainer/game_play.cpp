@@ -2,7 +2,7 @@
 
 #include "algo/thrp_engine/bruteforce/bruteforce.h"
 #include "algo/thrp_engine/dom/dom_solver.h"
-#include "algo/thrp_engine/board_gen/eff_board_gen.h"
+#include "algo/thrp_engine/board_gen/astras_zini.h"
 #include "algo/thrp_engine/base/three_bv.h"
 #include "algo/thrp_engine/move_proof/move_proof.h"
 #include "core/assert.h"
@@ -81,10 +81,9 @@ GamePlay::Opening GamePlay::open(Match &match, OpeningMode mode) {
         Random generation(seed.lo, seed.hi);
         Minefield().generate(layout, 40, generation);
         if (layout[0][0]) continue;
-        const thrp::EffBoardGen::Estimate estimate = thrp::EffBoardGen().estimate(layout, {160, 100});
+        const thrp::Astras_zini::Result estimate = thrp::Astras_zini().solve(layout, {160, 100}, 0, true);
         const int bv = estimate.threeBV;
-        const int budget = (100 * bv - 1) / 160;
-        if (estimate.clicks > budget && thrp::Dom().minimum(layout, budget) < 0) continue;
+        if (estimate.clicks > estimate.budget && thrp::Dom().minimum(layout, estimate.budget) < 0) continue;
         match.state_->begin(layout, unopened, mode, seed);
         return {seed, bv};
     }

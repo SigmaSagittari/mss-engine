@@ -3,7 +3,7 @@
 #include "compatible_layouts.h"
 #include "game_play.h"
 #include "algo/thrp_engine/dom/dom_solver.h"
-#include "algo/thrp_engine/board_gen/eff_board_gen.h"
+#include "algo/thrp_engine/board_gen/astras_zini.h"
 #include "algo/thrp_engine/base/three_bv.h"
 #include "core/assert.h"
 #include "core/compiler.h"
@@ -141,9 +141,9 @@ struct Sampler::Run {
 
       private:
         int highPotentialBv(const Grid<char> &layout) {
-            const thrp::EffBoardGen::Estimate estimate = thrp::EffBoardGen().estimate(layout, {160, 100});
-            const int budget = (100 * estimate.threeBV - 1) / 160;
-            return estimate.clicks <= budget || thrp::Dom().minimum(layout, budget) >= 0 ? estimate.threeBV : 0;
+            const thrp::Astras_zini::Result estimate = thrp::Astras_zini().solve(layout, {160, 100}, 0, true);
+            if (estimate.clicks > estimate.budget && thrp::Dom().minimum(layout, estimate.budget) < 0) return 0;
+            return estimate.threeBV;
         }
     };
 

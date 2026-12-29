@@ -19,7 +19,7 @@ MSS_NOINLINE ThreeBV::Workspace &ThreeBV::getWorkspace() {
     return workspace;
 }
 
-int ThreeBV::count(const Grid<char> &mines, const probability::ObservedBoard::Result *board) {
+int ThreeBV::count(const Grid<char> &mines, const probability::ObservedBoard::Result *board, vector<int> *largest) {
     const int rows = mines.rows(), cols = mines.cols();
     using Cell = Workspace::Cell;
     Workspace &workspace = getWorkspace();
@@ -51,19 +51,26 @@ int ThreeBV::count(const Grid<char> &mines, const probability::ObservedBoard::Re
                 cells[y][x] = Cell::Covered;
             });
         }
+        if (largest && zeros.size > largest->size) *largest = zeros;
         if (complete) ++count;
     }
+    if (largest) return 0;
     // 未完成的零区也覆盖其边界数字。剩下的数字才各计一个 3BV。
     for (int cell = 0; cell < rows * cols; ++cell)
         if (cells[0][cell] == Cell::Number && revealed(cell)) ++count;
     return count;
 }
 
-int ThreeBV::threeBV(const Grid<char> &mines) { return count(mines, nullptr); }
+int ThreeBV::threeBV(const Grid<char> &mines) { return count(mines, nullptr, nullptr); }
+
+void ThreeBV::largestOpening(const Grid<char> &mines, vector<int> &opening) {
+    opening.clear();
+    count(mines, nullptr, &opening);
+}
 
 int ThreeBV::solvedThreeBV(const Grid<char> &mines, const probability::ObservedBoard::Result &board) {
     assert_(mines.rows() == board.cells.rows() && mines.cols() == board.cells.cols(), "雷图与观测尺寸不同");
-    return count(mines, &board);
+    return count(mines, &board, nullptr);
 }
 
 } // 命名空间 mss::thrp

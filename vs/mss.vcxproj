@@ -13,7 +13,7 @@
   <PropertyGroup Label="Globals">
     <ProjectGuid>{A1600000-0000-4000-8000-000000000001}</ProjectGuid>
     <Keyword>Win32Proj</Keyword>
-    <RootNamespace>mss016</RootNamespace>
+    <RootNamespace>mss</RootNamespace>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
@@ -31,14 +31,14 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <ImportGroup Label="ExtensionSettings" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
-    <OutDir>$(ProjectDir)..\build-vs016\Debug\</OutDir>
-    <IntDir>$(ProjectDir)..\build-vs016\obj\Debug\</IntDir>
-    <TargetName>mss016</TargetName>
+    <OutDir>$(ProjectDir)..\build-vs\Debug\</OutDir>
+    <IntDir>$(ProjectDir)..\build-vs\obj\Debug\</IntDir>
+    <TargetName>mss</TargetName>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
-    <OutDir>$(ProjectDir)..\build-vs016\Release\</OutDir>
-    <IntDir>$(ProjectDir)..\build-vs016\obj\Release\</IntDir>
-    <TargetName>mss016</TargetName>
+    <OutDir>$(ProjectDir)..\build-vs\Release\</OutDir>
+    <IntDir>$(ProjectDir)..\build-vs\obj\Release\</IntDir>
+    <TargetName>mss</TargetName>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>
@@ -95,10 +95,9 @@
     <ClCompile Include="..\code\algo\thrp_engine\base\scoring.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\base\three_bv.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\base\topology.cpp" />
+    <ClCompile Include="..\code\algo\thrp_engine\board_gen\astras_zini.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\board_gen\beginner.cpp" />
-    <ClCompile Include="..\code\algo\thrp_engine\board_gen\board_estimate.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\board_gen\eff_board_gen.cpp" />
-    <ClCompile Include="..\code\algo\thrp_engine\board_gen\eff_board_parallel.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\board_gen\expert.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\board_gen\intermediate.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\bruteforce\bruteforce.cpp" />
@@ -133,6 +132,7 @@
     <ClCompile Include="..\code\ui\internal\review.cpp" />
     <ClCompile Include="..\code\ui\internal\session.cpp" />
     <ClCompile Include="..\code\ui\ui.cpp" />
+    <ClCompile Include="..\code\ui\wasm_entry.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\code\algo\probability_engine\basic\basic.h" />
@@ -151,10 +151,10 @@
     <ClInclude Include="..\code\algo\thrp_engine\base\scoring.h" />
     <ClInclude Include="..\code\algo\thrp_engine\base\three_bv.h" />
     <ClInclude Include="..\code\algo\thrp_engine\base\topology.h" />
+    <ClInclude Include="..\code\algo\thrp_engine\board_gen\astras_zini.h" />
     <ClInclude Include="..\code\algo\thrp_engine\board_gen\beginner.h" />
     <ClInclude Include="..\code\algo\thrp_engine\board_gen\board_bits.h" />
     <ClInclude Include="..\code\algo\thrp_engine\board_gen\board_draw.h" />
-    <ClInclude Include="..\code\algo\thrp_engine\board_gen\board_estimate.h" />
     <ClInclude Include="..\code\algo\thrp_engine\board_gen\eff_board_gen.h" />
     <ClInclude Include="..\code\algo\thrp_engine\board_gen\eff_board_type.h" />
     <ClInclude Include="..\code\algo\thrp_engine\board_gen\eff_board_weights.h" />
@@ -162,10 +162,10 @@
     <ClInclude Include="..\code\algo\thrp_engine\board_gen\intermediate.h" />
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\bruteforce.h" />
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\plan_table.h" />
-    <ClInclude Include="..\code\algo\thrp_engine\dom\dom_solver.h" />
-    <ClInclude Include="..\code\algo\thrp_engine\dom\frontier_rule.h" />
     <ClInclude Include="..\code\algo\thrp_engine\dom\bv_counter.h" />
+    <ClInclude Include="..\code\algo\thrp_engine\dom\dom_solver.h" />
     <ClInclude Include="..\code\algo\thrp_engine\dom\endgame_filter.h" />
+    <ClInclude Include="..\code\algo\thrp_engine\dom\frontier_rule.h" />
     <ClInclude Include="..\code\algo\thrp_engine\move_proof\move_proof.h" />
     <ClInclude Include="..\code\algo\thrp_engine\strategy\java_safe_eff\java_safe_eff.h" />
     <ClInclude Include="..\code\algo\thrp_engine\strategy\network\network.h" />
@@ -204,10 +204,6 @@
     <ClInclude Include="..\code\core\datastructure\vector_pool.h" />
     <ClInclude Include="..\code\game\game.h" />
     <ClInclude Include="..\code\game\position.h" />
-    <ClInclude Include="..\code\tools\DOMSampler\condition.h" />
-    <ClInclude Include="..\code\tools\DOMSampler\files.h" />
-    <ClInclude Include="..\code\tools\DOMSampler\order.h" />
-    <ClInclude Include="..\code\tools\DOMSampler\train_data.h" />
     <ClInclude Include="..\code\tools\NN_trainer\compatible_layouts.h" />
     <ClInclude Include="..\code\tools\NN_trainer\composer.h" />
     <ClInclude Include="..\code\tools\NN_trainer\distiller.h" />
@@ -217,7 +213,6 @@
     <ClInclude Include="..\code\tools\NN_trainer\parallel_game_runner.h" />
     <ClInclude Include="..\code\tools\NN_trainer\policy.h" />
     <ClInclude Include="..\code\tools\NN_trainer\sampler.h" />
-    <ClInclude Include="..\code\tools\ZNT_Sampler\splitting.h" />
     <ClInclude Include="..\code\ui\internal\codec.h" />
     <ClInclude Include="..\code\ui\internal\http_server.h" />
     <ClInclude Include="..\code\ui\internal\json.h" />
@@ -226,21 +221,9 @@
     <ClInclude Include="..\code\ui\ui.h" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="..\code\test\benchmark\checkup.cpp" />
-    <None Include="..\code\test\benchmark\compare.py" />
-    <None Include="..\code\tools\DOMSampler\build.sh" />
-    <None Include="..\code\tools\DOMSampler\files.cpp" />
-    <None Include="..\code\tools\DOMSampler\main.cpp" />
-    <None Include="..\code\tools\DOMSampler\migrate_roots.py" />
-    <None Include="..\code\tools\DOMSampler\README.md" />
-    <None Include="..\code\tools\DOMSampler\sample_dom.cpp" />
-    <None Include="..\code\tools\DOMSampler\sample_roots.cpp" />
-    <None Include="..\code\tools\DOMSampler\train.py" />
-    <None Include="..\code\tools\DOMSampler\train_data.cpp" />
     <None Include="..\code\tools\fifty_fifty_catalog\generate.cpp" />
     <None Include="..\code\tools\fifty_fifty_catalog\patterns.csv" />
     <None Include="..\code\tools\NN_replay_export\replay.cpp" />
-    <None Include="..\code\tools\NN_trainer\.gitattributes" />
     <None Include="..\code\tools\NN_trainer\build.sh" />
     <None Include="..\code\tools\NN_trainer\composer.cpp" />
     <None Include="..\code\tools\NN_trainer\distill.sh" />
@@ -258,13 +241,7 @@
     <None Include="..\code\tools\NN_trainer\train\model.py" />
     <None Include="..\code\tools\NN_trainer\train\read_shards.py" />
     <None Include="..\code\tools\NN_trainer\train\train.py" />
-    <None Include="..\code\tools\ZNT_Sampler\heartbeat.bat" />
-    <None Include="..\code\tools\ZNT_Sampler\main.cpp" />
-    <None Include="..\code\tools\ZNT_Sampler\README.md" />
-    <None Include="..\code\tools\ZNT_Sampler\run.bat" />
-    <None Include="..\code\tools\ZNT_Sampler\splitting.cpp" />
     <None Include="..\code\ui\build_wasm.py" />
-    <None Include="..\code\ui\wasm_entry.cpp" />
     <None Include="..\code\ui\web\analysis.js" />
     <None Include="..\code\ui\web\api.js" />
     <None Include="..\code\ui\web\board.js" />
@@ -276,6 +253,7 @@
     <None Include="..\code\ui\web\i18n.js" />
     <None Include="..\code\ui\web\index.html" />
     <None Include="..\code\ui\web\main.js" />
+    <None Include="..\code\ui\web\network.bin" />
     <None Include="..\code\ui\web\new_game.js" />
     <None Include="..\code\ui\web\replay_import.js" />
     <None Include="..\code\ui\web\results.js" />
@@ -285,7 +263,6 @@
     <None Include="..\code\ui\web\style.css" />
     <None Include="..\code\ui\web\track.js" />
     <None Include="..\code\ui\web\view.js" />
-    <None Include="..\code\ui\web\network.bin" />
     <None Include="..\code\ui\web\znt.js" />
     <None Include="..\code\ui\web\znt_data.js" />
   </ItemGroup>

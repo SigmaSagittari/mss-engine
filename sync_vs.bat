@@ -2,7 +2,7 @@
 setlocal EnableExtensions DisableDelayedExpansion
 pushd "%~dp0" || exit /b 1
 
-set "project=vs\mss0.16.vcxproj"
+set "project=vs\mss.vcxproj"
 set "filters=%project%.filters"
 set "scratch=%TEMP%\mss-sync-vs-%RANDOM%-%RANDOM%"
 if not exist "%project%" goto :failed
@@ -79,6 +79,8 @@ for %%F in ("!file!") do (
     for %%E in (.pyc .pyo .o .obj .exe .dll .lib .pdb) do if /i "%%~xF"=="%%E" exit /b 0
     for %%N in (.gitattributes .gitignore .gitkeep .DS_Store) do if "%%~nxF"=="%%N" exit /b 0
 )
+if /i "!path!"=="\ui\web\mss.js" exit /b 0
+if /i "!path!"=="\ui\web\mss.wasm" exit /b 0
 set "path=!path:~1!"
 echo(!path:\=/!
 exit /b 0

@@ -71,7 +71,7 @@ The UI supports English, Simplified Chinese (汉语), and Vietnamese (Tiếng Vi
 
 - **ThrP Solver**: Combines `MoveProof`, exact root filtering (`JointFilter`), and strategy search. Beginner and custom boards have separate takeover settings. Beginner offers EXP, CEFF, Target ThrP and Zini Match; all other boards use EXP. After proofs and brute force, Network reports out of range on Beginner, adapts automatically on Intermediate, uses a fixed 18% setting on Expert, and ranks only guaranteed safe moves at 14% on custom boards, switching to WinRate when none exist. You can select `JavaSafeEff` on any board.
 - **Game Reviewer**: Import replay codes/files or pull finished standard games directly from Minesweeper Online (WoM) via the built-in bookmarklet. Grades each move (`Great`, `Best`, `Good`, `Inaccurate`, `Mistake`, `Blunder`), computes isolated-island ZiNi losses, and generates shareable review links.
-- **Eff Board generator**: Screen boards at a target ZNT using eight scan orders and optional exact DOM verification.
+- **Eff Board generator**: Find boards that meet a target ZNT using a legal click upper bound and optional exact DOM verification.
 - **ZNT Distribution Viewer**: Interactive frequency table (1-in-N odds & 95% CI) and zoomable log-scale heatmap (ZNT / CLS axes, with optional split-sample overlay).
 
 ---
@@ -126,7 +126,7 @@ The native build enables multi-threaded endgame bruteforce and starts a local HT
 
 - **MinGW-w64 (C++20)**: On Windows, run `build.bat` with PowerShell and MinGW-w64 installed under `D:/codeenvset/mingw64`. Use `build.bat --build-only` to compile without launching. Run `build-mingw/mss018.exe` from the repository root so it can serve `code/ui/web/` and load the shared network weights.
   *Note:* `build.bat` defaults to the local toolchain path `D:/codeenvset/mingw64/bin/`. Update `$compiler` and the `mingw32-make.exe` path in `build.bat` to match your environment, or compile all `code/**/*.cpp` excluding `code/tools/`, `code/test/` and `code/ui/wasm_entry.cpp` with `-std=c++20 -O2 -march=x86-64 -Icode` and link `-ldbghelp -lws2_32 -lshell32 -luser32 -lole32 -lshlwapi`.
-- **Visual Studio**: Open `vs/mss0.16.sln` (kept in sync via `sync_vs.bat`).
+- **Visual Studio**: Open `vs/mss.sln` (kept in sync via `sync_vs.bat`).
 
 ### 2. WebAssembly build and deployment
 

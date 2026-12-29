@@ -71,7 +71,7 @@
 
 - **ThrP 求解器**：串联 `MoveProof` 证优、根筛联合过滤（`JointFilter`）与残局策略搜索。初级与自定义盘面可分别配置接管条件。初级可选 EXP、CEFF、Target ThrP 和 Zini Match，其余板子统一只留 EXP。选用 Network 时，证优与暴力未接管后，初级提示超出范围，中级自动调节，高级固定 18%，自定义盘固定 14% 且只选必安招，无必安招时交给胜率求解器。所有规格都可手动选择 `JavaSafeEff`。
 - **对局复盘（Reviewer）**：支持粘贴录像码、拖入录像文件，或通过内置书签脚本直接导入 Minesweeper Online（WoM）已结束的标准局回放；逐手给出评级（`Great` / `Best` / `Good` / `Inaccurate` / `Mistake` / `Blunder`）、独立孤岛 ZiNi 损失计算及复盘分享链接。
-- **Eff Board 高效率盘面生成**：按目标 ZNT 门槛筛选盘面，采用八方向启发式初筛，可选精确 DOM 复核。
+- **Eff Board 高效率盘面生成**：按目标 ZNT 门槛筛选盘面，先用可行打法证明达标，也可开启精确 DOM 复核。
 - **ZNT 分布面板**：提供达到下限的 `1 in N` 概率与 95% 置信区间表，以及可缩放的对数色阶热力图（支持 ZNT / CLS 横轴切换与分裂样本叠加）。
 
 ---
@@ -126,7 +126,7 @@ mss-engine/
 
 - **MinGW-w64（C++20）**：Windows 下使用 PowerShell 和安装在 `D:/codeenvset/mingw64` 的 MinGW-w64。双击 `build.bat` 编译并启动。仅编译用 `build.bat --build-only`。从仓库根目录运行 `build-mingw/mss018.exe`，以便读取 `code/ui/web/` 及其中的共享模型。
   注：`build.bat` 默认使用本机路径 `D:/codeenvset/mingw64/bin/`，在其他机器上构建请按需修改脚本中的编译器与 `mingw32-make.exe` 路径；或手动将 `code/` 下除 `code/tools/`、`code/test/` 和 `code/ui/wasm_entry.cpp` 外的全部 `.cpp` 以 `-std=c++20 -O2 -march=x86-64 -Icode` 编译，并链接 `-ldbghelp -lws2_32 -lshell32 -luser32 -lole32 -lshlwapi`。
-- **Visual Studio**：打开 `vs/mss0.16.sln`（源码增删后可通过 `sync_vs.bat` 同步工程文件）。
+- **Visual Studio**：打开 `vs/mss.sln`（源码增删后可通过 `sync_vs.bat` 同步工程文件）。
 
 ### 2. 构建与发布 WebAssembly
 

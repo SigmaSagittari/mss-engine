@@ -88,17 +88,8 @@
     <Filter Include="game">
       <UniqueIdentifier>{12F7C34E-DBB8-4B93-AE00-DAB957E2552B}</UniqueIdentifier>
     </Filter>
-    <Filter Include="test">
-      <UniqueIdentifier>{C92FC496-145B-42E1-9DE8-EEACF91DA83C}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="test\benchmark">
-      <UniqueIdentifier>{3345C6D7-DDA6-460C-9B4B-098D5B7F85D5}</UniqueIdentifier>
-    </Filter>
     <Filter Include="tools">
       <UniqueIdentifier>{4466FFB4-B0D1-5240-98CD-EF898281AB6B}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="tools\DOMSampler">
-      <UniqueIdentifier>{2F567A54-25F7-44E6-B8F2-668BF40B0603}</UniqueIdentifier>
     </Filter>
     <Filter Include="tools\fifty_fifty_catalog">
       <UniqueIdentifier>{FCDF31B5-EF18-553A-98C5-F74CEEF8C2ED}</UniqueIdentifier>
@@ -111,9 +102,6 @@
     </Filter>
     <Filter Include="tools\NN_trainer\train">
       <UniqueIdentifier>{81D0ED63-8F4E-5C54-AAEC-167D8A3B0EAF}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="tools\ZNT_Sampler">
-      <UniqueIdentifier>{5D3D29AA-A006-44C9-A32C-6093C78DB37F}</UniqueIdentifier>
     </Filter>
     <Filter Include="ui">
       <UniqueIdentifier>{FEF879E7-24C0-4113-811C-A7C39E6731B1}</UniqueIdentifier>
@@ -168,16 +156,13 @@
     <ClCompile Include="..\code\algo\thrp_engine\base\topology.cpp">
       <Filter>algo\thrp_engine\base</Filter>
     </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\board_gen\astras_zini.cpp">
+      <Filter>algo\thrp_engine\board_gen</Filter>
+    </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\board_gen\beginner.cpp">
       <Filter>algo\thrp_engine\board_gen</Filter>
     </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\board_gen\board_estimate.cpp">
-      <Filter>algo\thrp_engine\board_gen</Filter>
-    </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\board_gen\eff_board_gen.cpp">
-      <Filter>algo\thrp_engine\board_gen</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\board_gen\eff_board_parallel.cpp">
       <Filter>algo\thrp_engine\board_gen</Filter>
     </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\board_gen\expert.cpp">
@@ -280,6 +265,9 @@
     <ClCompile Include="..\code\ui\ui.cpp">
       <Filter>ui</Filter>
     </ClCompile>
+    <ClCompile Include="..\code\ui\wasm_entry.cpp">
+      <Filter>ui</Filter>
+    </ClCompile>
     <ClInclude Include="..\code\algo\probability_engine\basic\basic.h">
       <Filter>algo\probability_engine\basic</Filter>
     </ClInclude>
@@ -328,6 +316,9 @@
     <ClInclude Include="..\code\algo\thrp_engine\base\topology.h">
       <Filter>algo\thrp_engine\base</Filter>
     </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\board_gen\astras_zini.h">
+      <Filter>algo\thrp_engine\board_gen</Filter>
+    </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\board_gen\beginner.h">
       <Filter>algo\thrp_engine\board_gen</Filter>
     </ClInclude>
@@ -335,9 +326,6 @@
       <Filter>algo\thrp_engine\board_gen</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\board_gen\board_draw.h">
-      <Filter>algo\thrp_engine\board_gen</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\board_gen\board_estimate.h">
       <Filter>algo\thrp_engine\board_gen</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\board_gen\eff_board_gen.h">
@@ -361,16 +349,16 @@
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\plan_table.h">
       <Filter>algo\thrp_engine\bruteforce</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\dom\dom_solver.h">
-      <Filter>algo\thrp_engine\dom</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\dom\frontier_rule.h">
-      <Filter>algo\thrp_engine\dom</Filter>
-    </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\dom\bv_counter.h">
       <Filter>algo\thrp_engine\dom</Filter>
     </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\dom\dom_solver.h">
+      <Filter>algo\thrp_engine\dom</Filter>
+    </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\dom\endgame_filter.h">
+      <Filter>algo\thrp_engine\dom</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\dom\frontier_rule.h">
       <Filter>algo\thrp_engine\dom</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\move_proof\move_proof.h">
@@ -487,18 +475,6 @@
     <ClInclude Include="..\code\game\position.h">
       <Filter>game</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\tools\DOMSampler\condition.h">
-      <Filter>tools\DOMSampler</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\tools\DOMSampler\files.h">
-      <Filter>tools\DOMSampler</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\tools\DOMSampler\order.h">
-      <Filter>tools\DOMSampler</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\tools\DOMSampler\train_data.h">
-      <Filter>tools\DOMSampler</Filter>
-    </ClInclude>
     <ClInclude Include="..\code\tools\NN_trainer\compatible_layouts.h">
       <Filter>tools\NN_trainer</Filter>
     </ClInclude>
@@ -526,9 +502,6 @@
     <ClInclude Include="..\code\tools\NN_trainer\sampler.h">
       <Filter>tools\NN_trainer</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\tools\ZNT_Sampler\splitting.h">
-      <Filter>tools\ZNT_Sampler</Filter>
-    </ClInclude>
     <ClInclude Include="..\code\ui\internal\codec.h">
       <Filter>ui\internal</Filter>
     </ClInclude>
@@ -547,39 +520,6 @@
     <ClInclude Include="..\code\ui\ui.h">
       <Filter>ui</Filter>
     </ClInclude>
-    <None Include="..\code\test\benchmark\checkup.cpp">
-      <Filter>test\benchmark</Filter>
-    </None>
-    <None Include="..\code\test\benchmark\compare.py">
-      <Filter>test\benchmark</Filter>
-    </None>
-    <None Include="..\code\tools\DOMSampler\build.sh">
-      <Filter>tools\DOMSampler</Filter>
-    </None>
-    <None Include="..\code\tools\DOMSampler\files.cpp">
-      <Filter>tools\DOMSampler</Filter>
-    </None>
-    <None Include="..\code\tools\DOMSampler\main.cpp">
-      <Filter>tools\DOMSampler</Filter>
-    </None>
-    <None Include="..\code\tools\DOMSampler\migrate_roots.py">
-      <Filter>tools\DOMSampler</Filter>
-    </None>
-    <None Include="..\code\tools\DOMSampler\README.md">
-      <Filter>tools\DOMSampler</Filter>
-    </None>
-    <None Include="..\code\tools\DOMSampler\sample_dom.cpp">
-      <Filter>tools\DOMSampler</Filter>
-    </None>
-    <None Include="..\code\tools\DOMSampler\sample_roots.cpp">
-      <Filter>tools\DOMSampler</Filter>
-    </None>
-    <None Include="..\code\tools\DOMSampler\train.py">
-      <Filter>tools\DOMSampler</Filter>
-    </None>
-    <None Include="..\code\tools\DOMSampler\train_data.cpp">
-      <Filter>tools\DOMSampler</Filter>
-    </None>
     <None Include="..\code\tools\fifty_fifty_catalog\generate.cpp">
       <Filter>tools\fifty_fifty_catalog</Filter>
     </None>
@@ -588,9 +528,6 @@
     </None>
     <None Include="..\code\tools\NN_replay_export\replay.cpp">
       <Filter>tools\NN_replay_export</Filter>
-    </None>
-    <None Include="..\code\tools\NN_trainer\.gitattributes">
-      <Filter>tools\NN_trainer</Filter>
     </None>
     <None Include="..\code\tools\NN_trainer\build.sh">
       <Filter>tools\NN_trainer</Filter>
@@ -643,25 +580,7 @@
     <None Include="..\code\tools\NN_trainer\train\train.py">
       <Filter>tools\NN_trainer\train</Filter>
     </None>
-    <None Include="..\code\tools\ZNT_Sampler\heartbeat.bat">
-      <Filter>tools\ZNT_Sampler</Filter>
-    </None>
-    <None Include="..\code\tools\ZNT_Sampler\main.cpp">
-      <Filter>tools\ZNT_Sampler</Filter>
-    </None>
-    <None Include="..\code\tools\ZNT_Sampler\README.md">
-      <Filter>tools\ZNT_Sampler</Filter>
-    </None>
-    <None Include="..\code\tools\ZNT_Sampler\run.bat">
-      <Filter>tools\ZNT_Sampler</Filter>
-    </None>
-    <None Include="..\code\tools\ZNT_Sampler\splitting.cpp">
-      <Filter>tools\ZNT_Sampler</Filter>
-    </None>
     <None Include="..\code\ui\build_wasm.py">
-      <Filter>ui</Filter>
-    </None>
-    <None Include="..\code\ui\wasm_entry.cpp">
       <Filter>ui</Filter>
     </None>
     <None Include="..\code\ui\web\analysis.js">
@@ -697,6 +616,9 @@
     <None Include="..\code\ui\web\main.js">
       <Filter>ui\web</Filter>
     </None>
+    <None Include="..\code\ui\web\network.bin">
+      <Filter>ui\web</Filter>
+    </None>
     <None Include="..\code\ui\web\new_game.js">
       <Filter>ui\web</Filter>
     </None>
@@ -722,9 +644,6 @@
       <Filter>ui\web</Filter>
     </None>
     <None Include="..\code\ui\web\view.js">
-      <Filter>ui\web</Filter>
-    </None>
-    <None Include="..\code\ui\web\network.bin">
       <Filter>ui\web</Filter>
     </None>
     <None Include="..\code\ui\web\znt.js">

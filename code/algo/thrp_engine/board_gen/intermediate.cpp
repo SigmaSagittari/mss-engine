@@ -321,7 +321,7 @@ void Intermediate::fillResidualFeatures(const State &board, Bits selected, int b
     }
 }
 
-bool Intermediate::tryBoard(BoardDraw &draw, Ratio target, bool verifyDom, EffBoardResult &result) {
+bool Intermediate::tryBoard(BoardDraw &draw, Ratio target, bool verifyDom, EffBoardResult &result, long long &domCalls) {
     using Bits = Workspace::Bits;
     using Feat = Workspace::Feat;
     using namespace board_weights::intermediate;
@@ -341,7 +341,6 @@ bool Intermediate::tryBoard(BoardDraw &draw, Ratio target, bool verifyDom, EffBo
     Bits *initialAreas = workspace.initialAreas, *chainAreas = workspace.chainAreas;
     Workspace::GreedyState base(mines, zeros, isolated);
     base.initScoresAndZeros(initialAreas, zeros);
-    if (!base.groups) return false;
 
     const int threeBV = f[Feat::ThreeBV] = base.groups + f[Feat::IsolatedCount];
     f[Feat::ZeroRegions] = base.groups;
@@ -353,13 +352,12 @@ bool Intermediate::tryBoard(BoardDraw &draw, Ratio target, bool verifyDom, EffBo
     Bits bestSelected;
 
     auto finish = [&]() {
-        if (bestClicks > budget) {
-            if (!verifyDom) return false;
+        if (verifyDom && (bestClicks > budget || !base.groups)) {
             // 危险：只在送 DOM 前逐字写入有效零区，省去逐盘清零及逐格编号。
             std::uint64_t openings[64 * 4];
             for (int j = 0; j < base.groups; ++j)
                 for (int w = 0; w < 4; ++w) openings[4 * j + w] = initialAreas[j].word(w) & zeros.word(w);
-            ++result.domCalls;
+            ++domCalls;
             result.dom = Dom().minimum(16, 16, {&mines.word(0), 4}, {&isolated.word(0), 4},
                                        {openings, 4 * base.groups}, budget);
             if (result.dom < 0) return false;

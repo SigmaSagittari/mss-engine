@@ -73,9 +73,11 @@ struct Session::State {
         enum class Status { Idle, Searching, Found, Stopped };
         Status status;
         int rows, cols, mines, threads;
+        U128 nextSeed;
+        thrp::EffBoardGen::Progress progress;
         thrp::EffBoardGen::Config config;
         thrp::EffBoardGen::Result result;
-        Finder() : status(Status::Idle), rows(0), cols(0), mines(0), threads(1), config{} {}
+        Finder() : status(Status::Idle), rows(0), cols(0), mines(0), threads(1), nextSeed{}, progress{}, config{} {}
     } finder;
 
     struct Replay {
@@ -109,10 +111,8 @@ struct Session::State {
     }
 
 #ifdef __EMSCRIPTEN__
-    bool finding(long long count, long long calls) const {
-        const int bits = flags();
-        if (bits & 1) return false;
-        if (bits & 2) {
+    void progress(long long count, long long calls) const {
+        if (flags() & 2) {
             EM_ASM({
                 const a = Module.control;
                 Atomics.store(a, 2, $0);
@@ -122,7 +122,6 @@ struct Session::State {
                 Atomics.and(a, 0, ~2);
             }, (unsigned)count, (unsigned)(count >> 32), (unsigned)calls, (unsigned)(calls >> 32));
         }
-        return true;
     }
 #else
     void progress(long long count, long long calls) {
@@ -198,7 +197,7 @@ struct Session::State {
     }
     bool budget(int id, long long &value) const {
         unsigned long long n = 0;
-        if (!count(id, n) || n > (std::numeric_limits<long long>::max)()) return false;
+        if (!count(id, n) || n > (unsigned long long)(std::numeric_limits<long long>::max)()) return false;
         value = (long long)n;
         return true;
     }
@@ -1117,7 +1116,6 @@ struct Session::State {
             if (!spec(0, rows, cols, mines) || mines == rows * cols || !seed(field("seed"), initial) ||
                 !ratio(field("target"), cfg.target) || !cfg.target.numerator || verify < 0 || input[verify].kind != Json::Boolean) return false;
             cfg.verifyDom = input.value(verify) == "true";
-            cfg.genericMargin = 1;
             if (field("threads") >= 0) {
                 if (!number(field("threads"), threads) || !threads) return false;
             }
@@ -1131,8 +1129,8 @@ struct Session::State {
             f.mines = mines;
             f.threads = threads;
             f.config = cfg;
-            r.nextSeed = initial;
-            r.attempts = r.domCalls = 0;
+            f.nextSeed = initial;
+            f.progress = {};
             f.status = Status::Searching;
         } else if (f.status == Status::Idle) {
             error = Error::NoTask;
@@ -1143,22 +1141,25 @@ struct Session::State {
             if (field("attemptBudget") >= 0) {
                 if (!number(field("attemptBudget"), attempts) || !attempts) return false;
             } else if (!task) return false;
-            const long long old = r.attempts, dom = r.domCalls;
-            // find 首次检查取消时就可能收到进度请求，不能把上一批计入两次。
-            r.attempts = r.domCalls = 0;
-#ifdef __EMSCRIPTEN__
-            const bool found = thrp::EffBoardGen().find(f.rows, f.cols, f.mines, r.nextSeed, f.config, r,
-                [&](const thrp::EffBoardGen::Progress &p) { return !attempts || p.attempts < attempts; },
-                [&] { return finding(old + r.attempts, dom + r.domCalls); });
-#else
-            const bool found = thrp::EffBoardGen().findParallel(f.rows, f.cols, f.mines, r.nextSeed, f.config, r,
-                f.threads, attempts, [&](const thrp::EffBoardGen::Progress &p) {
-                    progress(old + p.attempts, dom + p.domCalls);
-                }, [&] { return running(); });
-#endif
+            const long long old = f.progress.attempts, dom = f.progress.domCalls;
+            bool found = false;
+            auto onHit = [&](thrp::EffBoardGen::Result &hit) {
+                r.mines.swap(hit.mines);
+                r.opening.swap(hit.opening);
+                r.seed = hit.seed;
+                r.threeBV = hit.threeBV;
+                r.dom = hit.dom;
+                found = true;
+                return false;
+            };
+            auto onProgress = [&](const thrp::EffBoardGen::Progress &p) {
+                f.progress.attempts = old + p.attempts;
+                f.progress.domCalls = dom + p.domCalls;
+                progress(f.progress.attempts, f.progress.domCalls);
+            };
+            f.nextSeed = thrp::EffBoardGen().find(f.rows, f.cols, f.mines, f.nextSeed, f.config,
+                f.threads, attempts, {onHit, [&] { return running(); }, onProgress});
             if (found) f.status = Status::Found;
-            r.attempts += old;
-            r.domCalls += dom;
         } else if (op == "stop") {
             if (f.status == Status::Searching) f.status = Status::Stopped;
         } else if (op == "accept") {
@@ -1176,8 +1177,8 @@ struct Session::State {
         }
         out.object();
         out.key("status"); out.string(f.status == Status::Found ? "Found" : f.status == Status::Searching ? "Searching" : "Stopped");
-        out.key("attempts"); large(out, r.attempts);
-        out.key("domCalls"); large(out, r.domCalls);
+        out.key("attempts"); large(out, f.progress.attempts);
+        out.key("domCalls"); large(out, f.progress.domCalls);
         if (f.status == Status::Found) {
             out.key("board"); writeLayout(out, r.mines, f.mines);
             out.key("threeBV"); out.integer(r.threeBV);

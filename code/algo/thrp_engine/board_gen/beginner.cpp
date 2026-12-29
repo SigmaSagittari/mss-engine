@@ -32,7 +32,7 @@ struct Beginner::Workspace {
     Workspace() : groups(0) {}
 };
 
-bool Beginner::tryBoard(BoardDraw &draw, Ratio target, bool verifyDom, EffBoardResult &result) {
+bool Beginner::tryBoard(BoardDraw &draw, Ratio target, bool verifyDom, EffBoardResult &result, long long &domCalls) {
     using Bits = Workspace::Bits;
     using namespace board_weights::beginner;
     constexpr Bits kAll = BoardBits().makeMask<9, 9>([](int, int) { return true; });
@@ -158,8 +158,8 @@ bool Beginner::tryBoard(BoardDraw &draw, Ratio target, bool verifyDom, EffBoardR
 
     result.mines.resize(9, 9, 0);
     mines.forEachSetBit([&](int cell) { result.mines[0][cell] = 1; });
-    if (clicks > budget) {
-        ++result.domCalls;
+    if (verifyDom && (clicks > budget || !work.groups)) {
+        ++domCalls;
         result.dom = Dom().minimum(result.mines, budget);
         if (result.dom < 0) return false;
     }

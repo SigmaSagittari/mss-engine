@@ -11,8 +11,8 @@ struct BoardDraw;
 // 内部全流程采用 4×64 位图（多级线性前筛 + 五层位平面双向贪心 + 局部悔棋替换 + 通用位图 DOM 复核）。
 struct Intermediate {
     // 用 draw 发一张中级雷盘并判定是否达到 target；命中时填充 result（雷图、最大零区、3BV、dom）并返回 true。
-    // 只要实际触发了精确 DOM 复核，无论是否命中都会递增 result.domCalls。
-    bool tryBoard(BoardDraw &draw, Ratio target, bool verifyDom, EffBoardResult &result);
+    // 只要实际触发了精确 DOM 复核，无论是否命中都会递增 domCalls。
+    bool tryBoard(BoardDraw &draw, Ratio target, bool verifyDom, EffBoardResult &result, long long &domCalls);
 
   private:
     struct Workspace;
