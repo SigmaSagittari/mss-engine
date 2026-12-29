@@ -1,5 +1,5 @@
-import {tr} from "./i18n.js?t=1798523330";
-import {byId, textElement} from "./view.js?t=1798523330";
+import {tr} from "./i18n.js?t=1798579481";
+import {byId, textElement} from "./view.js?t=1798579481";
 
 const boardElement = byId("board");
 const coordinateDisplay = byId("coordinate-display");

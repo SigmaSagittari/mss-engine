@@ -1,15 +1,15 @@
-import {request} from "./api.js?t=1798523330";
-import {byId, textElement, updateText} from "./view.js?t=1798523330";
-import {tr, formatCount} from "./i18n.js?t=1798523330";
-import {displayBoard} from "./board.js?t=1798523330";
-import {initSettings, isEfficiency, syncScoring} from "./settings.js?t=1798523330";
-import {initNewGame} from "./new_game.js?t=1798523330";
-import {initEditor} from "./editor.js?t=1798523330";
+import {request} from "./api.js?t=1798579481";
+import {byId, textElement, updateText} from "./view.js?t=1798579481";
+import {tr, formatCount} from "./i18n.js?t=1798579481";
+import {displayBoard} from "./board.js?t=1798579481";
+import {initSettings, isEfficiency, syncScoring} from "./settings.js?t=1798579481";
+import {initNewGame} from "./new_game.js?t=1798579481";
+import {initEditor} from "./editor.js?t=1798579481";
 
-import {initAnalysis} from "./analysis.js?t=1798523330";
-import {initReviewer} from "./reviewer.js?t=1798523330";
-import {initData} from "./data.js?t=1798523330";
-import {initTrack} from "./track.js?t=1798523330";
+import {initAnalysis} from "./analysis.js?t=1798579481";
+import {initReviewer} from "./reviewer.js?t=1798579481";
+import {initData} from "./data.js?t=1798579481";
+import {initTrack} from "./track.js?t=1798579481";
 
 const probability = byId("probability-display");
 const track = initTrack(seek);

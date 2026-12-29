@@ -1,9 +1,9 @@
-import {byId} from "./view.js?t=1798523330";
-import {tr} from "./i18n.js?t=1798523330";
-import {isEfficiency} from "./settings.js?t=1798523330";
-import {threadCount} from "./config.js?t=1798523330";
-import {showZntDistribution} from "./znt.js?t=1798523330";
-import {request,interruptible} from "./api.js?t=1798523330";
+import {byId} from "./view.js?t=1798579481";
+import {tr} from "./i18n.js?t=1798579481";
+import {isEfficiency} from "./settings.js?t=1798579481";
+import {threadCount} from "./config.js?t=1798579481";
+import {showZntDistribution} from "./znt.js?t=1798579481";
+import {request,interruptible} from "./api.js?t=1798579481";
 
 const dialog = byId("new-dialog");
 const form = byId("new-form");
