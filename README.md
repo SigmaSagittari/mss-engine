@@ -2,17 +2,14 @@
 
 [English](README.md) | [简体中文](README_zh.md)
 
-`mss-engine` (v0.18) is a high-performance, C-style C++20 Minesweeper computational library and web application for win-rate solving, efficiency (ThrP / DOM) analysis, replay review, and high-efficiency board research. Within its scope, it strictly dominates all other Minesweeper solvers on the performance–quality Pareto frontier.
+`mss-engine` is a high-performance, C-style C++20 Minesweeper computational library and interactive application for exact probability calculation, win-rate solving, efficiency (ThrP / DOM) analysis, replay review, and high-efficiency board research. Within its scope, it strictly dominates other Minesweeper solvers on the speed–strength Pareto frontier.
 
-Live Web App (WebAssembly): [https://sigmasagittari.github.io/mss-engine/](https://sigmasagittari.github.io/mss-engine/)
-
-Minesweeper for play, position analysis, board editing and replay review. The local HTTP server and the WebAssembly worker use the same C++20 engine. Select efficiency or win rate in the toolbar.
+- **Live Web App (recommended, zero setup)**: [https://sigmasagittari.github.io/mss-engine/](https://sigmasagittari.github.io/mss-engine/)
+- Supports English, Simplified Chinese (汉语), and Vietnamese (Tiếng Việt), with interactive play, board editing, position analysis, Minesweeper Online (WoM) replay import & move grading (`Great`–`Blunder` + isolated-island ZiNi loss), efficiency board generation, and ZNT distribution exploration.
 
 ---
 
-## Highlights & Benchmarks
-
-### Strength vs. Top Human Play
+## Strength vs. Top Human Play
 
 | Domain | Relative to Top Humans |
 | --- | --- |
@@ -24,125 +21,89 @@ Minesweeper for play, position analysis, board editing and replay review. The lo
 | Expert Safe Efficiency | Slightly above top human level |
 | Custom Efficiency | Depends on board |
 
-The win rates, throughput figures and batch DOM speedups below were measured for v0.17.
+---
 
-### Winrate Engine
+## Core Engines
 
-- Reaches a 41.35% Expert (`30×16`, 99 mines) win rate at a 100k-node AnytimeSearch budget (95% confidence lower bound about 41.3%, benchmarked across millions of games).
-- Relative to the estimated theoretical upper bound of 42% for Expert, [JSMinesweeper](https://davidnhill.github.io/JSMinesweeper/index.html) (most optimistic estimate about 41.1%–41.15%) leaves a 0.85%–0.90% gap to optimal play; `mss-engine` (41.35%) narrows this gap to 0.65% — cutting avoidable losses relative to the approximately 42% ceiling by roughly 24%–28% (and even more if the true ceiling lies below 42%).
-- Win rate continues to scale with larger node budgets, and the gap widens further on higher-density or larger boards.
-- Search throughput is roughly 100k nodes/s in the browser (WebAssembly SIMD) and 400k nodes/s in native local deployment.
+### 1. Exact Probability Engine (Foundation)
 
-
-### Exact Probability Engine
 - Full-board exact mine probability evaluation with naive minimum-probability greedy play runs at tens of thousands of games per second.
-- ShapeSolver groups frontier cells into connected components and collects cells with identical constraints into boxes. For exact mine probabilities, it uses depth-first search (`dfs_solver`) for components with fewer than 35 boxes and variable elimination (`graph_solver`) for larger components.
-- The graph solver builds a greedy elimination order by updating only the scores affected by each step. With 60 or more boxes, it also considers row and column scans and chooses the order with the lowest estimated total state count. It merges equivalent frontier states and uses a backward pass to compute the mine probability for each box.
+- `ShapeSolver` partitions the unknown frontier into connected components and groups identically constrained cells into boxes, using depth-first search (`dfs_solver`) below 35 boxes and variable elimination (`graph_solver`) for larger components.
+- `graph_solver` maintains a dynamic greedy elimination order (also comparing row and column scan orders at 60+ boxes), merges equivalent frontier states, and computes exact box probabilities in a backward pass.
+- Provides exact per-outcome `Observe` probability distributions and incremental position updates for upper-level engines.
 
-### Efficiency (ThrP) & Batch DOM Engine
+### 2. Winrate Engine
 
-- **Exact DOM (minimum clicks)**: Built on the DP algorithm from [clmpk/min-clicks](https://github.com/clmpk/min-clicks) with single-board optimizations, plus a Joint Filter (batch DOM) engine using a shared active-frontier decision diagram. On ~1M compatible layouts sharing the same parent board, batch DOM achieves a double-digit (tens of times) speedup.
-- **MoveProof**: Proves globally optimal single opens, chords, and isolated-island plays directly without exhaustive search.
-- **Neural network midgame**: [anchor v1.5](docs/report/thrp-model-evolution.md) uses W32 to adjust W96 automatically on standard Intermediate boards, scoring **912.95 EXP** on 300,000 independent boards (**+51.37 ± 11.68** over anchor v1). Both builds share [network.bin](code/ui/web/network.bin) (3,019,580 bytes).
+- Reaches a **41.35%** Expert (`30×16`, 99 mines) win rate at a 100k-node `AnytimeSearch` budget (95% confidence lower bound about 41.3%, benchmarked across millions of games).
+- Relative to the estimated ~42% theoretical ceiling for Expert, [JSMinesweeper](https://davidnhill.github.io/JSMinesweeper/index.html) (most optimistic estimate ~41.1%–41.15%) leaves a 0.85%–0.90% gap; `mss-engine` narrows it to 0.65% — cutting avoidable losses by roughly 24%–28%. The lead widens further with larger budgets, bigger boards, or higher mine densities.
+- Combines a built-in catalog of 533 50-50 patterns (`LongTermRisk` Forced/Semi-50-50 diagnostics) with exact endgame `BruteForce` takeover.
+- Search throughput is roughly **100k nodes/s** in the browser (WebAssembly SIMD) and **400k nodes/s** in native local deployment.
 
-### ZNT Distribution & Rare Board Sampling
+### 3. Efficiency (ThrP) & Exact DOM Engine
 
-- Includes natural DOM frequency tables sampled from 17.2B Beginner, 896M Intermediate, and 99.2M Expert boards, combined with statistically unbiased multi-level splitting estimation (82,252 independent root trees) extending deep into the Intermediate high-ZNT tail:
-  - `ZNT ≥ 220%`: `4.829 × 10⁻⁸` (~1 in 20.71M), SE `1.46 × 10⁻⁹` (RSE 3.01%)
-  - `ZNT ≥ 250%`: `4.933 × 10⁻¹⁴` (~1 in `2.03 × 10¹³`), SE `3.44 × 10⁻¹⁵` (RSE 6.98%)
-  - `ZNT ≥ 260%`: `2.264 × 10⁻¹⁶` (~1 in `4.42 × 10¹⁵`), SE `3.30 × 10⁻¹⁷` (RSE 14.59%)
-  - `ZNT ≥ 270%`: `1.042 × 10⁻¹⁸` (~1 in `9.60 × 10¹⁷`), SE `6.41 × 10⁻¹⁹` (RSE 61.57%)
-- Boards at `ZNT ≥ 250%` are purely of academic and statistical interest and are practically never encountered in real play.
-
----
-
-## Web & Desktop Application
-
-The UI supports English, Simplified Chinese (汉语), and Vietnamese (Tiếng Việt), and runs either as a local native Windows HTTP server (with multi-threaded endgame bruteforce) or fully client-side via WebAssembly in a Web Worker.
-
-### Winrate
-
-- **Play & Analysis**: Custom boards up to `100×100`, interactive cell editor, deterministic 128-bit hex seeds, and JSON / davidnhill board import & export.
-- **Anytime Tree Search**: Progressive depth search with live node count, speed, depth history, configurable widths/budgets, and pause/resume controls.
-- **Exact endgame search**: Set the compatible-layout threshold for automatic takeover and choose between finding the best move and checking all moves. Native builds support a configurable thread limit.
-- **Long-Term Risk (LTR) & Observe Diagnostics**: Built-in catalog of 533 50-50 patterns for Forced/Semi-50-50 detection and conditional risk breakdown, alongside exact per-outcome `Observe` probabilities and child scores.
-
-### Efficiency
-
-- **ThrP Solver**: Combines `MoveProof`, exact root filtering (`JointFilter`), and strategy search. Beginner and custom boards have separate takeover settings. Beginner offers EXP, CEFF, Target ThrP and Zini Match; all other boards use EXP. After proofs and brute force, Network reports out of range on Beginner, adapts automatically on Intermediate, uses a fixed 18% setting on Expert, and ranks only guaranteed safe moves at 14% on custom boards, switching to WinRate when none exist. You can select `JavaSafeEff` on any board.
-- **Game Reviewer**: Import replay codes/files or pull finished standard games directly from Minesweeper Online (WoM) via the built-in bookmarklet. Grades each move (`Great`, `Best`, `Good`, `Inaccurate`, `Mistake`, `Blunder`), computes isolated-island ZiNi losses, and generates shareable review links.
-- **Eff Board generator**: Find boards that meet a target ZNT using a legal click upper bound and optional exact DOM verification.
-- **ZNT Distribution Viewer**: Interactive frequency table (1-in-N odds & 95% CI) and zoomable log-scale heatmap (ZNT / CLS axes, with optional split-sample overlay).
+- **Exact DOM (minimum clicks)**: Built on the dynamic programming algorithm from [clmpk/min-clicks](https://github.com/clmpk/min-clicks) with single-board optimizations, plus `JointFilter` (batch DOM via a shared active-frontier decision diagram) delivering a tens-of-times speedup on ~1M compatible layouts sharing a parent board.
+- **MoveProof**: Directly proves globally optimal single opens, chords, and isolated-island plays without search.
+- **Neural network midgame ([`anchor v2`](docs/report/thrp-model-evolution.md))**: On standard Intermediate boards, a `W32` helper automatically tunes the `W96` conditional policy network, scoring **925.32 EXP** on 300,000 high-potential (`>160%`) boards and **9.592 EXP** zero-shot on 100,000 natural Expert boards (**128.07%** winning mean efficiency). Both builds share [network.bin](code/ui/web/network.bin) (3,019,580 bytes). `JavaSafeEff` is also available on all board sizes.
 
 ---
 
-## Architecture & Repository Layout
+## High-Efficiency Board Generation & ZNT Distribution
 
-`mss-engine` is written in C-style C++20 with custom flat containers, arena/vector pools, and zero-overhead workspace reuse. Only `code/` is maintained as active source; the web model ships with the application. Large experimental models and raw shards live outside Git under `bin_source/`.
+### Efficiency Board Generator (`EffBoardGen` & `Astras_zini`)
 
-```text
-mss-engine/
-├── code/
-│   ├── core/                     # Custom containers (vector_pool, flat_hashtable, bit_mask,
-│   │                             # dynamic_bitset, grid) & math (combination, poly, rng)
-│   ├── game/                     # Game state and incremental Position with pooled caches
-│   ├── algo/
-│   │   ├── probability_engine/   # ObservedBoard, Basic, Structure, LogicComponent,
-│   │   │                         # ShapeSolver (DFS + GraphSolver), Probability, Observe
-│   │   ├── winrate_engine/       # 50-50 templates, LongTermRisk, LowRisk / LiteEval,
-│   │   │                         # Selection, AnytimeSearch, BruteForce
-│   │   └── thrp_engine/          # Dom, MoveProof, JointFilter,
-│   │                             # Strategy search, EffBoardGen, NN / JavaSafeEff
-│   ├── ui/                       # Native Windows HTTP server, Emscripten Wasm binding, Web UI
-│   └── tools/                    # Offline training, sampling, and catalog generation tools
-├── docs/                         # Engineering conventions, research notes, and reports
-├── vs/                           # Visual Studio solution and project files
-├── build.bat                     # Native Windows MinGW-w64 incremental build script
-└── publish.bat                   # Automated main push + Wasm gh-pages deployment script
-```
+- Screens uniformly random natural boards across Beginner, Intermediate, Expert, and custom dimensions using **approximate pre-screening + legal upper-bound fast-accept + exact DOM verification** (`< 1%` miss rate; every accepted board is strictly guaranteed to meet the target efficiency).
+- On CPU, combines per-difficulty bitmap pre-screening, **`Astras_zini`** tight legal click upper bounds, and unified single/multi-threaded streaming search. For ultra-high Intermediate thresholds, `Astras_zini` and bitmap `Dom` also serve as the high-speed CPU verification backend behind an external CUDA GPU pre-screening pipeline (cascaded device pools + lightweight CNN).
+
+Measured Intermediate (`16×16`, 40 mines) generation throughput on Ryzen 7 9850X3D + RTX 5080 (`< 1%` miss-rate pre-screening with legal upper-bound fast-accept and exact DOM verification for borderline boards):
+
+| Intermediate Gate | CPU 1T | CPU 8T | GPU Pre-Screen + CPU 8T |
+| --- | ---: | ---: | ---: |
+| `160%` | 5,411 boards/s | 37,627 boards/s | **73,930 boards/s** |
+| `180%` | 1,190 boards/s | 8,031 boards/s | **20,831 boards/s** |
+| `190%` | 348.7 boards/s | 2,594 boards/s | **8,560 boards/s** |
+| `200%` | 65.55 boards/s | 431.5 boards/s | **2,495 boards/s** |
+| `220%` | 0.53 boards/s | 3.88 boards/s | **513.2 boards/s** |
+
+### ZNT Distribution & Rare-Tail Statistics
+
+Viewable in the built-in interactive frequency table and zoomable log-scale heatmap:
+
+- **Beginner (`9×9`, 10 mines)**: **exact full enumeration** of all `1,878,392,407,320` (1.878T) boards;
+- **Intermediate (`16×16`, 40 mines)**: 896M natural boards (exact DOM) + 82,252 unbiased multi-level splitting trees extending into the extreme tail;
+- **Expert (`16×30`, 99 mines)**: 99.2M natural boards (exact DOM; splitting not yet performed).
+
+Intermediate rare-tail probability estimates (`ZNT ≥ 250%` is purely of academic interest and practically never encountered in real play):
+
+| Intermediate Gate | Probability | Odds (1 in N) | Relative SE (RSE) |
+| --- | ---: | ---: | ---: |
+| `ZNT ≥ 220%` | `4.829 × 10⁻⁸` | `2.07 × 10⁷` (20.71M) | `3.01%` |
+| `ZNT ≥ 250%` | `4.933 × 10⁻¹⁴` | `2.03 × 10¹³` | `6.98%` |
+| `ZNT ≥ 260%` | `2.264 × 10⁻¹⁶` | `4.42 × 10¹⁵` | `14.59%` |
+| `ZNT ≥ 270%` | `1.042 × 10⁻¹⁸` | `9.60 × 10¹⁷` | `61.57%` |
 
 ---
 
-## Research & Training Toolchains (`code/tools/`)
+## Web App vs. Local Native Deployment
 
-| Tool | Purpose | Documentation |
+| Mode | Best For | Key Differences |
 | --- | --- | --- |
-| `NN_trainer` | 5-operator C++/CUDA/TensorRT + PyTorch pipeline (`sample`, `train`, `compose`, `evaluate`, `distill`) for Intermediate `16×16 / 40` high-potential (`3BV/DOM > 160%`) ThrP networks | [code/tools/NN_trainer/README.md](code/tools/NN_trainer/README.md) |
-| `fifty_fifty_catalog` | Generates the built-in 50-50 pattern catalog from `patterns.csv` (533 templates) | `code/tools/fifty_fifty_catalog/` |
-| `NN_replay_export` | Exports neural-network self-play replays for inspection | `code/tools/NN_replay_export/` |
+| **Live Web App** | Everyday play, analysis, replay review, and normal board generation | Zero install; runs single-threaded in the browser via WebAssembly (~100k nodes/s Anytime search) |
+| **Local Native Build (Windows)** | Heavy compute (large boards, high-ZNT board generation, deep endgame bruteforce) | Same browser UI backed by a local native C++20 HTTP server: enables **multi-threaded endgame bruteforce and board generation**, ~400k nodes/s Anytime search (~4× faster) |
 
-### Research Reports
+### Building Locally on Windows
+
+- **MinGW-w64 (C++20)**: Run `build.bat` to compile and launch the local server in your browser (`build.bat --build-only` compiles `build-mingw/mss018.exe` without launching; run from the repo root so it loads `code/ui/web/` and the shared model). Update the MinGW path at the top of `build.bat` if it is not installed under `D:/codeenvset/mingw64/bin/`.
+- **Visual Studio**: Open `vs/mss.sln` directly (run `sync_vs.bat` after adding or removing source files).
+
+---
+
+## Documentation & Research Tools
+
+Active source lives under `code/` (`core/` containers, `game/` board state, `algo/` the three solver engines, `ui/` native server & web UI, and `tools/` offline toolchains). Detailed conventions, model reports, and tool build instructions live in their own docs:
 
 - [Documentation Index](docs/README.md)
-- [ThrP Neural Network Model Evolution](docs/report/thrp-model-evolution.md)
-
----
-
-## Building & Running
-
-### 1. Native Windows Desktop App (Local HTTP Server)
-
-The native build enables multi-threaded endgame bruteforce and starts a local HTTP server that opens the UI in your browser.
-
-- **MinGW-w64 (C++20)**: On Windows, run `build.bat` with PowerShell and MinGW-w64 installed under `D:/codeenvset/mingw64`. Use `build.bat --build-only` to compile without launching. Run `build-mingw/mss018.exe` from the repository root so it can serve `code/ui/web/` and load the shared network weights.
-  *Note:* `build.bat` defaults to the local toolchain path `D:/codeenvset/mingw64/bin/`. Update `$compiler` and the `mingw32-make.exe` path in `build.bat` to match your environment, or compile all `code/**/*.cpp` excluding `code/tools/`, `code/test/` and `code/ui/wasm_entry.cpp` with `-std=c++20 -O2 -march=x86-64 -Icode` and link `-ldbghelp -lws2_32 -lshell32 -luser32 -lole32 -lshlwapi`.
-- **Visual Studio**: Open `vs/mss.sln` (kept in sync via `sync_vs.bat`).
-
-### 2. WebAssembly build and deployment
-
-For static hosting, activate Emscripten, run `python code/ui/build_wasm.py` and serve `code/ui/web/` over HTTP. An optional positional directory redirects the generated JS and WASM. For releases only, `--publish` builds a complete site and pushes to origin/gh-pages. Review local changes before using `publish.bat`, which also commits changes and pushes main.
-
-### 3. Research Tools
-
-Build these separately from the application. Use `g++ -std=c++20 -O2 -Wall -Wextra -Icode` and link engine sources from code/core, code/game and code/algo.
-
-- **fifty_fifty_catalog** takes patterns.csv and an output header path. Compare the generated catalog with the engine header before replacing it.
-- **[NN_trainer](code/tools/NN_trainer/README.md)** provides sampling, evaluation, distillation and Python training. Use build.sh with ORT_DIR pointing to ONNX Runtime GPU. Single-policy evaluation accepts raw .f32 on CPU. The inference binaries still link ONNX Runtime, CUDA runtime and zlib. Match runtime DLLs to the headers.
-- **NN_replay_export** produces HTML from `--policy w64.f32 --board FILE --out replay.html`. Link the same inference libraries and NN_trainer's infer_reservoir.cpp, game_play.cpp, parallel_game_runner.cpp and composer.cpp.
-
-See [NN_trainer](code/tools/NN_trainer/README.md) for the weight format and export instructions.
-
-[Documentation](docs/README.md) · [MIT license](LICENSE)
+- [ThrP Neural Network Model Evolution (`tau v1` → `anchor v2`)](docs/report/thrp-model-evolution.md)
+- [NN_trainer Training & Sampling Toolchain](code/tools/NN_trainer/README.md) (alongside `code/tools/fifty_fifty_catalog/` and `code/tools/NN_replay_export/`)
 
 ---
 
