@@ -1,6 +1,6 @@
-import {zntDistributions} from "./znt_data.js?t=1798507093";
-import {locale, tr, numberText, formatCount} from "./i18n.js?t=1798507093";
-import {setLocalizedText} from "./view.js?t=1798507093";
+import {zntDistributions} from "./znt_data.js?t=1798516750";
+import {locale, tr, numberText, formatCount} from "./i18n.js?t=1798516750";
+import {setLocalizedText} from "./view.js?t=1798516750";
 const zntDialog = document.getElementById("znt-dialog");
 const zntDifficulty = document.getElementById("znt-difficulty");
 const zntFrequency = document.getElementById("znt-frequency");
