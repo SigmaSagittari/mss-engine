@@ -36,17 +36,17 @@ struct Session {
     // 每次 advance 仅推进给定额度，返回后由调用方决定继续或停止。stop 释放任务并保留已发布快照。
     //
     // 通用字段
-    //   Spec = {rows,cols,mines}，各边 1..100，格号从 0 行优先。seed 为高位在前的 32 位十六进制串。
+    //   Spec = {rows,cols,mines}，各边 1..100，格号从 0 行优先。
     //   Ratio = {numerator,denominator}。超出 JS 安全范围的计数和预算统一用十进制串。
     //   Action = {kind:open|chord|flag|unflag,cell}；Move = {kind:open|chord,cell,addFlags,removeFlags}，
     //   掩码位序同 Topology。flags、requested、opening 均为互异格号数组。
     //   Board = {rows,cols,mines,cells,flags,opens,candidates?}，cells 为行优先字符串，字符 ?012345678MS。分析中默认全部旗已使用。
     //   candidates 是独立的 G 标记格号数组，效率分析可指定数字格双击，M/S 为强制雷/安全。Layout = {rows,cols,mines,layout}，layout 为行优先 01 串。
-    //   Replay = {rows,cols,mines,source,actions,cursor}，source 为 {seed,firstCell} 或 {layout}，
-    //   未布雷 firstCell 为 null。actions 为 Action 数组，cursor 为已执行的原始操作数。
+    //   Replay = {rows,cols,mines,source,actions,cursor}，source 为 {layout}。
+    //   actions 为 Action 数组，cursor 为已执行的原始操作数。
     //   Play = {board:Board,state:Running|Won|Lost,generated,cursor,length,clicks,actions:Action[]}，length 与 actions 均包含未来操作，按原始顺序记录 {kind,cell}。
     //
-    // 种子局布雷后附 seed，终局附 layout,threeBV,solvedThreeBV，Lost 另附 exploded 格号。
+    // 终局附 layout,threeBV,solvedThreeBV，Lost 另附 exploded 格号。
     // session/info {} -> {version,buildTime,templateCount,maxThreads,modelLoaded,modelRows,modelCols,conditional}。
     // 未加载模型时行列为 0。WASM 线程上限为 1。
     // Play
@@ -54,17 +54,18 @@ struct Session {
     // play/new、play/action、play/seek、play/eff/accept、editor/play、reviewer/play 可传 probability 布尔值，默认关闭。
     // 开启时进行中的至多 1024 格对局随 Play 返回 probability；更大盘面单独请求。
     // 找盘采纳后 cursor 为零时附 opening 最大零区格号，普通开局和分享码不保存。
-    //   play/new {rows,cols,mines,seed?} -> Play，标准难度也传 Spec。省略种子时由会话生成。
+    //   play/new {rows,cols,mines} -> Play，标准难度也传 Spec。首次开格时随机布雷，保证该格安全。
     //   play/action Action 或 {kind:playUntilNoSafe} -> Play，自动操作逐次记入原始流。
     //   play/seek {cursor} -> Play，向后逐次 Game::undo，向前重放。保留已生成雷图和失败前历史；
     //   拖动不截断，只有新有效操作覆盖未来。play/analysis {} -> Board，play/editor {} -> Layout（未布雷时按当前规格独立随机布雷，保留原局）。
-    //   短边超过 16 格时，终局 zini 与找盘命中的 dom 均返回 -1，表示未计算精确最少击数。
+    //   短边超过 16 格时，终局 zini 返回 -1，表示未计算精确最少击数。
     //   play/result {} -> {zini}，仅终局可查询。
     //   play/reviewer {} -> {length,rows,cols,mines,generated}（须终局，载入复盘并定位到起点）。
-    //   play/eff/start {rows,cols,mines,seed,target:Ratio,extraClicks} -> Progress，续搜时以 nextSeed 启动。
-    //   play/eff/advance {attemptBudget}、play/eff/progress {}、play/eff/stop {} -> Progress。
-    //   Progress = {status:Searching|Found|Stopped,attempts,domCalls,nextSeed}，命中另带 {seed,opening,board:Layout,threeBV,dom}。
-    //   每次拒绝后通过 EffBoardGen 回调检查本批额度。play/eff/accept {} -> Play，采用命中雷图。
+    //   play/eff/start {rows,cols,mines,seed,target:Ratio,extraClicks,threads?} -> Progress，seed 仅用作找盘起点，为高位在前的 32 位十六进制串。
+    //   threads 省略或 WASM 下固定为 1；本机多核下钳制在 [1, maxThreads] 内。
+    //   play/eff/advance {attemptBudget?}、play/eff/progress {}、play/eff/stop {} -> Progress。
+    //   Progress = {status:Searching|Found|Stopped,attempts,domCalls}，命中另带 {opening,board:Layout,threeBV,dom}。
+    //   命中盘未用精确复核时 dom 为 null。play/eff/accept {} -> Play，采用命中雷图，保留自由首击。
     //
     // Analysis
     //   analysis/set Board -> Board，analysis/edit {changes?:[{cell,value}],flags?,opens?,candidates?} -> Board。
@@ -113,6 +114,7 @@ struct Session {
     //
     // 分享
     //   url/encode {mode:Play|Analysis|Editor|Reviewer} -> {fragment}，取对应当前状态，分别为 #p、#a、#e。
+    //   Play 与 Reviewer 均使用 #p，布雷后保存完整雷图，未布雷时仅保存规格和插拔旗记录。
     //   url/decode {fragment} -> {mode,state}，校验成功再恢复对应模式，state 分别为 Play、Board、Layout。
     std::string handle(const std::string &path, const std::string &jsonBody);
 

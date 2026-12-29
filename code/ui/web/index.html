@@ -229,7 +229,7 @@
                 <label class="settings-row"><span data-i18n="difficulty"></span><select id="difficulty">
                     <option value="beginner" data-i18n="beginner"></option>
                     <option value="intermediate" data-i18n="intermediate"></option>
-                    <option value="advanced" selected data-i18n="advanced"></option>
+                    <option value="expert" selected data-i18n="expert"></option>
                     <option value="custom" data-i18n="custom"></option>
                 </select></label>
                 <fieldset id="custom-settings" class="search-widths" hidden disabled>
@@ -249,10 +249,6 @@
                         <button id="open-znt" type="button" aria-haspopup="dialog" data-i18n="zntDistribution"></button>
                     </p>
                 </div>
-                <label class="settings-group" for="rng-seed"><span data-i18n="seedLabel"></span>
-                    <input id="rng-seed" type="text" maxlength="32" pattern="[0-9a-fA-F]{32}" data-i18n-title="seedTip" spellcheck="false" data-i18n-placeholder="seedPlaceholder">
-                </label>
-                <button id="reuse-seed" type="button" data-i18n="reuseSeed"></button>
             </div>
             <div class="dialog-footer">
                 <span id="eff-progress" class="eff-progress" role="status"></span>
@@ -265,7 +261,7 @@
             <select id="znt-difficulty" data-i18n-aria-label="difficulty">
                 <option value="beginner" data-i18n="beginner"></option>
                 <option value="intermediate" data-i18n="intermediate"></option>
-                <option value="advanced" data-i18n="advanced"></option>
+                <option value="expert" data-i18n="expert"></option>
             </select>
             <button type="button" data-close data-i18n="close"></button>
         </div>
@@ -325,6 +321,8 @@
                 <label class="settings-tab" id="settings-tab-winrate" for="settings-category-winrate"></label>
                 <input class="settings-category-radio" id="settings-category-thrp" type="radio" name="settings-category" value="thrp">
                 <label class="settings-tab" data-efficiency-only id="settings-tab-thrp" for="settings-category-thrp" data-i18n="thrpSolver"></label>
+                <input class="settings-category-radio" id="settings-category-threads" type="radio" name="settings-category" value="threads">
+                <label class="settings-tab" id="settings-tab-threads" for="settings-category-threads" data-i18n="multithreading"></label>
                 <input class="settings-category-radio" id="settings-category-display" type="radio" name="settings-category" value="display">
                 <label class="settings-tab" id="settings-tab-display" for="settings-category-display" data-i18n="display"></label>
                 <input class="settings-category-radio" id="settings-category-interaction" type="radio" name="settings-category" value="interaction">
@@ -346,8 +344,6 @@
                             <label class="settings-row"><span data-i18n="belowLayouts"></span><input id="endgame-candidate-limit" type="number" min="1" step="1" value="1000"></label>
                             <label class="settings-row"><span data-i18n="cacheMemoryLimit"></span><input id="endgame-cache-memory-limit" type="number" min="0" max="2147483647" step="1" value="2560"></label>
                             <label class="settings-row"><span data-i18n="scoringScope"></span><select id="endgame-check-all-moves"><option value="best" data-i18n="bestOnly"></option><option value="all" data-i18n="allCandidates"></option></select></label>
-                            <label class="settings-row"><span data-i18n="multithreading"></span><input id="endgame-multithread" type="checkbox" ></label>
-                            <label class="settings-row" id="endgame-max-threads-row"><span data-i18n="threadLimit"></span><input id="endgame-max-threads" type="number" min="1" max="2147483647" step="1" value="1"></label>
                         </div>
                     </section>
                     <section class="settings-group">
@@ -402,6 +398,19 @@
                             <label class="settings-row"><span data-i18n="thrpDomLimit"></span><input id="thrp-cus-dom-limit" name="cusDomLimit" type="number" min="0" max="2147483647" step="1" value="0"></label>
                         </div>
                         <p class="settings-caption" data-i18n="thrpCusRule"></p>
+                    </section>
+                </section>
+                <section id="settings-threads" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-threads">
+                    <section class="settings-group">
+                        <label class="settings-row"><span data-i18n="multithreading"></span><input id="multithread-enabled" type="checkbox"></label>
+                        <label class="settings-row" id="max-threads-row"><span data-i18n="threadLimit"></span><input id="max-threads" type="number" min="1" max="2147483647" step="1" value="1"></label>
+                    </section>
+                    <section class="settings-group">
+                        <h3 data-i18n="threadScopeTitle"></h3>
+                        <ul class="settings-scope-list">
+                            <li data-i18n="threadScopeWinrateBrute"></li>
+                            <li data-i18n="threadScopeEffGen"></li>
+                        </ul>
                     </section>
                 </section>
                 <section id="settings-display" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-display">

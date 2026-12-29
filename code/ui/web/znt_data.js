@@ -414,7 +414,7 @@ const zntCounts = {
         [73,147,1], [74,125,1], [74,128,1], [74,129,1], [74,130,1], [74,135,1], [74,136,1], [74,140,1],
         [75,134,1], [75,135,1], [75,139,1],
     ],
-    advanced: [
+    expert: [
         [66,89,1], [67,76,1], [68,92,1], [69,79,1], [69,81,1], [69,89,1], [69,90,2], [69,95,1],
         [70,87,1], [70,88,2], [70,89,1], [70,91,1], [70,93,1], [70,97,1], [71,85,1], [71,86,1],
         [71,90,2], [71,92,2], [71,94,2], [71,102,1], [71,104,1], [71,105,1], [72,87,1], [72,90,1],
@@ -1776,6 +1776,6 @@ const zntSplitSamples = [
 const zntDistributions = {
     beginner: { exhaustive: true, natural: zntCounts.beginner, estimates: [], weighted: [] },
     intermediate: { natural: zntCounts.intermediate, estimates: zntIntermediate, weighted: zntSplitSamples, tailStart: 270 },
-    advanced: { natural: zntCounts.advanced, estimates: [], weighted: [] },
+    expert: { natural: zntCounts.expert, estimates: [], weighted: [] },
 };
 export {zntDistributions};

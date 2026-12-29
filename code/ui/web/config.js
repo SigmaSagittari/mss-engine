@@ -5,6 +5,10 @@ export function riskSettings() {
     return {prefix:value("template-prefix"), eventLimit:value("ltr-event-limit")};
 }
 
+export function threadCount() {
+    return byId("multithread-enabled").checked ? value("max-threads") : 1;
+}
+
 export function winConfig() {
     const {prefix,eventLimit} = riskSettings();
     const budget = value("policy-node-budget");
@@ -16,7 +20,7 @@ export function winConfig() {
     const config = {anytime};
     if (byId("endgame-enabled").checked) config.exact = {
         layoutLimit:value("endgame-candidate-limit"),
-        threads:byId("endgame-multithread").checked ? value("endgame-max-threads") : 1,
+        threads:threadCount(),
         rootMode:byId("endgame-check-all-moves").value === "all" ? "All" : "Best",
         cacheMemoryLimit:value("endgame-cache-memory-limit") * 1048576
     };

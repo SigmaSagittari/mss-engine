@@ -11,12 +11,14 @@
 #include <memory>
 #include <random>
 #include <thread>
+#include <vector>
 
 #include "algo/thrp_engine/base/three_bv.h"
 #include "algo/thrp_engine/base/topology.h"
 #include "algo/thrp_engine/board_gen/eff_board_gen.h"
 #include "algo/thrp_engine/dom/dom_solver.h"
 #include "algo/winrate_engine/long_term_risk/long_term_risk.h"
+#include "core/algorithm/rng.h"
 #include "ui/internal/codec.h"
 #include "ui/internal/json.h"
 
@@ -71,11 +73,10 @@ struct Session::State {
     struct Finder {
         enum class Status { Idle, Searching, Found, Stopped };
         Status status;
-        int rows, cols, mines;
+        int rows, cols, mines, threads;
         thrp::EffBoardGen::Config config;
         thrp::EffBoardGen::Result result;
-        int bv, dom;
-        Finder() : status(Status::Idle), rows(0), cols(0), mines(0), config{}, bv(0), dom(0) {}
+        Finder() : status(Status::Idle), rows(0), cols(0), mines(0), threads(1), config{} {}
     } finder;
 
     struct Replay {
@@ -214,11 +215,9 @@ struct Session::State {
         const auto [lo, b] = std::from_chars(p + 16, p + 32, out.lo, 16);
         return hi == p + 16 && lo == p + 32 && a == std::errc() && b == std::errc();
     }
-    std::string hex(U128 value) const {
-        std::string s(32, '0');
-        for (int i = 0; i < 32; ++i)
-            s[31 - i] = "0123456789abcdef"[((i < 16 ? value.lo : value.hi) >> (4 * (i % 16))) & 15];
-        return s;
+    U128 randomSeed() const {
+        std::random_device random;
+        return {((unsigned long long)random() << 32) | random(), ((unsigned long long)random() << 32) | random()};
     }
     bool ratio(int id, thrp::Ratio &out) const {
         int n = 0, d = 0;
@@ -367,9 +366,6 @@ struct Session::State {
             if (!playProbability(out)) out.null();
         }
         out.key("clicks"); out.integer(game->clicks());
-        if (play.source == PlayState::Source::Seed && game->generated()) {
-            out.key("seed"); out.string(hex(play.seed));
-        }
         if (game->state() != Game::State::Running) {
             out.key("layout"); out.string(layoutText(game->mines()));
             out.key("threeBV"); out.integer(thrp::ThreeBV().threeBV(game->mines()));
@@ -382,10 +378,8 @@ struct Session::State {
     }
 
     Game *create(const PlayState &s) const {
-        if (s.source == PlayState::Source::Editor) return new Game(s.layout);
-        Game *g = new Game(s.rows, s.cols, s.mines, s.seed);
-        if (s.firstCell >= 0) g->generate(s.firstCell);
-        return g;
+        if (s.layout.rows()) return new Game(s.layout);
+        return new Game(s.rows, s.cols, s.mines, randomSeed());
     }
     bool apply(Game &g, Review::Action a, int &hit) {
         if (g.state() != Game::State::Running) return false;
@@ -426,8 +420,9 @@ struct Session::State {
     }
     bool record(Review::Action a) {
         if (a.kind == Kind::Open && !game->generated() && !game->flags().test(a.cell)) {
-            play.firstCell = a.cell;
-            play.seed = game->generate(a.cell);
+            // 在 Game 记录首击之前布雷，撤销首击也不改变这张雷图。
+            game->generate(a.cell);
+            play.layout = game->mines();
         }
         if (!apply(*game, a, exploded)) return false;
         play.actions.resize(play.cursor);
@@ -960,16 +955,7 @@ struct Session::State {
         const int source = field("source"), actions = field("actions");
         if (actions < 0 || input[actions].kind != Json::Array) return false;
         const int size = s.rows * s.cols;
-        s.firstCell = -1;
-        if (field(source, "layout") >= 0) {
-            s.source = PlayState::Source::Editor;
-            if (field(source, "seed") >= 0 || !layout(field(source, "layout"), s.rows, s.cols, s.mines, s.layout)) return false;
-        } else {
-            s.source = PlayState::Source::Seed;
-            const int first = field(source, "firstCell");
-            if (!seed(field(source, "seed"), s.seed) || first < 0) return false;
-            if (input[first].kind != Json::Null && (!number(first, s.firstCell) || s.firstCell >= size)) return false;
-        }
+        if (!layout(field(source, "layout"), s.rows, s.cols, s.mines, s.layout)) return false;
         // 旧回放的自动开格只记录整批结果。沿用 Play 的逐格动作展开，保留原始帧边界。
         const bool legacy = field("legacy") >= 0;
         std::unique_ptr<Game> trial;
@@ -1125,14 +1111,23 @@ struct Session::State {
         Finder &f = finder;
         thrp::EffBoardGen::Result &r = f.result;
         if (op == "start") {
-            int rows = 0, cols = 0, mines = 0;
+            int rows = 0, cols = 0, mines = 0, threads = 1;
             U128 initial;
             thrp::EffBoardGen::Config cfg{};
             if (!spec(0, rows, cols, mines) || mines == rows * cols || !seed(field("seed"), initial) ||
                 !ratio(field("target"), cfg.target) || !cfg.target.numerator || !number(field("extraClicks"), cfg.extraClicks)) return false;
+            if (field("threads") >= 0) {
+                if (!number(field("threads"), threads) || !threads) return false;
+            }
+#ifdef __EMSCRIPTEN__
+            threads = 1;
+#else
+            threads = std::min(threads, (int)std::max(1u, std::thread::hardware_concurrency()));
+#endif
             f.rows = rows;
             f.cols = cols;
             f.mines = mines;
+            f.threads = threads;
             f.config = cfg;
             r.nextSeed = initial;
             r.attempts = r.domCalls = 0;
@@ -1147,25 +1142,89 @@ struct Session::State {
                 if (!number(field("attemptBudget"), attempts) || !attempts) return false;
             } else if (!task) return false;
             const long long old = r.attempts, dom = r.domCalls;
-            const bool found = thrp::EffBoardGen().find(f.rows, f.cols, f.mines, r.nextSeed, f.config, r,
-                [&](const thrp::EffBoardGen::Progress &p) {
+            // find 首次检查取消时就可能收到进度请求，不能把上一批计入两次。
+            r.attempts = r.domCalls = 0;
 #ifndef __EMSCRIPTEN__
-                    if (!(p.attempts & 1023)) progress(old + p.attempts, dom + p.domCalls);
+            const int workers = attempts ? std::min(f.threads, attempts) : f.threads;
+            if (workers > 1) {
+                Random seeder(r.nextSeed.lo, r.nextSeed.hi);
+                std::vector<U128> seeds((std::size_t)workers);
+                for (int i = 0; i < workers; ++i) seeds[(std::size_t)i] = {seeder.next(), seeder.next()};
+                r.nextSeed = {seeder.next(), seeder.next()};
+
+                std::vector<thrp::EffBoardGen::Result> results((std::size_t)workers);
+                std::atomic<bool> done{false};
+                std::atomic<int> winner{-1};
+                std::atomic<long long> batchAttempts{0}, batchDomCalls{0};
+
+                auto runWorker = [&](int id) {
+                    const long long quota = attempts ? (attempts / workers + (id < attempts % workers ? 1 : 0)) : 0;
+                    long long syncedAtt = 0, syncedDom = 0;
+                    thrp::EffBoardGen::Result &local = results[(std::size_t)id];
+                    const bool hit = thrp::EffBoardGen().find(f.rows, f.cols, f.mines, seeds[(std::size_t)id], f.config, local,
+                        [&](const thrp::EffBoardGen::Progress &p) {
+                            if (!(p.attempts & 1023)) {
+                                const long long dAtt = p.attempts - syncedAtt, dDom = p.domCalls - syncedDom;
+                                const long long totAtt = batchAttempts.fetch_add(dAtt, std::memory_order_relaxed) + dAtt;
+                                const long long totDom = batchDomCalls.fetch_add(dDom, std::memory_order_relaxed) + dDom;
+                                syncedAtt = p.attempts;
+                                syncedDom = p.domCalls;
+                                if (id == 0) progress(old + totAtt, dom + totDom);
+                            }
+                            return !quota || p.attempts < quota;
+                        }, [&] {
+                            return !done.load(std::memory_order_relaxed) && running();
+                        });
+                    batchAttempts.fetch_add(local.attempts - syncedAtt, std::memory_order_relaxed);
+                    batchDomCalls.fetch_add(local.domCalls - syncedDom, std::memory_order_relaxed);
+                    if (hit) {
+                        int expected = -1;
+                        winner.compare_exchange_strong(expected, id, std::memory_order_acq_rel);
+                        done.store(true, std::memory_order_relaxed);
+                    }
+                };
+
+                std::vector<std::thread> pool;
+                pool.reserve((std::size_t)(workers - 1));
+                for (int i = 1; i < workers; ++i) pool.emplace_back(runWorker, i);
+                runWorker(0);
+                for (std::thread &t : pool) t.join();
+
+                const long long totalAtt = old + batchAttempts.load(std::memory_order_relaxed);
+                const long long totalDom = dom + batchDomCalls.load(std::memory_order_relaxed);
+                const int won = winner.load(std::memory_order_acquire);
+                if (won >= 0) {
+                    thrp::EffBoardGen::Result &best = results[(std::size_t)won];
+                    r.found = true;
+                    r.mines.swap(best.mines);
+                    r.opening.swap(best.opening);
+                    r.seed = best.seed;
+                    r.threeBV = best.threeBV;
+                    r.dom = best.dom;
+                    f.status = Status::Found;
+                }
+                r.attempts = totalAtt;
+                r.domCalls = totalDom;
+                progress(totalAtt, totalDom);
+            } else
 #endif
-                    return !attempts || p.attempts < attempts;
-                }, [&] {
+            {
+                const bool found = thrp::EffBoardGen().find(f.rows, f.cols, f.mines, r.nextSeed, f.config, r,
+                    [&](const thrp::EffBoardGen::Progress &p) {
+#ifndef __EMSCRIPTEN__
+                        if (!(p.attempts & 1023)) progress(old + p.attempts, dom + p.domCalls);
+#endif
+                        return !attempts || p.attempts < attempts;
+                    }, [&] {
 #ifdef __EMSCRIPTEN__
-                    return finding(old + r.attempts, dom + r.domCalls);
+                        return finding(old + r.attempts, dom + r.domCalls);
 #else
-                    return running();
+                        return running();
 #endif
-                });
-            r.attempts += old;
-            r.domCalls += dom;
-            if (found) {
-                f.status = Status::Found;
-                f.bv = thrp::ThreeBV().threeBV(r.mines);
-                f.dom = std::min(f.rows, f.cols) <= 16 ? thrp::Dom().minimum(r.mines) : -1;
+                    });
+                r.attempts += old;
+                r.domCalls += dom;
+                if (found) f.status = Status::Found;
             }
         } else if (op == "stop") {
             if (f.status == Status::Searching) f.status = Status::Stopped;
@@ -1174,7 +1233,7 @@ struct Session::State {
                 error = Error::InvalidState;
                 return false;
             }
-            begin({f.rows, f.cols, f.mines, PlayState::Source::Seed, r.seed, r.opening[0], {}, {}, 0}, 0);
+            begin({f.rows, f.cols, f.mines, r.mines, {}, 0}, 0);
             opening = r.opening;
             writePlay(out);
             return true;
@@ -1186,12 +1245,12 @@ struct Session::State {
         out.key("status"); out.string(f.status == Status::Found ? "Found" : f.status == Status::Searching ? "Searching" : "Stopped");
         out.key("attempts"); large(out, r.attempts);
         out.key("domCalls"); large(out, r.domCalls);
-        out.key("nextSeed"); out.string(hex(r.nextSeed));
         if (f.status == Status::Found) {
-            out.key("seed"); out.string(hex(r.seed));
             out.key("board"); writeLayout(out, r.mines, f.mines);
-            out.key("threeBV"); out.integer(f.bv);
-            out.key("dom"); out.integer(f.dom);
+            out.key("threeBV"); out.integer(r.threeBV);
+            out.key("dom");
+            if (r.dom < 0) out.null();
+            else out.integer(r.dom);
             out.key("opening"); out.array();
             for (int i = 0; i < r.opening.size; ++i) out.integer(r.opening[i]);
             out.end();
@@ -1292,14 +1351,6 @@ struct Session::State {
         if (path == "/api/play/new") {
             PlayState s{};
             if (!spec(0, s.rows, s.cols, s.mines) || s.mines == s.rows * s.cols) return false;
-            s.source = PlayState::Source::Seed;
-            s.firstCell = -1;
-            if (field("seed") >= 0) {
-                if (!seed(field("seed"), s.seed)) return false;
-            } else {
-                std::random_device random;
-                s.seed = {((unsigned long long)random() << 32) | random(), ((unsigned long long)random() << 32) | random()};
-            }
             begin(s, s.cursor);
             writePlay(out);
             return true;
@@ -1357,8 +1408,8 @@ struct Session::State {
             if (path == "/api/play/editor") {
                 if (game->generated()) editor = {play.rows, play.cols, play.mines, game->mines()};
                 else {
-                    std::random_device seed;
-                    Random random(((unsigned long long)seed() << 32) | seed(), ((unsigned long long)seed() << 32) | seed());
+                    const U128 seed = randomSeed();
+                    Random random(seed.lo, seed.hi);
                     editor = {play.rows, play.cols, play.mines, Grid<char>(play.rows, play.cols, 0)};
                     Minefield().generate(editor.layout, play.mines, random);
                 }
@@ -1378,7 +1429,7 @@ struct Session::State {
                 error = Error::InvalidState;
                 return false;
             }
-            begin({editor.rows, editor.cols, editor.mines, PlayState::Source::Editor, {}, -1, editor.layout, {}, 0}, 0);
+            begin({editor.rows, editor.cols, editor.mines, editor.layout, {}, 0}, 0);
             writePlay(out);
             return true;
         }

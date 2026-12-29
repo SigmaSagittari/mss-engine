@@ -12,13 +12,8 @@ struct EditorState {
 };
 
 struct PlayState {
-    enum class Source { Seed, Editor };
-
     int rows, cols, mines;
-    Source source;
-    U128 seed; // 种子局的起始种子。
-    int firstCell; // 种子局首格，未布雷或自摆局为 -1。
-    Grid<char> layout; // 仅自摆局保存雷图。
+    Grid<char> layout; // 行优先 0/1 雷图。未布雷时为空，撤销首击后仍保留已生成的雷图。
     vector<Review::Action> actions; // 包含游标之后可重放的原始操作。
     int cursor; // 已执行操作数。
 };

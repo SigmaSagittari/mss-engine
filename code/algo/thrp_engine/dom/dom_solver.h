@@ -52,12 +52,20 @@ struct Dom {
                        std::uint64_t jointMemoryBytes, span<BatchResult> result);
 
   private:
+    friend struct EffBoardGen;
+    // 仅供 EffBoardGen 内部中级快速通道使用：直接用已算好的 16×16 位图与零区编号建图，
+    // 省去展开 Grid<char> 和重新 BFS；语义与公开 minimum(mines, budget) 完全一致。
+    int minimum16(const unsigned long long (&mines)[4], const unsigned long long (&zeros)[4],
+                  const unsigned long long (&isolated)[4], const unsigned char (&zeroId)[256], int budget);
+
     enum class Trace { None, First, All };
     struct Workspace;
     Workspace &getWorkspace();
 
     template <class Graph>
     void buildGraph(Graph &graph, const Position::State *position);
+    template <class Graph>
+    void connect(Graph &graph);
     template <class Graph>
     int partition(Graph &graph, bool reduce);
     template <class Graph, class Component>

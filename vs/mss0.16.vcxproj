@@ -95,7 +95,10 @@
     <ClCompile Include="..\code\algo\thrp_engine\base\scoring.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\base\three_bv.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\base\topology.cpp" />
+    <ClCompile Include="..\code\algo\thrp_engine\board_gen\beginner.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\board_gen\eff_board_gen.cpp" />
+    <ClCompile Include="..\code\algo\thrp_engine\board_gen\expert.cpp" />
+    <ClCompile Include="..\code\algo\thrp_engine\board_gen\intermediate.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\bruteforce\bruteforce.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\bruteforce\plan_table.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\dom\dom_solver.cpp" />
@@ -146,7 +149,10 @@
     <ClInclude Include="..\code\algo\thrp_engine\base\scoring.h" />
     <ClInclude Include="..\code\algo\thrp_engine\base\three_bv.h" />
     <ClInclude Include="..\code\algo\thrp_engine\base\topology.h" />
+    <ClInclude Include="..\code\algo\thrp_engine\board_gen\beginner.h" />
     <ClInclude Include="..\code\algo\thrp_engine\board_gen\eff_board_gen.h" />
+    <ClInclude Include="..\code\algo\thrp_engine\board_gen\expert.h" />
+    <ClInclude Include="..\code\algo\thrp_engine\board_gen\intermediate.h" />
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\bruteforce.h" />
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\plan_table.h" />
     <ClInclude Include="..\code\algo\thrp_engine\dom\dom_solver.h" />

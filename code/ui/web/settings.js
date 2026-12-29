@@ -9,8 +9,8 @@ const bruteEnabled = byId("endgame-enabled");
 const endgameCandidateLimit = byId("endgame-candidate-limit");
 const endgameCacheMemoryLimit = byId("endgame-cache-memory-limit");
 const endgameCheckAllMoves = byId("endgame-check-all-moves");
-const endgameMultithread = byId("endgame-multithread");
-const endgameMaxThreads = byId("endgame-max-threads");
+const multithreadEnabled = byId("multithread-enabled");
+const maxThreads = byId("max-threads");
 const storagePrefix = "mss:0.18:";
 const environmentKey = storagePrefix + "environment";
 
@@ -49,9 +49,9 @@ function updateThrPStrategy() {
 }
 function updatePolicySettings() {
     byId("brute-settings").hidden = !bruteEnabled.checked;
-    byId("endgame-max-threads-row").hidden = !endgameMultithread.checked;
-    for (const input of [endgameCandidateLimit, endgameCacheMemoryLimit, endgameCheckAllMoves, endgameMultithread]) input.disabled = !bruteEnabled.checked;
-    endgameMaxThreads.disabled = !bruteEnabled.checked || !endgameMultithread.checked;
+    for (const input of [endgameCandidateLimit, endgameCacheMemoryLimit, endgameCheckAllMoves]) input.disabled = !bruteEnabled.checked;
+    byId("max-threads-row").hidden = !multithreadEnabled.checked;
+    maxThreads.disabled = !multithreadEnabled.checked;
 }
 function isEfficiency() {
     return environment.value === "efficiency";
@@ -64,7 +64,6 @@ function loadWinrateSettings(name) {
         if (saved === null) input[property] = initial;
         else input[property] = property === "checked" ? saved === "true" : saved;
     }
-    if (endgameMaxThreads.max === "1") endgameMultithread.checked = false;
 }
 
 function selectEnvironment(name) {
@@ -119,10 +118,12 @@ export function initSettings(info, refresh) {
     templatePrefix.max = info.templateCount;
     templatePrefix.value = Math.min(100, info.templateCount);
     bruteEnabled.checked = true;
-    endgameMaxThreads.max = info.maxThreads;
-    endgameMaxThreads.value = Math.min(5, info.maxThreads);
-    endgameMultithread.checked = info.maxThreads > 1;
-    endgameMultithread.closest("label").hidden = info.maxThreads === 1;
+    const singleThread = info.maxThreads <= 1;
+    byId("settings-category-threads").disabled = singleThread;
+    byId("settings-tab-threads").hidden = singleThread;
+    maxThreads.max = info.maxThreads;
+    maxThreads.value = Math.min(5, info.maxThreads);
+    multithreadEnabled.checked = !singleThread;
     for (const input of settingsDialog.querySelectorAll("input:not([type=radio]), select")) {
         if (input === score) continue;
         const separate = input.closest("#settings-winrate");
@@ -140,9 +141,11 @@ export function initSettings(info, refresh) {
             }
             localStorage.setItem(key(), input[property]);
             updateSettings();
-            refresh(separate || input.closest("#settings-thrp") ? "solver" : input.id);
+            refresh(separate || input.closest("#settings-thrp") || input.closest("#settings-threads") ? "solver" : input.id);
         });
     }
+    if (singleThread) multithreadEnabled.checked = false;
+    else if (maxThreads.valueAsNumber > info.maxThreads || !maxThreads.checkValidity()) maxThreads.value = Math.min(5, info.maxThreads);
     environment.onchange = () => {
         selectEnvironment(environment.value);
         refresh("environment");

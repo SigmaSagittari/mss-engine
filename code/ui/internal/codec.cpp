@@ -114,13 +114,6 @@ struct Codec::Stream {
         return (int)(result - 1);
     }
 
-    unsigned long long word(unsigned long long value) {
-        unsigned long long result = 0;
-        for (int shift = 48; shift >= 0; shift -= 16)
-            result = (result << 16) | uniform(65536, (value >> shift) & 65535);
-        return result;
-    }
-
     int preset(int rows, int cols, int mines) const {
         if (rows == 9 && cols == 9 && mines == 10) return 0;
         if (rows == 16 && cols == 16 && mines == 40) return 1;
@@ -252,7 +245,7 @@ struct Codec::Stream {
 
     Workspace &getWorkspace();
 
-    bool replay(Game &game, const PlayState &src, PlayState &dst, int count, bool reuse) {
+    bool replay(Game &game, const PlayState &src, PlayState &dst, int count) {
         using Kind = Review::Action::Kind;
         Workspace &workspace = getWorkspace();
         thrp::Topology &topology = workspace.topology;
@@ -299,12 +292,6 @@ struct Codec::Stream {
             }
             const int cell = list[uniform((int)list.size, index)];
             const Kind kind = (Kind)k;
-            if (!step && !reuse && kind == Kind::Open && dst.firstCell == cell) return false;
-            if (reuse && !step) {
-                if (kind != Kind::Open) return false;
-                dst.firstCell = cell;
-                game.generate(cell);
-            }
             if (kind == Kind::Open) {
                 if (!game.generated() || game.play(cell % dst.cols, cell / dst.cols) < 0) return false;
             } else if (kind == Kind::Chord) {
@@ -318,7 +305,8 @@ struct Codec::Stream {
     }
 
     bool play(const PlayState &src, PlayState &dst) {
-        if (!header(src, dst)) return false;
+        const bool generated = uniform(2, src.layout.rows() != 0);
+        if (!valid || !dimensions(src, dst)) return false;
         const int size = dst.rows * dst.cols;
         if (dst.mines == size || src.actions.size > (std::numeric_limits<int>::max)()) return false;
         const int count = natural((int)src.actions.size);
@@ -327,23 +315,15 @@ struct Codec::Stream {
         dst.cursor = end ? count : natural(src.cursor);
         if (!end && dst.cursor == count) return false;
         if (!valid || dst.cursor < 0 || dst.cursor > count) return false;
-        if (!uniform(2, src.source == PlayState::Source::Seed)) {
-            dst.source = PlayState::Source::Editor;
-            dst.firstCell = -1;
-            if (!layout(src.layout, dst.layout, dst.rows, dst.cols, dst.mines)) return false;
+        if (generated) {
+            // 沿用自摆局的雷图格式，来源位必须为 0。
+            if (uniform(2, 0) || !layout(src.layout, dst.layout, dst.rows, dst.cols, dst.mines)) return false;
             Game game(reading ? dst.layout : src.layout);
-            return replay(game, src, dst, count, false);
+            return replay(game, src, dst, count);
         }
-        dst.source = PlayState::Source::Seed;
-        dst.seed = {word(src.seed.lo), word(src.seed.hi)};
-        const bool same = !reading && count && src.actions[0].kind == Review::Action::Kind::Open && src.actions[0].cell == src.firstCell;
-        const bool reuse = count && uniform(2, same);
-        dst.firstCell = -1;
-        if (!reuse && uniform(2, src.firstCell >= 0)) dst.firstCell = uniform(size, src.firstCell);
-        if (!valid) return false;
-        Game game(dst.rows, dst.cols, dst.mines, dst.seed);
-        if (dst.firstCell >= 0) game.generate(dst.firstCell);
-        return replay(game, src, dst, count, reuse);
+        // 未布雷的操作只能插拔旗，replay 不会触发布雷。
+        Game game(dst.rows, dst.cols, dst.mines, {});
+        return replay(game, src, dst, count);
     }
 };
 
@@ -394,9 +374,6 @@ bool Codec::decode(const std::string &url, PlayState &state) {
     state.rows = state.cols = state.mines = 0;
     state.cursor = 0;
     state.actions.clear();
-    state.source = PlayState::Source::Editor;
-    state.seed = {};
-    state.firstCell = -1;
     Grid<char>().swap(state.layout);
     return stream.play(state, state) && stream.finish();
 }

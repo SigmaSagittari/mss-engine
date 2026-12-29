@@ -168,7 +168,16 @@
     <ClCompile Include="..\code\algo\thrp_engine\base\topology.cpp">
       <Filter>algo\thrp_engine\base</Filter>
     </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\board_gen\beginner.cpp">
+      <Filter>algo\thrp_engine\board_gen</Filter>
+    </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\board_gen\eff_board_gen.cpp">
+      <Filter>algo\thrp_engine\board_gen</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\board_gen\expert.cpp">
+      <Filter>algo\thrp_engine\board_gen</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\board_gen\intermediate.cpp">
       <Filter>algo\thrp_engine\board_gen</Filter>
     </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\bruteforce\bruteforce.cpp">
@@ -313,7 +322,16 @@
     <ClInclude Include="..\code\algo\thrp_engine\base\topology.h">
       <Filter>algo\thrp_engine\base</Filter>
     </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\board_gen\beginner.h">
+      <Filter>algo\thrp_engine\board_gen</Filter>
+    </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\board_gen\eff_board_gen.h">
+      <Filter>algo\thrp_engine\board_gen</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\board_gen\expert.h">
+      <Filter>algo\thrp_engine\board_gen</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\board_gen\intermediate.h">
       <Filter>algo\thrp_engine\board_gen</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\bruteforce.h">

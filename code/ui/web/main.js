@@ -45,7 +45,7 @@ const editor = initEditor(state => {
     edited = state;
     if (mode === "editor") render();
 }, fail);
-const newGame = initNewGame(start, () => play?.seed, fail);
+const newGame = initNewGame(start, fail);
 
 const host = {
     get mode() { return mode; },

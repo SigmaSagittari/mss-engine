@@ -6,13 +6,108 @@
 
 #include "algo/thrp_engine/base/scoring.h"
 #include "algo/thrp_engine/base/topology.h"
+#include "algo/thrp_engine/board_gen/beginner.h"
+#include "algo/thrp_engine/board_gen/expert.h"
+#include "algo/thrp_engine/board_gen/intermediate.h"
 #include "algo/thrp_engine/dom/dom_solver.h"
+#include "core/algorithm/rng.h"
 #include "core/assert.h"
 #include "core/compiler.h"
 #include "core/datastructure/vector_pool.h"
-#include "game/game.h"
 
 namespace mss::thrp {
+
+// 每盘从独立的 128 位起点展开 xoshiro256++。续搜、分批和取消后重试只需保存该起点。
+struct EffBoardGen::Draw {
+    unsigned long long a, b, c, d;
+
+    Draw(U128 seed) : a(splitmix64(seed.lo)), b(splitmix64(seed.hi)),
+        c(splitmix64(seed.lo + 0x9e3779b97f4a7c15ULL)), d(splitmix64(seed.hi + 0xd1b54a32d192ed03ULL)) {}
+
+    unsigned long long next() {
+        const unsigned long long value = std::rotl(a + d, 23) + a;
+        const unsigned long long shift = b << 17;
+        c ^= a;
+        d ^= b;
+        b ^= c;
+        a ^= d;
+        c ^= shift;
+        d = std::rotl(d, 45);
+        return value;
+    }
+
+    void deal(Grid<char> &grid, int mines) {
+        // Floyd 抽样。每轮增加一个候选格，抽到已有雷时改选本轮新格。
+        const unsigned count = grid.rows() * grid.cols();
+        for (unsigned n = count - mines + 1; n <= count; ++n) {
+            // 乘积高半部映射到 [0,n)，舍去多出来的低端余数，保证各格等概率。
+            unsigned long long product = (unsigned)next() * (unsigned long long)n;
+            while ((unsigned)product < n && (unsigned)product < (0U - n) % n)
+                product = (unsigned)next() * (unsigned long long)n;
+            unsigned cell = product >> 32;
+            grid[0][grid[0][cell] ? n - 1 : cell] = 1;
+        }
+    }
+
+    void deal(Beginner::Board &board) {
+        // 每个随机数给六次落点。972 是 81 的整倍数，越界及重雷重抽。
+        int left = 10;
+        while (left) {
+            unsigned long long bits = next();
+            for (int j = 0; j < 6; ++j, bits >>= 10) {
+                unsigned value = bits & 1023;
+                if (value >= 972) continue;
+                unsigned cell = value % 81;
+                unsigned long long bit = 1ULL << (cell & 63);
+                unsigned long long &word = board.mines[cell >> 6];
+                if (word & bit) continue;
+                word |= bit;
+                if (!--left) break;
+            }
+        }
+    }
+
+    void deal(Intermediate::Board &board) {
+        unsigned long long *mines = board.mines;
+        std::fill_n(mines, 4, 0);
+        // 每个字节均匀指定一格。先落满 40 次，再按不同雷位的个数补齐重复的位置。
+        for (int i = 0; i < 5; ++i) {
+            unsigned long long bits = next();
+            for (int j = 0; j < 8; ++j, bits >>= 8)
+                mines[(bits >> 6) & 3] |= 1ULL << (bits & 63);
+        }
+        int left = 40;
+        for (unsigned long long word : board.mines) left -= std::popcount(word);
+        while (left) {
+            unsigned long long bits = next();
+            for (int j = 0; j < 8; ++j, bits >>= 8) {
+                unsigned long long &word = mines[(bits >> 6) & 3];
+                unsigned long long bit = 1ULL << (bits & 63);
+                if (word & bit) continue;
+                word |= bit;
+                if (!--left) break;
+            }
+        }
+    }
+
+    void deal(Expert::Board &board) {
+        std::fill_n(board.mines, 16, 0);
+        // 每次取九位。四位行号，五位列号，舍去 30、31 列和重复位置。
+        int left = 99;
+        while (left) {
+            unsigned long long bits = next();
+            for (int j = 0; j < 7; ++j, bits >>= 9) {
+                int col = bits & 31;
+                if (col >= 30) continue;
+                unsigned &row = board.mines[(bits >> 5) & 15];
+                unsigned bit = 1U << col;
+                if (row & bit) continue;
+                row |= bit;
+                if (!--left) break;
+            }
+        }
+    }
+};
 
 struct EffBoardGen::Workspace {
     enum { blockSize = 256 };
@@ -270,51 +365,132 @@ EffBoardGen::Estimate EffBoardGen::estimate(const Grid<char> &mines, Ratio targe
 void EffBoardGen::prepareFind(int rows, int cols, int mines, U128 seed, const Config &config, Result &result) {
     assert_(rows > 0 && cols > 0 && mines >= 0 && mines < 1LL * rows * cols, "盘面尺寸或雷数无效");
     assert_(config.extraClicks >= 0, "复核余量不能为负");
-    prepare(rows, cols, config.target);
+    assert_(config.target.numerator > 0 && config.target.denominator > 0, "效率门槛须为有限正数");
     result.found = false;
+    result.threeBV = 0;
+    result.dom = -1;
     result.attempts = result.domCalls = 0;
     result.opening.clear();
     result.nextSeed = seed;
-    result.mines.resize(rows, cols, 0);
 }
 
-bool EffBoardGen::tryOnce(int mines, const Config &config, Result &result) {
-    Grid<char> &candidate = result.mines;
-    if (result.attempts) {
-        prepare(candidate.rows(), candidate.cols(), config.target);
-        candidate.fill(0);
+bool EffBoardGen::intermediate(const Config &config, Result &result) {
+    Intermediate::Board board;
+    Draw draw(result.seed);
+    draw.deal(board);
+    result.nextSeed = {draw.next(), draw.next()};
+    int budget;
+    Intermediate solver;
+    Intermediate::Verdict verdict = solver.screen(board, config.target, budget);
+    if (verdict == Intermediate::Verdict::Reject) return false;
+    if (verdict == Intermediate::Verdict::Verify) {
+        if (!config.extraClicks) return false;
+        ++result.domCalls;
+        result.dom = Dom().minimum16(board.mines, board.zeros, board.isolated, board.zeroId, budget);
+        if (result.dom < 0) return false;
     }
+    result.mines.resize(16, 16, 0);
+    for (int i = 0; i < 4; ++i)
+        for (unsigned long long bits = board.mines[i]; bits; bits &= bits - 1)
+            result.mines[0][i * 64 + std::countr_zero(bits)] = 1;
+    solver.opening(board, result.opening);
+    result.threeBV = board.threeBV;
+    result.found = true;
+    return true;
+}
+
+bool EffBoardGen::tryOnce(int rows, int cols, int mines, const Config &config, Result &result) {
     result.seed = result.nextSeed;
-    Random random(result.seed.lo, result.seed.hi);
-    Minefield().generate(candidate, mines, random);
-    result.nextSeed = {random.next(), random.next()};
     ++result.attempts;
+    const Ratio target = config.target;
+    const bool middle = rows == 16 && cols == 16 && mines == 40;
+    if (middle && target >= Ratio(8, 5)) return intermediate(config, result);
+
+    Draw draw(result.seed);
+    if (rows == 9 && cols == 9 && mines == 10) {
+        Beginner::Board small;
+        draw.deal(small);
+        result.nextSeed = {draw.next(), draw.next()};
+        return Beginner().solve(small, config, result);
+    }
+    const bool expert = rows == 16 && cols == 30 && mines == 99 && target >= Ratio(13, 10);
+    Expert::Board board;
+    Grid<char> &candidate = result.mines;
+    if (expert) {
+        draw.deal(board);
+        result.nextSeed = {draw.next(), draw.next()};
+        if (!Expert().screen(board, target)) return false;
+        if (candidate.rows() != rows || candidate.cols() != cols) candidate.resize(rows, cols, 0);
+        for (int i = 0; i < 16; ++i)
+            for (int j = 0; j < 30; ++j) candidate[i][j] = (board.mines[i] >> j) & 1;
+    } else {
+        candidate.resize(rows, cols, 0);
+        draw.deal(candidate, mines);
+        result.nextSeed = {draw.next(), draw.next()};
+    }
+    prepare(rows, cols, target);
     Workspace &workspace = getWorkspace();
     Workspace::Layout &layout = workspace.layout;
     int bv = measure(candidate, layout);
-    if (!layout.regions.size) return false;
-    const Ratio target = config.target;
+    if (!layout.regions.size) {
+        // 小尺寸或高雷密度可能根本没有零格。逐格单开就能达到 100%，没有可提示的零区。
+        if (!target.reached(bv, bv)) return false;
+        result.threeBV = bv;
+        result.found = true;
+        return true;
+    }
     int clicks = simulate<true>(layout, 0, bv);
     if (!target.reached(bv, clicks)) {
         // 首方向经验公式折算的击数为 (23 * clicks - 3 * bv - 40) / 20。
         const int budget = Scoring().budget(bv, target);
-        const long long ceiling = (long long)budget + config.extraClicks;
+        // 中级低于首个标定门槛时，勾选复核就逐盘验证，不套用旧的固定余量。
+        const bool checkAll = middle && config.extraClicks;
+        const int margin = expert ? 9 : config.extraClicks;
+        const long long ceiling = (long long)budget + margin;
         const long long adjusted = 23LL * clicks - 3LL * bv - 40;
-        if (config.extraClicks) {
-            if (clicks > ceiling && adjusted > 20 * ceiling) return false;
+        if (margin) {
+            if (!checkAll && clicks > ceiling && adjusted > 20 * ceiling) return false;
         } else {
             // 先取整击预算，再把余数换为二十分之一击，避免放大完整交叉乘积。
             const long long remainder = 1LL * bv * target.denominator % target.numerator;
             if (adjusted > 20LL * budget + 20 * remainder / target.numerator) return false;
         }
-        for (int i = 1; i < 8 && !target.reached(bv, clicks); ++i)
-            clicks = std::min(clicks, simulate<false>(layout, i, bv));
-        if (!target.reached(bv, clicks)) {
-            if (!config.extraClicks || clicks > ceiling) return false;
+        const vector<std::uint8_t> &priority = workspace.priority;
+        const vector<int> &order = workspace.byRank;
+        auto remember = [&](int direction) {
+            // 停用分数从 32 起，未选数字即使扣完邻格也高于 48。
+            board.count = 0;
+            for (int i = 0; i < 480; ++i) {
+                if (priority[i] >= 48) continue;
+                int cell = direction ? order[(direction - 1) * 480 + i] : i;
+                if (layout.cells[cell].digit > 0) board.centres[board.count++] = (unsigned short)cell;
+            }
+        };
+        int first = clicks, sum = clicks;
+        if (expert) remember(0);
+        for (int i = 1; i < 8 && clicks > budget; ++i) {
+            int cost = simulate<false>(layout, i, bv);
+            if (expert) {
+                sum += cost;
+                if (cost < clicks) remember(i);
+            }
+            clicks = std::min(clicks, cost);
+        }
+        if (!checkAll && clicks > ceiling) return false;
+        bool verify = clicks > budget;
+        if (expert && verify) {
+            Expert::Decision decision = Expert().refine(board, bv, first, clicks, sum, budget);
+            if (decision == Expert::Decision::Reject) return false;
+            verify = decision == Expert::Decision::Verify;
+        }
+        if (verify) {
+            if (!config.extraClicks) return false;
             ++result.domCalls;
-            if (Dom().minimum(candidate, budget) < 0) return false;
+            result.dom = Dom().minimum(candidate, budget);
+            if (result.dom < 0) return false;
         }
     }
+    result.threeBV = bv;
     result.opening.resize(layout.largest.count);
     std::copy_n(layout.zeros.span(layout.largest).begin(), layout.largest.count, result.opening.data);
     result.found = true;
