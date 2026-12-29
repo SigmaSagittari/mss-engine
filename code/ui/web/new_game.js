@@ -13,8 +13,8 @@ const threshold = byId("eff-znt");
 const exact = byId("eff-dom");
 const progress = byId("eff-progress");
 const sizes = {beginner: [9,9,10], intermediate: [16,16,40], expert: [16,30,99]};
-const warnings = {beginner: 200, intermediate: 180, expert: 160};
-const margins = {beginner: 1, intermediate: 1, expert: 9, custom: 1};
+const defaults = {beginner: 200, intermediate: 180, expert: 160};
+const warnings = {beginner: 235, intermediate: 205, expert: 185};
 let active = null;
 let current = null;
 
@@ -42,7 +42,7 @@ function updateForm() {
         byId("cols").valueAsNumber === 9 && byId("mines").valueAsNumber === 10;
     const impossible = beginner && ratio && ratio.numerator > 3 * ratio.denominator;
     threshold.setCustomValidity(ratio === false ? tr("invalidEffInput") : impossible ? tr("beginnerLimit") : "");
-    threshold.placeholder = warnings[level] ?? tr("noEffLimit");
+    threshold.placeholder = defaults[level] ?? tr("noEffLimit");
     threshold.classList.toggle("eff-inactive", !ratio);
     byId("eff-znt-warning").hidden = !ratio || 100 * ratio.numerator / ratio.denominator <= (warnings[level] ?? 160);
     exact.disabled = !ratio;
@@ -61,7 +61,7 @@ export function initNewGame(start, fail) {
     form.oninput = updateForm;
     threshold.addEventListener("focus", () => {
         if (!threshold.value && custom.hidden) {
-            threshold.value = warnings[difficulty.value];
+            threshold.value = defaults[difficulty.value];
             threshold.select();
             updateForm();
         }
@@ -91,7 +91,7 @@ export function initNewGame(start, fail) {
     window.addEventListener("hashchange", cancel);
     async function launch(options) {
         if (active) return;
-        const {board, target, extraClicks} = options;
+        const {board, target, verifyDom} = options;
         const job = active = {searching: !!target};
         const controls = form.querySelectorAll("input, select, button:not([data-close])");
         for (const control of controls) control.disabled = true;
@@ -99,9 +99,9 @@ export function initNewGame(start, fail) {
             if (target) {
                 const update = data => {
                     if (job.searching && dialog.open)
-                        progress.textContent = tr("effProgress", data.attempts, extraClicks ? data.domCalls : null);
+                        progress.textContent = tr("effProgress", data.attempts, verifyDom ? data.domCalls : null);
                 };
-                await request("play/eff/start", {...board, seed: randomSeed(), target, extraClicks, threads: threadCount()});
+                await request("play/eff/start", {...board, seed: randomSeed(), target, verifyDom, threads: threadCount()});
                 let attemptBudget = 1, nextUpdate = performance.now() + 100;
                 while (job.searching && dialog.open) {
                     const before = performance.now();
@@ -135,7 +135,7 @@ export function initNewGame(start, fail) {
         event.preventDefault();
         const level = difficulty.value;
         const [rows, cols, mines] = sizes[level] ?? ["rows","cols","mines"].map(id => byId(id).valueAsNumber);
-        launch({board: {rows, cols, mines}, target: targetRatio(), extraClicks: exact.checked ? margins[level] : 0});
+        launch({board: {rows, cols, mines}, target: targetRatio(), verifyDom: exact.checked});
     };
     return {
         reset() { current = null; },

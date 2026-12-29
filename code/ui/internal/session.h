@@ -61,7 +61,7 @@ struct Session {
     //   短边超过 16 格时，终局 zini 返回 -1，表示未计算精确最少击数。
     //   play/result {} -> {zini}，仅终局可查询。
     //   play/reviewer {} -> {length,rows,cols,mines,generated}（须终局，载入复盘并定位到起点）。
-    //   play/eff/start {rows,cols,mines,seed,target:Ratio,extraClicks,threads?} -> Progress，seed 仅用作找盘起点，为高位在前的 32 位十六进制串。
+    //   play/eff/start {rows,cols,mines,seed,target:Ratio,verifyDom,threads?} -> Progress，seed 仅用作找盘起点，为高位在前的 32 位十六进制串。
     //   threads 省略或 WASM 下固定为 1；本机多核下钳制在 [1, maxThreads] 内。
     //   play/eff/advance {attemptBudget?}、play/eff/progress {}、play/eff/stop {} -> Progress。
     //   Progress = {status:Searching|Found|Stopped,attempts,domCalls}，命中另带 {opening,board:Layout,threeBV,dom}。

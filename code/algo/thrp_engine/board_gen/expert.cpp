@@ -4,25 +4,28 @@
 #include <bit>
 #include <numeric>
 
-#include "algo/thrp_engine/board_gen/board_bits.h"
+#include "algo/thrp_engine/board_gen/board_draw.h"
+#include "algo/thrp_engine/board_gen/board_estimate.h"
 #include "algo/thrp_engine/board_gen/eff_board_weights.h"
-
-// ============================================================================
-// 高级 16×30 / 99 雷 效率盘生成器
-//
-// 为什么与中级画风不同？
-//   高级单盘 480 格（宽 30 列），无法塞进 4×uint64，但每行刚好装进 1 个 uint32_t。
-//   且高级常用门槛（130% ~ 160%）相对容易，采用极简洁的混合路线收益最高：
-//   1. [近似预筛] screen()：在 16 个 uint32_t 行位图上算 20 项特征，直接淘汰大部分废盘，跳过展开 Grid；
-//   2. [通用模拟] 外层 eff_board_gen 展开 Grid<char> 复用原有 1way / 8way 模拟并记下最优双击中心集合；
-//   3. [局部改进 + 后筛] refine()：对 8way 没打通的候选，在 18×32 哨兵数组上做 3 轮局部移动/增删双击中心
-//      （同时实时按连通块合并双击链）：打通 budget 直接签发，未打通则由线性裁判决定是否送 Dom::minimum。
-// ============================================================================
+#include "algo/thrp_engine/dom/dom_solver.h"
 
 namespace mss::thrp {
 
+struct Expert::Workspace {
+    struct Board {
+        // 危险：不清零整盘。deal 覆写雷位，screen 覆写零格、孤立数字、特征及档位。
+        unsigned mines[16], zeros[16], isolated[16];
+        int features[board_weights::expert::Feature::kFeatureCount], band;
+        // 危险：scan 只写入最佳方向选中的中心。improve 只访问前 count 个。
+        unsigned short centres[480];
+        int count;
+    };
+};
+
+template <class Board>
 bool Expert::screen(Board &board, Ratio target) {
-    using namespace board_bits::grid30;
+    BoardBits bits;
+    constexpr unsigned kRowMask = BoardBits::kRowMask, kSideMask = BoardBits::kSideMask;
     using namespace board_weights::expert;
     using Feat = Feature;
 
@@ -34,13 +37,13 @@ bool Expert::screen(Board &board, Ratio target) {
 
     unsigned ones[16], small[16], highYield[4][16];
     for (int y = 0; y < 16; ++y)
-        zeros[y] = kRowMask ^ expandRow(mines, y);
+        zeros[y] = kRowMask ^ bits.expandRow(mines, y);
 
     // 第一趟：逐行算孤立数字、贴边统计以及 3×3 全加器求数字 1 / 2 / >=3。
     for (int y = 0; y < 16; ++y) {
         const unsigned border = (y == 0 || y == 15) ? kRowMask : kSideMask;
-        isolated[y] = kRowMask ^ (mines[y] | expandRow(zeros, y));
-        const auto mineCnt = count3x3Row(mines, y);
+        isolated[y] = kRowMask ^ (mines[y] | bits.expandRow(zeros, y));
+        const BoardBits::Count3x3<unsigned> mineCnt = bits.count3x3Row(mines, y);
         const unsigned large = mineCnt.atLeast3() & ~mines[y] & kRowMask;
         small[y] = kRowMask ^ (mines[y] | zeros[y] | large);
         ones[y] = small[y] & mineCnt.one;
@@ -58,13 +61,13 @@ bool Expert::screen(Board &board, Ratio target) {
 
     // 第二趟：统计双击覆盖潜力（高收益数字 1、2）与零区欧拉数（零 BFS 近似连通块数）。
     for (int y = 0; y < 16; ++y) {
-        const unsigned nearOne = expandRow(ones, y);
+        const unsigned nearOne = bits.expandRow(ones, y);
         f[Feat::IsolatedNotNearOne] += std::popcount(isolated[y] & ~nearOne);
-        f[Feat::IsolatedNotNearSmall] += std::popcount(isolated[y] & ~expandRow(small, y));
-        f[Feat::MinesNearIsolated] += std::popcount(mines[y] & expandRow(isolated, y));
+        f[Feat::IsolatedNotNearSmall] += std::popcount(isolated[y] & ~bits.expandRow(small, y));
+        f[Feat::MinesNearIsolated] += std::popcount(mines[y] & bits.expandRow(isolated, y));
         f[Feat::MinesNotNearOne] += std::popcount(mines[y] & ~nearOne);
 
-        const auto isoCnt = count3x3Row(isolated, y);
+        const BoardBits::Count3x3<unsigned> isoCnt = bits.count3x3Row(isolated, y);
         highYield[0][y] = ones[y] & isoCnt.atLeast3();
         highYield[1][y] = ones[y] & isoCnt.atLeast4;
         highYield[2][y] = ones[y] & isoCnt.atLeast5();
@@ -74,34 +77,53 @@ bool Expert::screen(Board &board, Ratio target) {
 
         // 零区欧拉示性数：新启零段 +1，与上一行右上角孤立斜向相接 -1。
         const unsigned above = y ? zeros[y - 1] : 0u;
-        f[Feat::EulerZeros] += std::popcount(zeros[y] & ~(spreadRow(above) | (zeros[y] << 1)))
+        f[Feat::EulerZeros] += std::popcount(zeros[y] & ~(bits.spreadRow(above) | (zeros[y] << 1)))
                              - std::popcount(zeros[y] & (above >> 1) & ~above);
     }
 
     for (int k = 0; k < 4; ++k)
         for (int y = 0; y < 16; ++y)
-            f[Feat::CoverByOne3 + k] += std::popcount(isolated[y] & expandRow(highYield[k], y));
+            f[Feat::CoverByOne3 + k] += std::popcount(isolated[y] & bits.expandRow(highYield[k], y));
 
     board.band = (target >= Ratio(14, 10)) + (target >= Ratio(15, 10)) + (target >= Ratio(16, 10));
-    const int score = std::inner_product(f, f + Feat::kFeatureCount, kPreWeights, kPreWeights[20]);
+    const int score = std::inner_product(f, f + Feat::kFeatureCount, kPreWeights, kPreWeights[Feat::kFeatureCount]);
     return score >= kPreMinScore[board.band];
 }
 
-Expert::Decision Expert::refine(Board &board, int threeBV, int first, int best, int sum, int budget) {
+bool Expert::tryBoard(BoardDraw &draw, Ratio target, bool verifyDom, EffBoardResult &result) {
     using namespace board_weights::expert;
+    Workspace::Board board;
+    draw.deal(board.mines);
+    if (!screen(board, target)) return false;
+    Grid<char> &candidate = result.mines;
+    if (candidate.rows() != 16 || candidate.cols() != 30) candidate.resize(16, 30, 0);
+    for (int i = 0; i < 16; ++i)
+        for (int j = 0; j < 30; ++j) candidate[i][j] = (board.mines[i] >> j) & 1;
 
-    int initial = 0;
-    const int improved = improve(board, budget, initial);
-    if (improved <= budget) return Decision::Accept;
-
-    const int clicks[] = {threeBV, first, best, sum, initial, improved};
-    int saving = std::inner_product(board.features, board.features + Feature::kFeatureCount, kPostWeights, kPostWeights[26]);
-    saving = std::inner_product(clicks, clicks + 6, kPostWeights + Feature::kFeatureCount, saving);
-    const int limit = threeBV * 10 / (13 + board.band) + 4 + board.band;
-    return (improved - limit) * 10000 > saving ? Decision::Reject : Decision::Verify;
+    // 九击余量也用于局部改进，关闭 DOM 时仍须保留。
+    BoardEstimate::Scan scan;
+    if (!BoardEstimate().scan(candidate, target, 9, false, {board.centres, 480}, scan, result.opening)) return false;
+    if (scan.best > scan.budget) {
+        board.count = scan.centreCount;
+        int initial;
+        const int improved = improve(board, scan.budget, initial);
+        if (improved > scan.budget) {
+            if (!verifyDom) return false;
+            const int clicks[] = {scan.threeBV, scan.first, scan.best, scan.sum, initial, improved};
+            int saving = std::inner_product(board.features, board.features + Feature::kFeatureCount, kPostWeights,
+                                            kPostWeights[Feature::kFeatureCount + 6]);
+            saving = std::inner_product(clicks, clicks + 6, kPostWeights + Feature::kFeatureCount, saving);
+            const int limit = scan.threeBV * 10 / (13 + board.band) + 4 + board.band;
+            if ((improved - limit) * 10000 > saving) return false;
+            ++result.domCalls;
+            result.dom = Dom().minimum(candidate, scan.budget);
+            if (result.dom < 0) return false;
+        }
+    }
+    result.threeBV = scan.threeBV;
+    return true;
 }
 
-// ----------------------------------------------------------------------------
 // 局部移动/增删双击中心（improve）
 //
 // 输入：8way 最优方向选出的双击中心集合（board.centres[0..count-1]）。
@@ -112,7 +134,7 @@ Expert::Decision Expert::refine(Board &board, int threeBV, int first, int best, 
 //   - 依次试着把每个已选中心撤销，比较「直接删掉 / 留原位 / 挪到 8 邻域某数字格」的局部收益；
 //   - 第 2 轮（pass == 1）允许收益打平时挪动中心，用来跳出局部平局陷阱；
 //   - 每轮末尾扫一遍全盘补选净收益 > 0 的遗漏中心，并用精确 BFS 重算严格合法总击数上界。
-// ----------------------------------------------------------------------------
+template <class Board>
 int Expert::improve(Board &board, int budget, int &initial) {
     constexpr int kPaddedSize = 18 * 32;
     constexpr int kOffsets[] = {-33, -32, -31, -1, 1, 31, 32, 33, 0};

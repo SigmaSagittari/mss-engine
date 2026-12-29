@@ -1,60 +1,50 @@
 #pragma once
 
+#include "algo/thrp_engine/board_gen/board_estimate.h"
+#include "algo/thrp_engine/board_gen/eff_board_type.h"
 #include "core/cancellation.h"
-#include "algo/thrp_engine/base/ratio.h"
-#include "core/datastructure/grid.h"
-#include "core/datastructure/hash.h"
-#include "core/datastructure/vector.h"
 
 namespace mss::thrp {
 
+// 效率盘生成器（基于拒绝采样）：随机发盘并筛选出真实效率达到指定门槛的雷图。
+// 内部按规格自动分流：初级（9×9/10）、中级（16×16/40，>=160%）、高级（16×30/99，>=130%）走各自的位图快速通道，
+// 其余自定义规格走通用 8 方向估算（BoardEstimate）加精确 DOM 复核。
 struct EffBoardGen {
     struct Config {
-        Ratio target;       // 有限正比值，例如 160% 写作 Ratio(160, 100)。
-        int extraClicks;    // 零关闭精确复核。正数在通用路径指定复核余量，标准难度按各自规则筛选。
+        Ratio target;      // 目标效率门槛（有限正比值，例如 160% 写作 Ratio(160, 100)）。
+        bool verifyDom;    // 是否允许调用精确 DOM 复核候选盘；关闭时只接受贪心/局部改进已证明达标的盘。
+        int genericMargin; // 自定义盘开启精确复核时，估算最多超出预算多少击仍送 DOM（标准难度使用各自内置规则）。
     };
 
-    struct Estimate {
-        int threeBV;
-        int clicks; // 空盘打完的可实现上界，含插旗与双击。
-    };
+    using Estimate = BoardEstimate::Result;
+    using Result = EffBoardResult;
 
     struct Progress {
-        long long attempts;
-        long long domCalls;
-        U128 nextSeed;
+        long long attempts; // 已尝试的自然盘总数。
+        long long domCalls; // 已调用精确 DOM 复核的次数。
     };
 
-    struct Result {
-        bool found;
-        Grid<char> mines;    // 命中时为 0/1 雷图，中止时为空。
-        vector<int> opening; // 最大零区的行优先格号，并列取起点格号最小的区域。无零格时为空。
-        int threeBV, dom;    // 命中时的 3BV 和精确最小击数。已构造出达标解、无需精确复核时 dom 为 -1。
-        U128 seed;           // 最后一次抽盘的起点，仅供找盘重试。
-        U128 nextSeed;       // 续搜的起始种子。
-        long long attempts;
-        long long domCalls;
-
-        Result() : found(false), threeBV(0), dom(-1), seed{}, nextSeed{}, attempts(0), domCalls(0) {}
-    };
-
-    // 对正尺寸的 0/1 雷图按八种扫描顺序模拟，严格超过目标即停止。无零区时逐格单开。
+    // 对给定 0/1 雷图做 8 方向贪心估算，返回 3BV 与击数上界（供神经网络训练采样使用，严格超过 target 即停）。
     Estimate estimate(const Grid<char> &mines, Ratio target);
 
-    // 正尺寸，雷数非负且小于格数。每次拒绝后回调，返回 false 中止。命中含恰好达到门槛。
+    // 从 seed 出发不断随机发盘，直到找到一张效率 >= config.target 的盘并写入 result。
+    // rows、cols 须为正数，0 <= mines < rows * cols。
+    // 每淘汰一盘调用一次 onProgress，回调返回 false 时中止搜索并清空 result.mines，返回 false。
     template <typename Callback>
     bool find(int rows, int cols, int mines, U128 seed, const Config &config, Result &result, Callback &&onProgress) {
         prepareFind(rows, cols, mines, seed, config, result);
         while (!tryOnce(rows, cols, mines, config, result)) {
-            if (!onProgress(Progress{result.attempts, result.domCalls, result.nextSeed})) {
+            if (!onProgress(Progress{result.attempts, result.domCalls})) {
                 Grid<char>().swap(result.mines);
+                result.opening.clear();
                 return false;
             }
         }
         return true;
     }
 
-    // 找盘连续运行。每盘保留原进度回调，轻量估算每 32 盘检查取消，精确复核后立即检查。
+    // 带协作取消的找盘版本：轻量估算阶段每 32 盘查询一次 keepRunning，进入精确 DOM 时可中途打断。
+    // 若在 DOM 复核中途被取消，会自动回退 nextSeed 与 attempts，保证下次续搜不会跳过该盘。
     template <class Callback, class KeepRunning>
     bool find(int rows, int cols, int mines, U128 seed, const Config &config, Result &result,
               Callback &&onProgress, KeepRunning &&keepRunning) {
@@ -79,18 +69,19 @@ struct EffBoardGen {
         });
     }
 
+#ifndef __EMSCRIPTEN__
+    // 原生多线程找盘（Wasm 不编入）：最多启动 threads 个线程并发搜索，返回最先命中的盘并等待全部线程安全退出。
+    // - attemptBudget：本批总尝试上限，0 表示不限直到命中或取消。
+    // - keepRunning 可能被多个工作线程并发调用；onProgress 已在内部加锁串行调用。
+    // 注意：多线程只保证保存下一批的起始种子，不保证与单线程产生相同的命中顺序。
+    bool findParallel(int rows, int cols, int mines, U128 seed, const Config &config, Result &result,
+                      int threads, int attemptBudget, const std::function<void(const Progress &)> &onProgress,
+                      const std::function<bool()> &keepRunning);
+#endif
+
   private:
-    struct Workspace;
-    struct Draw;
-    Workspace &getWorkspace();
     void prepareFind(int rows, int cols, int mines, U128 seed, const Config &config, Result &result);
     bool tryOnce(int rows, int cols, int mines, const Config &config, Result &result);
-    bool intermediate(const Config &config, Result &result);
-    void prepare(int rows, int cols, Ratio target);
-    template <class Layout>
-    int measure(const Grid<char> &mines, Layout &layout);
-    template <bool identity, class Layout>
-    int simulate(Layout &layout, int direction, int threeBV);
 };
 
 } // 命名空间 mss::thrp

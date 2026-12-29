@@ -64,7 +64,7 @@ int main(int argc, char **argv) {
                 Game random(rows, cols, mines, seed);
                 if (stream) random.generate(0);
                 else {
-                    bool found = EffBoardGen().find(rows, cols, mines, next, {{200 - d * 20, 100}, 0}, field,
+                    bool found = EffBoardGen().find(rows, cols, mines, next, {{200 - d * 20, 100}, false, 1}, field,
                         [&](const EffBoardGen::Progress &) { return Clock::now() - start < std::chrono::seconds(seconds); });
                     assert_(found, "效率找盘超时");
                     next = field.nextSeed;

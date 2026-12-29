@@ -19,6 +19,12 @@ struct Dom {
     // 返回完成整盘的最小总击数。budget 为含端点的总击数上限，-1 表示不限，超限返回 -1。
     int minimum(const Grid<char> &mines);
     int minimum(const Grid<char> &mines, int budget);
+    // 空盘最小总击数的位图快速入口：若调用方已完成零区划分，可直接传入位图省去重复建图。
+    // mines 为全部雷格，isolated 为不挨任何零区的孤立数字格，openings 连续存放每个非空八连通零区的零格位图。
+    // 每张位图按行优先从低位起排，占 ceil(rows * cols / 64) 个字（忽略末字多余位）；三者须对应同一张雷图。
+    // 仅在本次调用期间读取输入，budget 与返回值约定同 minimum(mines, budget)。
+    int minimum(int rows, int cols, span<const std::uint64_t> mines, span<const std::uint64_t> isolated,
+                span<const std::uint64_t> openings, int budget);
     // 雷图须与局面相容。总击数含 position.clicks()，双击沿用当前实旗和用旗记录。
     int minimum(const Grid<char> &mines, const Position::State &position);
     int minimum(const Grid<char> &mines, const Position::State &position, int budget);
@@ -52,12 +58,6 @@ struct Dom {
                        std::uint64_t jointMemoryBytes, span<BatchResult> result);
 
   private:
-    friend struct EffBoardGen;
-    // 仅供 EffBoardGen 内部中级快速通道使用：直接用已算好的 16×16 位图与零区编号建图，
-    // 省去展开 Grid<char> 和重新 BFS；语义与公开 minimum(mines, budget) 完全一致。
-    int minimum16(const unsigned long long (&mines)[4], const unsigned long long (&zeros)[4],
-                  const unsigned long long (&isolated)[4], const unsigned char (&zeroId)[256], int budget);
-
     enum class Trace { None, First, All };
     struct Workspace;
     Workspace &getWorkspace();

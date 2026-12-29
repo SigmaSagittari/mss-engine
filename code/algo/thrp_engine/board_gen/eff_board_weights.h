@@ -7,11 +7,8 @@
 // 1. 本文件里的拟合参数全部是【单层线性模型（最小二乘回归 / 逻辑回归）】的整数化权重，
 //    并非多层神经网络。放大 1,000 / 10,000 / 100,000 倍取整，以避免 Wasm 热点路径浮点运算。
 // 2. 唯一例外是 beginner::kMinDomBy3BV，它是初级 1.88 万亿张全枚举算出的 100% 严格数学下界。
-// 3. 安全契约：所有拟合权重【只允许淘汰绝无希望达标的废盘】，绝不直接放行未证达标的盘！
-//    - 直接签发：必须先由合法上界算法构造出 clicks <= budget 的真实打法；
-//    - 其余候选：开启精确复核时必须通过 Dom 精确求解器最终确认。
-// 4. 校准目标：在各预设门槛下将近似筛选的漏图率严格控制在 < 1%（实测 0% ~ 0.69%）。
-//    业务代码维护时通常无需修改本文件数值。
+// 3. 拟合分数仅用于提前淘汰，可能漏掉达标盘。校准档位的样本漏率不代表任意门槛的保证。
+//    只有找到预算内的合法打法，或经精确 DOM 确认后，才能接受一张盘。
 // ============================================================================
 
 namespace mss::thrp::board_weights {
@@ -37,35 +34,40 @@ inline constexpr unsigned char kMinDomBy3BV[] = {
 //   - 预筛判定：estGap > preCut 则直接淘汰（不跑双向贪心）；
 //   - 复核判定：双向贪心未达标时，estGap + verifyGapSlope * (greedyClicks - goal) > verifyCut 则不送 DOM。
 struct LinearParams {
-    int intercept = 4404;
-    int bv = 878;
-    int zeroCount = -85;
-    int zeroRegions = 152;
-    int borderMines = 5;
-    int borderIsolated = 103;
-    int isolatedAdjPairs = -126; // 孤立数字之间横向 + 纵向相邻格对数（越大越容易成片双击）
-    int ones = -72;
-    int isolatedOnes = 45;
-    int isolatedNotNearOne = 12;
-    int isolatedNotNearSmall = 203; // 周围没有 1 或 2 的孤立数字（几乎只能单开）
-    int minesNearIsolated = 45;
-    int minesNotNearOne = -106;
-    int isolatedLarge = 109; // 自身是 >=3 的孤立数字
-    // 周围 3×3 至少含 k=3..7 个孤立数字的高收益数字 1，它们能覆盖的孤立数字并集大小
-    int coverByOne3 = -74;
-    int coverByOne4 = -216;
-    int coverByOne5 = 34;
-    int coverByOne6 = -45;
-    int coverByOne7 = -109;
-
-    int preCutLow = 2650;     // 200% 档预筛放宽（2.65 击）
-    int preCutHigh = 3100;    // >=230% 档预筛放宽（3.10 击）
-    int verifyGapSlope = 650; // 复核判定时，贪心每多差 1 击叠加 0.65 击惩罚
-    int verifyCutLow = 2650;  // 200% 档送 DOM 门槛
-    int verifyCutHigh = 3900; // >=230% 档送 DOM 门槛（高档样本稀少，放更宽保零漏）
+    int intercept, bv, zeroCount, zeroRegions, borderMines, borderIsolated, isolatedAdjPairs;
+    int ones, isolatedOnes, isolatedNotNearOne, isolatedNotNearSmall, minesNearIsolated, minesNotNearOne, isolatedLarge;
+    int coverByOne3, coverByOne4, coverByOne5, coverByOne6, coverByOne7;
+    int preCutLow, preCutHigh, verifyGapSlope, verifyCutLow, verifyCutHigh;
 };
 
-inline constexpr LinearParams kLinear{};
+inline constexpr LinearParams kLinear{
+    .intercept = 4404,
+    .bv = 878,
+    .zeroCount = -85,
+    .zeroRegions = 152,
+    .borderMines = 5,
+    .borderIsolated = 103,
+    .isolatedAdjPairs = -126, // 孤立数字之间横向 + 纵向相邻格对数（越大越容易成片双击）
+    .ones = -72,
+    .isolatedOnes = 45,
+    .isolatedNotNearOne = 12,
+    .isolatedNotNearSmall = 203, // 周围没有 1 或 2 的孤立数字（几乎只能单开）
+    .minesNearIsolated = 45,
+    .minesNotNearOne = -106,
+    .isolatedLarge = 109, // 自身是 >=3 的孤立数字
+    // 周围 3×3 至少含 k=3..7 个孤立数字的高收益数字 1，它们能覆盖的孤立数字并集大小
+    .coverByOne3 = -74,
+    .coverByOne4 = -216,
+    .coverByOne5 = 34,
+    .coverByOne6 = -45,
+    .coverByOne7 = -109,
+
+    .preCutLow = 2650,     // 200% 档预筛放宽（2.65 击）
+    .preCutHigh = 3100,    // >=230% 档预筛放宽（3.10 击）
+    .verifyGapSlope = 650, // 复核判定时，贪心每多差 1 击叠加 0.65 击惩罚
+    .verifyCutLow = 2650,  // 200% 档送 DOM 门槛
+    .verifyCutHigh = 3900, // >=230% 档送 DOM 门槛（高档样本稀少，放宽门槛）
+};
 
 } // 命名空间 beginner
 
@@ -75,7 +77,7 @@ inline constexpr LinearParams kLinear{};
 namespace intermediate {
 
 // 五个离线校准档位（%）。
-// 若用户输入任意自定义百分比（如 175%、205%），近似筛选向下取最近预设档（160%、200%）防漏图，
+// 自定义百分比（如 175%、205%）向下取最近预设档（160%、200%）做近似筛选，
 // 但最终能否直接签发或通过精确 DOM 始终严格按用户输入的实际 budget 判断。
 inline constexpr int kGates[5] = {160, 180, 190, 200, 220};
 

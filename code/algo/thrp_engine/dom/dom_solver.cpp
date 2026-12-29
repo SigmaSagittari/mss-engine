@@ -1065,30 +1065,46 @@ int Dom::minimum(const Grid<char> &mines, int budget) {
     return solve<Trace::None>(graph, budget, chosen);
 }
 
-int Dom::minimum16(const unsigned long long (&mines)[4], const unsigned long long (&zeros)[4],
-                   const unsigned long long (&isolated)[4], const unsigned char (&zeroId)[256], int budget) {
+int Dom::minimum(int rows, int cols, span<const std::uint64_t> mines, span<const std::uint64_t> isolated,
+                 span<const std::uint64_t> openings, int budget) {
     Workspace &workspace = getWorkspace();
     Workspace::Graph &graph = workspace.graph;
     DynamicBitset &chosen = workspace.chosen;
-    graph.initialize(16, 16, nullptr);
-    graph.items.resize(257);
-    std::fill_n(graph.items.data, 257, Workspace::Item{});
-    graph.candidates.resize(256);
-    graph.candidates.clear();
-    graph.zeroId.resize(256);
-    std::iota(graph.zeroId.data, graph.zeroId.data + 256, 0);
-    // 发盘阶段已经标出了零区和边界。只补计费项，后续连边、剪枝和取消共用原求解器。
-    for (int i = 0; i < 4; ++i) {
-        auto visit = [i](unsigned long long bits, auto apply) {
-            for (; bits; bits &= bits - 1) apply(64 * i + std::countr_zero(bits));
-        };
-        visit(mines[i], [&](int c) { graph.items[c].kind = Workspace::Kind::Flag; });
-        visit(isolated[i], [&](int c) { graph.items[c].kind = Workspace::Kind::Number; });
-        visit(zeros[i], [&](int c) {
-            graph.zeroId[c] = zeroId[c];
-            graph.items[zeroId[c]].kind = Workspace::Kind::Zero;
-        });
-        visit(~(mines[i] | zeros[i]), [&](int c) { graph.candidates.set(c); });
+    graph.initialize(rows, cols, nullptr);
+    const int cells = graph.cells, stride = (cells - 1) / 64 + 1;
+    assert_(mines.size == stride && isolated.size == stride && openings.size % stride == 0, "空盘位图长度错误");
+    const std::uint64_t tail = ~std::uint64_t{} >> ((-cells) & 63);
+    graph.items.resize((mss::size_t)cells + 1);
+    std::fill_n(graph.items.data, graph.items.size, Workspace::Item{});
+    graph.zeroId.resize(cells);
+    std::iota(graph.zeroId.data, graph.zeroId.data + cells, 0);
+    graph.candidates = graph.frontier.hidden;
+    for (int i = 0; i < stride; ++i) {
+        const std::uint64_t mask = i + 1 == stride ? tail : ~std::uint64_t{};
+        for (std::uint64_t bits = mines[i] & mask; bits; bits &= bits - 1) {
+            const int cell = 64 * i + std::countr_zero(bits);
+            graph.items[cell].kind = Workspace::Kind::Flag;
+            graph.candidates.reset(cell);
+        }
+        for (std::uint64_t bits = isolated[i] & mask; bits; bits &= bits - 1)
+            graph.items[64 * i + std::countr_zero(bits)].kind = Workspace::Kind::Number;
+    }
+    // 边界数字可用作双击中心，但没有单开费用。每个零区仅向最小格号计费。
+    for (mss::size_t start = 0; start < openings.size; start += stride) {
+        int i = 0;
+        while (i + 1 < stride && !openings[start + i]) ++i;
+        assert_(openings[start + i] & (i + 1 == stride ? tail : ~std::uint64_t{}), "零区位图中没有零格");
+        const int first = i * 64 + std::countr_zero(openings[start + i]);
+        graph.items[first].kind = Workspace::Kind::Zero;
+        for (; i < stride; ++i) {
+            std::uint64_t bits = openings[start + i];
+            if (i + 1 == stride) bits &= tail;
+            for (; bits; bits &= bits - 1) {
+                const int cell = i * 64 + std::countr_zero(bits);
+                graph.zeroId[cell] = first;
+                graph.candidates.reset(cell);
+            }
+        }
     }
     connect(graph);
     return solve<Trace::None>(graph, budget, chosen);

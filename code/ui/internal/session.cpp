@@ -11,7 +11,6 @@
 #include <memory>
 #include <random>
 #include <thread>
-#include <vector>
 
 #include "algo/thrp_engine/base/three_bv.h"
 #include "algo/thrp_engine/base/topology.h"
@@ -926,7 +925,7 @@ struct Session::State {
         review.cursor = (int)s.actions.size;
         review.browsing.reset(create(s));
         review.browsing->enableUndo();
-        review.scoring = std::move(trial);
+        review.scoring.swap(trial);
         trial.reset(create(s));
         Review::Frame frame;
         int first = 0;
@@ -1114,8 +1113,11 @@ struct Session::State {
             int rows = 0, cols = 0, mines = 0, threads = 1;
             U128 initial;
             thrp::EffBoardGen::Config cfg{};
+            const int verify = field("verifyDom");
             if (!spec(0, rows, cols, mines) || mines == rows * cols || !seed(field("seed"), initial) ||
-                !ratio(field("target"), cfg.target) || !cfg.target.numerator || !number(field("extraClicks"), cfg.extraClicks)) return false;
+                !ratio(field("target"), cfg.target) || !cfg.target.numerator || verify < 0 || input[verify].kind != Json::Boolean) return false;
+            cfg.verifyDom = input.value(verify) == "true";
+            cfg.genericMargin = 1;
             if (field("threads") >= 0) {
                 if (!number(field("threads"), threads) || !threads) return false;
             }
@@ -1144,88 +1146,19 @@ struct Session::State {
             const long long old = r.attempts, dom = r.domCalls;
             // find 首次检查取消时就可能收到进度请求，不能把上一批计入两次。
             r.attempts = r.domCalls = 0;
-#ifndef __EMSCRIPTEN__
-            const int workers = attempts ? std::min(f.threads, attempts) : f.threads;
-            if (workers > 1) {
-                Random seeder(r.nextSeed.lo, r.nextSeed.hi);
-                std::vector<U128> seeds((std::size_t)workers);
-                for (int i = 0; i < workers; ++i) seeds[(std::size_t)i] = {seeder.next(), seeder.next()};
-                r.nextSeed = {seeder.next(), seeder.next()};
-
-                std::vector<thrp::EffBoardGen::Result> results((std::size_t)workers);
-                std::atomic<bool> done{false};
-                std::atomic<int> winner{-1};
-                std::atomic<long long> batchAttempts{0}, batchDomCalls{0};
-
-                auto runWorker = [&](int id) {
-                    const long long quota = attempts ? (attempts / workers + (id < attempts % workers ? 1 : 0)) : 0;
-                    long long syncedAtt = 0, syncedDom = 0;
-                    thrp::EffBoardGen::Result &local = results[(std::size_t)id];
-                    const bool hit = thrp::EffBoardGen().find(f.rows, f.cols, f.mines, seeds[(std::size_t)id], f.config, local,
-                        [&](const thrp::EffBoardGen::Progress &p) {
-                            if (!(p.attempts & 1023)) {
-                                const long long dAtt = p.attempts - syncedAtt, dDom = p.domCalls - syncedDom;
-                                const long long totAtt = batchAttempts.fetch_add(dAtt, std::memory_order_relaxed) + dAtt;
-                                const long long totDom = batchDomCalls.fetch_add(dDom, std::memory_order_relaxed) + dDom;
-                                syncedAtt = p.attempts;
-                                syncedDom = p.domCalls;
-                                if (id == 0) progress(old + totAtt, dom + totDom);
-                            }
-                            return !quota || p.attempts < quota;
-                        }, [&] {
-                            return !done.load(std::memory_order_relaxed) && running();
-                        });
-                    batchAttempts.fetch_add(local.attempts - syncedAtt, std::memory_order_relaxed);
-                    batchDomCalls.fetch_add(local.domCalls - syncedDom, std::memory_order_relaxed);
-                    if (hit) {
-                        int expected = -1;
-                        winner.compare_exchange_strong(expected, id, std::memory_order_acq_rel);
-                        done.store(true, std::memory_order_relaxed);
-                    }
-                };
-
-                std::vector<std::thread> pool;
-                pool.reserve((std::size_t)(workers - 1));
-                for (int i = 1; i < workers; ++i) pool.emplace_back(runWorker, i);
-                runWorker(0);
-                for (std::thread &t : pool) t.join();
-
-                const long long totalAtt = old + batchAttempts.load(std::memory_order_relaxed);
-                const long long totalDom = dom + batchDomCalls.load(std::memory_order_relaxed);
-                const int won = winner.load(std::memory_order_acquire);
-                if (won >= 0) {
-                    thrp::EffBoardGen::Result &best = results[(std::size_t)won];
-                    r.found = true;
-                    r.mines.swap(best.mines);
-                    r.opening.swap(best.opening);
-                    r.seed = best.seed;
-                    r.threeBV = best.threeBV;
-                    r.dom = best.dom;
-                    f.status = Status::Found;
-                }
-                r.attempts = totalAtt;
-                r.domCalls = totalDom;
-                progress(totalAtt, totalDom);
-            } else
-#endif
-            {
-                const bool found = thrp::EffBoardGen().find(f.rows, f.cols, f.mines, r.nextSeed, f.config, r,
-                    [&](const thrp::EffBoardGen::Progress &p) {
-#ifndef __EMSCRIPTEN__
-                        if (!(p.attempts & 1023)) progress(old + p.attempts, dom + p.domCalls);
-#endif
-                        return !attempts || p.attempts < attempts;
-                    }, [&] {
 #ifdef __EMSCRIPTEN__
-                        return finding(old + r.attempts, dom + r.domCalls);
+            const bool found = thrp::EffBoardGen().find(f.rows, f.cols, f.mines, r.nextSeed, f.config, r,
+                [&](const thrp::EffBoardGen::Progress &p) { return !attempts || p.attempts < attempts; },
+                [&] { return finding(old + r.attempts, dom + r.domCalls); });
 #else
-                        return running();
+            const bool found = thrp::EffBoardGen().findParallel(f.rows, f.cols, f.mines, r.nextSeed, f.config, r,
+                f.threads, attempts, [&](const thrp::EffBoardGen::Progress &p) {
+                    progress(old + p.attempts, dom + p.domCalls);
+                }, [&] { return running(); });
 #endif
-                    });
-                r.attempts += old;
-                r.domCalls += dom;
-                if (found) f.status = Status::Found;
-            }
+            if (found) f.status = Status::Found;
+            r.attempts += old;
+            r.domCalls += dom;
         } else if (op == "stop") {
             if (f.status == Status::Searching) f.status = Status::Stopped;
         } else if (op == "accept") {

@@ -1,19 +1,18 @@
 #pragma once
 
-#include "algo/thrp_engine/board_gen/eff_board_gen.h"
+#include "algo/thrp_engine/base/ratio.h"
+#include "algo/thrp_engine/board_gen/eff_board_type.h"
 
 namespace mss::thrp {
 
-// 初级 9×9、10 雷，格号从左上角起按行排列。
+struct BoardDraw;
+
+// 初级（9×9、10 雷）专用效率盘快速筛选通道。
+// 内部结合全枚举最小击数下界、线性粗筛与双向双击链合并贪心，未达标且开启 verifyDom 时调用精确 DOM。
 struct Beginner {
-    struct Board {
-        unsigned long long mines[2];
-
-        Board() : mines{} {}
-    };
-
-    // 调用方已发好一盘。先尝试在预算内覆盖未随零区打开的数字，不能判定时按配置交给 DOM。
-    bool solve(const Board &board, const EffBoardGen::Config &config, EffBoardGen::Result &result);
+    // 用 draw 发一张初级雷盘并判定是否达到 target；命中时填充 result（雷图、最大零区、3BV、dom）并返回 true。
+    // 只要实际触发了精确 DOM 复核，无论是否命中都会递增 result.domCalls。
+    bool tryBoard(BoardDraw &draw, Ratio target, bool verifyDom, EffBoardResult &result);
 
   private:
     struct Workspace;

@@ -171,7 +171,13 @@
     <ClCompile Include="..\code\algo\thrp_engine\board_gen\beginner.cpp">
       <Filter>algo\thrp_engine\board_gen</Filter>
     </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\board_gen\board_estimate.cpp">
+      <Filter>algo\thrp_engine\board_gen</Filter>
+    </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\board_gen\eff_board_gen.cpp">
+      <Filter>algo\thrp_engine\board_gen</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\board_gen\eff_board_parallel.cpp">
       <Filter>algo\thrp_engine\board_gen</Filter>
     </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\board_gen\expert.cpp">
@@ -325,7 +331,22 @@
     <ClInclude Include="..\code\algo\thrp_engine\board_gen\beginner.h">
       <Filter>algo\thrp_engine\board_gen</Filter>
     </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\board_gen\board_bits.h">
+      <Filter>algo\thrp_engine\board_gen</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\board_gen\board_draw.h">
+      <Filter>algo\thrp_engine\board_gen</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\board_gen\board_estimate.h">
+      <Filter>algo\thrp_engine\board_gen</Filter>
+    </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\board_gen\eff_board_gen.h">
+      <Filter>algo\thrp_engine\board_gen</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\board_gen\eff_board_type.h">
+      <Filter>algo\thrp_engine\board_gen</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\board_gen\eff_board_weights.h">
       <Filter>algo\thrp_engine\board_gen</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\board_gen\expert.h">

@@ -4,49 +4,26 @@
 #include <bit>
 
 #include "algo/thrp_engine/base/scoring.h"
-#include "algo/thrp_engine/board_gen/board_bits.h"
+#include "algo/thrp_engine/board_gen/board_draw.h"
 #include "algo/thrp_engine/board_gen/eff_board_weights.h"
-
-// ============================================================================
-// 中级 16×16 / 40 雷 全位图效率盘生成器
-//
-// 设计原则：命中最终真盘前全程在 4×uint64 位图（Bits16）上完成，零 Grid<char> 展开。
-//
-// 完整筛选漏斗（近似步骤只负责淘汰，放行必须有严格合法上界或经 Dom::minimum16 盖章）：
-//   1. [近似前筛] preScreen()：两段早退位运算线性预筛（200%/220% 先 5 项，160%~190% 先 9 项，过线再算 17 项）
-//   2. [精确 3BV] 位图零区泛洪得到精确零区数 groups，3BV = groups + |isolated|
-//   3. [严格上界] 正序位图贪心（5 层位平面并行维护 256 格收益 + 实时合并双击链）
-//                 -> 若 clicks <= budget 直接签发；否则过 kPostAfterForward 快速截断
-//   4. [严格上界] 逆序位图贪心（同分反向挑格）
-//                 -> 若 clicks <= budget 直接签发；否则提残余特征过 kPostAfterBoth 截断
-//   5. [严格上界] localRepair() 局部悔棋替换（逐个撤销已选中心尝试换更优双击点）
-//                 -> 若 clicks <= budget 直接签发；否则过最终线性裁判（kPostAfterRepair / kPostByGap）
-//   6. [精确终验] 返回 Verify（附带每格零区编号 zeroId），由外层调 Dom::minimum16 精确验证
-// ============================================================================
+#include "algo/thrp_engine/dom/dom_solver.h"
+#include "core/compiler.h"
 
 namespace mss::thrp {
 
 struct Intermediate::Workspace {
-    using Word = board_bits::Word;
-    using Bits = board_bits::Bits16;
+    using Word = BoardBits::Word;
+    using Bits = BoardBits::Bits16;
     using Feat = board_weights::intermediate::Feature;
 
-    // ------------------------------------------------------------------------
-    // 5 层位平面并行计数器（ScorePlanes）：用 5 个 uint64_t 并行存 64 个格子的得分
-    //
-    // 为什么存「净收益 + 16」？
-    //   - 单个双击中心最多覆盖 9 格、涉及 8 雷，净省击数落在 [-10, +15]；
-    //   - 加上偏移 16 后变成无符号整数 [6, 31]，恰好装进 5 个比特位（layer[0..4]）；
-    //   - 妙处 1：最高位 layer[4] == 1 等价于 (收益 + 16) >= 16，即「收益 >= 0」！
-    //             找所有非负收益的候选中心只需 1 条按位与：layer[4] & candidates；
-    //   - 妙处 2：初始每格未统计邻域时的基准收益为 -2（1 次双击 + 1 次新建连通块），
-    //             对应 -2 + 16 = 14 = 0b01110，故 layer[0..4] 初值为 {0, ~0, ~0, ~0, 0}。
-    //
-    // update(mask, add)：对 mask 中为 1 的那些格同时 +1（add=true）或 -1（add=false）：
-    //   - 从低位到高位逐层异或翻转；
-    //   - 加 1 时仅当旧位为 1 才向高位产生进位（mask &= old）；
-    //   - 减 1 时仅当旧位为 0 才向高位产生借位（mask &= ~old）。
-    // ------------------------------------------------------------------------
+    struct Board {
+        Bits mines, zeros, isolated, ones, small;
+    };
+
+    // 每个 2×2 小块至多遇到一个八连通块。每次先写入再读取前 groups 项。
+    Bits initialAreas[64], chainAreas[64];
+
+    // 每格以净收益加 16 编码，最高位标记非负收益。初始净收益 -2，故初值为 14。
     struct ScorePlanes {
         Word layer[5];
 
@@ -72,10 +49,10 @@ struct Intermediate::Workspace {
     struct GreedyState {
         Bits unpaidMines, uncovered, candidates;
         ScorePlanes scores[4];
-        int groups = 0;
+        int groups;
 
         GreedyState(Bits mines, Bits zeros, Bits isolated)
-            : unpaidMines(mines), uncovered(isolated), candidates(~(zeros | mines)) {}
+            : unpaidMines(mines), uncovered(isolated), candidates(~(zeros | mines)), groups(0) {}
 
         void adjustScore(const Bits &mask, bool add) {
             for (int i = 0; i < 4; ++i)
@@ -84,24 +61,24 @@ struct Intermediate::Workspace {
 
         // 初始化 256 格的净省击数：基准 -2 + 邻域内孤立格数 - 邻域内雷数 + 接触到的不同零区数。
         void initScoresAndZeros(Bits *chainAreas, Bits zeros) {
-            using namespace board_bits::grid16;
+            BoardBits bits;
             for (int i = 0; i < 4; ++i) {
                 auto accumulate3x3 = [&](const Bits &bits, bool add) {
                     auto addRow = [&](Word row) {
                         scores[i].update(row, add);
-                        scores[i].update(shiftColUp(row), add);
-                        scores[i].update(shiftColDown(row), add);
+                        scores[i].update(BoardBits().shiftColUp(row), add);
+                        scores[i].update(BoardBits().shiftColDown(row), add);
                     };
-                    addRow(northWord(bits, i));
+                    addRow(BoardBits().northWord(bits, i));
                     addRow(bits.word(i));
-                    addRow(southWord(bits, i));
+                    addRow(BoardBits().southWord(bits, i));
                 };
                 accumulate3x3(uncovered, true);
                 accumulate3x3(unpaidMines, false);
             }
             while (zeros.any()) {
                 Bits &halo = chainAreas[groups++];
-                board_bits::floodOne(zeros, halo, expand);
+                bits.floodOne(zeros, halo);
                 adjustScore(halo, true);
             }
         }
@@ -135,7 +112,7 @@ struct Intermediate::Workspace {
             Bits point;
             point.set(bestCell);
             candidates ^= point;
-            const Bits area = board_bits::grid16::expand(point);
+            const Bits area = BoardBits().expand(point);
 
             // 选中该中心后：
             //   - 其周围尚未插旗的雷现在被插上旗 -> 这些雷的 3×3 邻居以后共用这面旗，净收益各 +1；
@@ -146,7 +123,7 @@ struct Intermediate::Workspace {
                 touched.forEachSetBit([&](int c) {
                     Bits single;
                     single.set(c);
-                    adjustScore(board_bits::grid16::expand(single), add);
+                    adjustScore(BoardBits().expand(single), add);
                 });
             };
             applyArea(unpaidMines, true);
@@ -170,239 +147,248 @@ struct Intermediate::Workspace {
             return bestGain;
         }
     };
+};
+
+MSS_NOINLINE Intermediate::Workspace &Intermediate::getWorkspace() {
+    static thread_local Workspace workspace;
+    return workspace;
+}
+
+template <class State>
+bool Intermediate::preScreen(State &board, int gateIndex, int *f) {
+    using Bits = Workspace::Bits;
+    using Word = Workspace::Word;
+    using Feat = Workspace::Feat;
+    using namespace board_weights::intermediate;
+    constexpr Bits kBorder = BoardBits().makeMask<16, 16>([](int r, int c) { return r == 0 || r == 15 || c == 0 || c == 15; });
+    constexpr Bits kCorner = BoardBits().makeMask<16, 16>([](int r, int c) { return (r == 0 || r == 15) && (c == 0 || c == 15); });
+    BoardBits bits;
+    const Bits &mines = board.mines;
+    Bits &zeros = board.zeros, &isolated = board.isolated, &ones = board.ones, &small = board.small;
+    zeros = ~bits.expand(mines);
+    isolated = ~(mines | bits.expand(zeros));
 
     // 前筛线性模型：尾三项依次为 (零区欧拉数权重, 孤立格相邻对数权重, 截距)。
-    static int evalPreModel(const int *weights, const int *f, int n, int euler, int pairs) {
+    auto evalPreModel = [](const int *weights, const int *f, int n, int euler, int pairs) {
         int sum = weights[n] * euler + weights[n + 1] * pairs + weights[n + 2];
         for (int i = 0; i < n; ++i) sum += weights[i] * f[i];
         return sum;
+    };
+
+    // 零区欧拉示性数（连通块数 - 内部孔数），零 BFS 近似零区数以估算 3BV：
+    // 把每个零格视作闭单位正方形，按从上到下、从左到右依次拼入：
+    //   - 若正上(n)、正左(bits.shiftColUp(z))、左上(bits.shiftColUp(n)) 三个方向全不是零，则新启一格（+1）；
+    //   - 若正上不是零而右上(bits.shiftColDown(n)) 是零，则与右上角在单一顶点斜向相接，欧拉数需 -1。
+    int euler = 0, adjPairs = 0;
+    std::fill_n(f, Feat::OneCount, 0);
+    for (int i = 0; i < 4; ++i) {
+        const Word z = zeros.word(i);
+        const Word n = bits.northWord(zeros, i);
+        const Word iso = isolated.word(i);
+        euler += CountBits()(z & ~(n | bits.shiftColUp(z | n))) - CountBits()(z & bits.shiftColDown(n) & ~n);
+        adjPairs += bits.adjacentPairsWord(isolated, i);
+        f[Feat::ZeroCount] += CountBits()(z);
+        f[Feat::IsolatedCount] += CountBits()(iso);
+        f[Feat::BorderIsolated] += CountBits()(iso & kBorder.word(i));
+        f[Feat::BorderMines] += CountBits()(mines.word(i) & kBorder.word(i));
+        f[Feat::CornerIsolated] += CountBits()(iso & kCorner.word(i));
     }
 
-    // 后筛线性模型：首项为截距，其余依次对应 Feature 0..n-1。
-    static int evalPostModel(const int *weights, const int *f, int n) {
-        int sum = weights[0];
-        for (int i = 0; i < n; ++i) sum += weights[i + 1] * f[i];
-        return sum;
+    const int allowance = (euler + f[Feat::IsolatedCount]) * 100 / kGates[gateIndex] * 100000;
+    // 200% / 220% 档：仅凭前 5 项骨架 + 欧拉数 + 相邻对数即可先淘汰绝大部分废盘，免算数字大小。
+    if (gateIndex >= 3) {
+        const int slack = gateIndex == 3 ? kPreStage5Slack200 : kPreStage5Slack220;
+        if (evalPreModel(kPreStage5, f, 5, euler, adjPairs) > allowance + slack) return false;
     }
 
-    // 阶段 1：纯位运算两段早退预筛（所有系数与阈值定义于 eff_board_weights.h）。
-    static bool preScreen(Board &board, int gateIndex, Bits &ones, Bits &small, int *f) {
-        using namespace board_bits::grid16;
-        using namespace board_weights::intermediate;
-
-        const Bits mines = load(board.mines);
-        const Bits zeros = ~expand(mines);
-        const Bits isolated = ~(mines | expand(zeros));
-        store(zeros, board.zeros);
-        store(isolated, board.isolated);
-
-        // 零区欧拉示性数（连通块数 - 内部孔数），零 BFS 近似零区数以估算 3BV：
-        // 把每个零格视作闭单位正方形，按从上到下、从左到右依次拼入：
-        //   - 若正上(n)、正左(shiftColUp(z))、左上(shiftColUp(n)) 三个方向全不是零，则新启一格（+1）；
-        //   - 若正上不是零而右上(shiftColDown(n)) 是零，则与右上角在单一顶点斜向相接，欧拉数需 -1。
-        int euler = 0, adjPairs = 0;
-        for (int i = 0; i < 4; ++i) {
-            const Word z = zeros.word(i);
-            const Word n = northWord(zeros, i);
-            const Word iso = isolated.word(i);
-            euler += CountBits()(z & ~(n | shiftColUp(z | n))) - CountBits()(z & shiftColDown(n) & ~n);
-            adjPairs += adjacentPairsWord(isolated, i);
-            f[Feat::ZeroCount] += CountBits()(z);
-            f[Feat::IsolatedCount] += CountBits()(iso);
-            f[Feat::BorderIsolated] += CountBits()(iso & kBorder.word(i));
-            f[Feat::BorderMines] += CountBits()(mines.word(i) & kBorder.word(i));
-            f[Feat::CornerIsolated] += CountBits()(iso & kCorner.word(i));
-        }
-
-        const int allowance = (euler + f[Feat::IsolatedCount]) * 100 / kGates[gateIndex] * 100000;
-        // 200% / 220% 档：仅凭前 5 项骨架 + 欧拉数 + 相邻对数即可先淘汰绝大部分废盘，免算数字大小。
-        if (gateIndex >= 3) {
-            const int slack = gateIndex == 3 ? kPreStage5Slack200 : kPreStage5Slack220;
-            if (evalPreModel(kPreStage5, f, 5, euler, adjPairs) > allowance + slack) return false;
-        }
-
-        // 用 3×3 全加器一次算出所有数字 1（ones）、1/2（small）与 >=3（large）。
-        for (int i = 0; i < 4; ++i) {
-            const auto mineCnt = count3x3Word(mines, i);
-            const Word m = mines.word(i), z = zeros.word(i);
-            const Word sm = ~(m | z | mineCnt.atLeast3());
-            const Word one = sm & mineCnt.one;
-            const Word large = ~(m | z | sm);
-            small.word(i) = sm;
-            ones.word(i) = one;
-            f[Feat::OneCount] += CountBits()(one);
-            f[Feat::LargeDigitCount] += CountBits()(large);
-            f[Feat::IsolatedOneCount] += CountBits()(one & isolated.word(i));
-            f[Feat::IsolatedLargeCount] += CountBits()(large & isolated.word(i));
-        }
-        // 160% ~ 190% 档：用前 9 项先淘汰一波，跳过较重的高收益 1 覆盖统计。
-        if (gateIndex < 3) {
-            if (evalPreModel(kPreStage9, f, 9, euler, adjPairs) > allowance + kPreStage9Slack[gateIndex])
-                return false;
-        }
-
-        // 第二趟：统计孤立格是否被 1/2 覆盖，以及高收益数字 1（3×3 内含 >=3..6 个孤立格）的联合覆盖能力。
-        Bits highYieldOnes[4];
-        for (int i = 0; i < 4; ++i) {
-            const Word nearOne = expandWord(ones, i);
-            const Word iso = isolated.word(i), m = mines.word(i);
-            f[Feat::IsolatedNotNearOne] += CountBits()(iso & ~nearOne);
-            f[Feat::IsolatedNotNearSmall] += CountBits()(iso & ~expandWord(small, i));
-            f[Feat::MinesNearIsolated] += CountBits()(m & expandWord(isolated, i));
-            f[Feat::MinesNotNearOne] += CountBits()(m & ~nearOne);
-
-            const auto isoCnt = count3x3Word(isolated, i);
-            const Word one = ones.word(i);
-            highYieldOnes[0].word(i) = one & isoCnt.atLeast3();
-            highYieldOnes[1].word(i) = one & isoCnt.atLeast4;
-            highYieldOnes[2].word(i) = one & isoCnt.atLeast5();
-            highYieldOnes[3].word(i) = one & isoCnt.atLeast6();
-        }
-        for (int k = 0; k < 4; ++k)
-            f[Feat::CoverByOne3 + k] = (isolated & expand(highYieldOnes[k])).popcount();
-
-        return evalPreModel(kPreFull17, f, 17, euler, adjPairs) <= allowance + kPreFull17Slack[gateIndex];
+    // 用 3×3 全加器一次算出所有数字 1（ones）、1/2（small）与 >=3（large）。
+    std::fill(f + Feat::OneCount, f + Feat::IsolatedNotNearOne, 0);
+    for (int i = 0; i < 4; ++i) {
+        const BoardBits::Count3x3<Word> mineCnt = bits.count3x3Word(mines, i);
+        const Word m = mines.word(i), z = zeros.word(i);
+        const Word sm = ~(m | z | mineCnt.atLeast3());
+        const Word one = sm & mineCnt.one;
+        const Word large = ~(m | z | sm);
+        small.word(i) = sm;
+        ones.word(i) = one;
+        f[Feat::OneCount] += CountBits()(one);
+        f[Feat::LargeDigitCount] += CountBits()(large);
+        f[Feat::IsolatedOneCount] += CountBits()(one & isolated.word(i));
+        f[Feat::IsolatedLargeCount] += CountBits()(large & isolated.word(i));
+    }
+    // 160% ~ 190% 档：用前 9 项先淘汰一波，跳过较重的高收益 1 覆盖统计。
+    if (gateIndex < 3) {
+        if (evalPreModel(kPreStage9, f, 9, euler, adjPairs) > allowance + kPreStage9Slack[gateIndex])
+            return false;
     }
 
-    // ------------------------------------------------------------------------
-    // 阶段 5：局部悔棋替换（localRepair）——超越传统无悔棋 ZiNi 贪心的核心步骤
-    //
-    // 思路：纯贪心可能在前几步选了次优双击点把好坑占死。
-    // 对已选集合 selected 里的每个双击中心逐个尝试“悔棋”：
-    //   1. 先撤销它得到 keep，重算剩余雷、剩余孤立格与精确连通块数；
-    //   2. 暂时禁用被撤销的中心 removed，强迫贪心挑出一个新的替代双击中心；
-    //   3. 若找到替代者，再把 removed 放回候选池（因为换了邻居后它有时值得补选），继续贪心至收敛；
-    //   4. 只要总击数严格变小，就接受替换并更新待检集合 todo。
-    // 全程维护合法上界公式，任何打通 <= goal 的盘均 100% 合法，直接免调精确 DOM。
-    // ------------------------------------------------------------------------
-    static int localRepair(Bits mines, Bits zeros, Bits isolated, Bits selected, int clicks, int goal) {
-        Bits todo = selected;
-        while (todo.any() && clicks > goal) {
-            Bits removed = todo.lowestBit();
-            todo ^= removed;
-            const Bits keep = selected ^ removed;
-            const Bits keptArea = board_bits::grid16::expand(keep);
+    // 第二趟：统计孤立格是否被 1/2 覆盖，以及高收益数字 1（3×3 内含 >=3..6 个孤立格）的联合覆盖能力。
+    std::fill(f + Feat::IsolatedNotNearOne, f + Feat::CoverByOne3, 0);
+    Bits highYieldOnes[4];
+    for (int i = 0; i < 4; ++i) {
+        const Word nearOne = bits.expandWord(ones, i);
+        const Word iso = isolated.word(i), m = mines.word(i);
+        f[Feat::IsolatedNotNearOne] += CountBits()(iso & ~nearOne);
+        f[Feat::IsolatedNotNearSmall] += CountBits()(iso & ~bits.expandWord(small, i));
+        f[Feat::MinesNearIsolated] += CountBits()(m & bits.expandWord(isolated, i));
+        f[Feat::MinesNotNearOne] += CountBits()(m & ~nearOne);
 
-            GreedyState state(mines.without(keptArea), zeros | keep, isolated.without(keptArea));
-            Bits chainAreas[64];
-            state.initScoresAndZeros(chainAreas, zeros | keep);
-            state.candidates = state.candidates.without(mines | removed);
-
-            int cost = keep.popcount() + (mines & keptArea).popcount() + state.groups + state.uncovered.popcount();
-            int gain = state.selectBestCenter(chainAreas, false, false);
-            const bool replaced = gain > 0;
-            if (replaced) {
-                cost -= gain;
-                state.candidates |= removed;
-                while ((gain = state.selectBestCenter(chainAreas, false, false)) > 0) cost -= gain;
-            }
-            if (cost < clicks) {
-                clicks = cost;
-                selected = replaced ? ~(state.candidates | mines | zeros) : keep;
-                todo &= selected;
-            }
-        }
-        return clicks;
+        const BoardBits::Count3x3<Word> isoCnt = bits.count3x3Word(isolated, i);
+        const Word one = ones.word(i);
+        highYieldOnes[0].word(i) = one & isoCnt.atLeast3();
+        highYieldOnes[1].word(i) = one & isoCnt.atLeast4;
+        highYieldOnes[2].word(i) = one & isoCnt.atLeast5();
+        highYieldOnes[3].word(i) = one & isoCnt.atLeast6();
     }
+    for (int k = 0; k < 4; ++k)
+        f[Feat::CoverByOne3 + k] = (isolated & bits.expand(highYieldOnes[k])).popcount();
 
-    // 汇总双向择优后的残余结构特征（Feature 35..49），供局部悔棋前后的线性裁判判断是否还有省击空间。
-    static void fillResidualFeatures(Bits mines, Bits isolated, Bits ones, Bits small, Bits allCandidates,
-                                     Bits selected, int threeBV, int bestClicks, int *f) {
-        using namespace board_bits::grid16;
-        const Bits area = expand(selected);
-        const Bits left = isolated.without(area);
-        const Bits unpaid = mines.without(area);
-        const Bits nearby = expand(left) & allCandidates;
-        const Bits alreadyFlagged = ~expand(unpaid);
-
-        f[Feat::BestClicks] = bestClicks;
-        f[Feat::SavedByGreedy] = threeBV - bestClicks;
-        f[Feat::BestUncovered] = left.popcount();
-        f[Feat::BestUnpaidMines] = unpaid.popcount();
-        f[Feat::BestSelectedCenters] = selected.popcount();
-        f[Feat::UncoveredOnes] = (left & ones).popcount();
-        f[Feat::UncoveredSmall] = (left & small).popcount();
-        f[Feat::NearbyFlaggedCenters] = (nearby & alreadyFlagged).popcount();
-        f[Feat::UncoveredFlagged] = (left & alreadyFlagged).popcount();
-        f[Feat::NearbyInCoveredArea] = (nearby & area).popcount();
-        f[Feat::NearbyOnes] = (nearby & ones).popcount();
-
-        for (int i = 0; i < 4; ++i) {
-            const auto leftCnt = count3x3Word(left, i);
-            const auto mineCnt = count3x3Word(unpaid, i);
-            const auto selCnt = count3x3Word(selected, i);
-            const Word reachTwo = (leftCnt.two | leftCnt.atLeast4) & nearby.word(i);
-            f[Feat::PairFlagCheapCenters] += CountBits()(reachTwo & ~(mineCnt.two | mineCnt.atLeast4));
-            f[Feat::PairReachCenters] += CountBits()(reachTwo);
-            f[Feat::UncoveredAdjPairs] += adjacentPairsWord(left, i);
-            f[Feat::MultiCoveredIsolated] += CountBits()(isolated.word(i) & (selCnt.two | selCnt.atLeast4));
-        }
-    }
-};
-
-void Intermediate::opening(const Board &board, vector<int> &out) {
-    using Bits = Workspace::Bits;
-    Bits left = board_bits::grid16::load(board.zeros);
-    Bits largest;
-    while (left.any()) {
-        Bits halo;
-        const Bits region = board_bits::floodOne(left, halo, board_bits::grid16::expand);
-        if (region.popcount() > largest.popcount()) largest = region;
-    }
-    out.clear();
-    largest.forEachSetBit([&](int cell) { out.push_back(cell); });
+    return evalPreModel(kPreFull17, f, 17, euler, adjPairs) <= allowance + kPreFull17Slack[gateIndex];
 }
 
-Intermediate::Verdict Intermediate::screen(Board &board, Ratio target, int &budget) {
+// 思路：纯贪心可能在前几步选了次优双击点把好坑占死。
+// 对已选集合 selected 里的每个双击中心逐个尝试“悔棋”：
+//   1. 先撤销它得到 keep，重算剩余雷、剩余孤立格与精确连通块数；
+//   2. 暂时禁用被撤销的中心 removed，强迫贪心挑出一个新的替代双击中心；
+//   3. 若找到替代者，再把 removed 放回候选池（因为换了邻居后它有时值得补选），继续贪心至收敛；
+//   4. 只要总击数严格变小，就接受替换并更新待检集合 todo。
+template <class State, class Bits>
+int Intermediate::localRepair(const State &board, Bits selected, Bits *chainAreas, int clicks, int goal) {
+    const Bits &mines = board.mines, &zeros = board.zeros, &isolated = board.isolated;
+    Bits todo = selected;
+    while (todo.any() && clicks > goal) {
+        Bits removed = todo.lowestBit();
+        todo ^= removed;
+        const Bits keep = selected ^ removed;
+        const Bits keptArea = BoardBits().expand(keep);
+
+        Workspace::GreedyState state(mines.without(keptArea), zeros | keep, isolated.without(keptArea));
+        state.initScoresAndZeros(chainAreas, zeros | keep);
+        state.candidates = state.candidates.without(mines | removed);
+
+        int cost = keep.popcount() + (mines & keptArea).popcount() + state.groups + state.uncovered.popcount();
+        int gain = state.selectBestCenter(chainAreas, false, false);
+        const bool replaced = gain > 0;
+        if (replaced) {
+            cost -= gain;
+            state.candidates |= removed;
+            while ((gain = state.selectBestCenter(chainAreas, false, false)) > 0) cost -= gain;
+        }
+        if (cost < clicks) {
+            clicks = cost;
+            selected = replaced ? ~(state.candidates | mines | zeros) : keep;
+            todo &= selected;
+        }
+    }
+    return clicks;
+}
+
+template <class State, class Bits>
+void Intermediate::fillResidualFeatures(const State &board, Bits selected, int bestClicks, int *f) {
+    using Word = Workspace::Word;
+    using Feat = Workspace::Feat;
+    BoardBits bits;
+    const Bits &mines = board.mines, &isolated = board.isolated, &small = board.small, &ones = board.ones;
+    const Bits allCandidates = ~(board.zeros | mines);
+    const Bits area = bits.expand(selected);
+    const Bits left = isolated.without(area);
+    const Bits unpaid = mines.without(area);
+    const Bits nearby = bits.expand(left) & allCandidates;
+    const Bits alreadyFlagged = ~bits.expand(unpaid);
+
+    f[Feat::BestClicks] = bestClicks;
+    f[Feat::SavedByGreedy] = f[Feat::ThreeBV] - bestClicks;
+    f[Feat::BestUncovered] = left.popcount();
+    f[Feat::BestUnpaidMines] = unpaid.popcount();
+    f[Feat::BestSelectedCenters] = selected.popcount();
+    f[Feat::UncoveredOnes] = (left & ones).popcount();
+    f[Feat::UncoveredSmall] = (left & small).popcount();
+    f[Feat::NearbyFlaggedCenters] = (nearby & alreadyFlagged).popcount();
+    f[Feat::UncoveredFlagged] = (left & alreadyFlagged).popcount();
+    f[Feat::NearbyInCoveredArea] = (nearby & area).popcount();
+    f[Feat::NearbyOnes] = (nearby & ones).popcount();
+
+    std::fill(f + Feat::PairFlagCheapCenters, f + Feat::RepairedClicks, 0);
+    for (int i = 0; i < 4; ++i) {
+        const BoardBits::Count3x3<Word> leftCnt = bits.count3x3Word(left, i);
+        const BoardBits::Count3x3<Word> mineCnt = bits.count3x3Word(unpaid, i);
+        const BoardBits::Count3x3<Word> selCnt = bits.count3x3Word(selected, i);
+        const Word reachTwo = (leftCnt.two | leftCnt.atLeast4) & nearby.word(i);
+        f[Feat::PairFlagCheapCenters] += CountBits()(reachTwo & ~(mineCnt.two | mineCnt.atLeast4));
+        f[Feat::PairReachCenters] += CountBits()(reachTwo);
+        f[Feat::UncoveredAdjPairs] += bits.adjacentPairsWord(left, i);
+        f[Feat::MultiCoveredIsolated] += CountBits()(isolated.word(i) & (selCnt.two | selCnt.atLeast4));
+    }
+}
+
+bool Intermediate::tryBoard(BoardDraw &draw, Ratio target, bool verifyDom, EffBoardResult &result) {
     using Bits = Workspace::Bits;
     using Feat = Workspace::Feat;
     using namespace board_weights::intermediate;
 
-    // 自定义门槛向下匹配不高于 target 的最近校准档，防止漏图。
+    // 近似筛选向下匹配校准档，实际达标判断始终使用原门槛。
     int gateIndex = 4;
     while (gateIndex && 100LL * target.numerator < 1LL * kGates[gateIndex] * target.denominator) --gateIndex;
 
-    Bits ones, small;
-    int f[Feat::kFeatureCount]{};
-    if (!Workspace::preScreen(board, gateIndex, ones, small, f)) return Verdict::Reject;
+    Workspace::Board board;
+    draw.deal(board.mines);
+    // 危险：仅在各阶段清零要累加的特征，其余直接赋值。首轮早退只写前五项。
+    int f[Feat::kFeatureCount];
+    if (!preScreen(board, gateIndex, f)) return false;
+    Bits &mines = board.mines, &zeros = board.zeros, &isolated = board.isolated;
 
-    const Bits mines = board_bits::grid16::load(board.mines);
-    const Bits zeros = board_bits::grid16::load(board.zeros);
-    const Bits isolated = board_bits::grid16::load(board.isolated);
-
-    // 鸽笼原理：16×16 棋盘可分成 8×8 = 64 个 2×2 小块，全盘最多 64 个独立零区。
-    Bits initialAreas[64];
+    Workspace &workspace = getWorkspace();
+    Bits *initialAreas = workspace.initialAreas, *chainAreas = workspace.chainAreas;
     Workspace::GreedyState base(mines, zeros, isolated);
     base.initScoresAndZeros(initialAreas, zeros);
-    if (!base.groups) return Verdict::Reject;
+    if (!base.groups) return false;
 
-    f[Feat::ThreeBV] = board.threeBV = base.groups + f[Feat::IsolatedCount];
+    const int threeBV = f[Feat::ThreeBV] = base.groups + f[Feat::IsolatedCount];
     f[Feat::ZeroRegions] = base.groups;
 
     // 近似筛选按校准档 goal 评估，直接签发与精确 DOM 始终按实际预算 budget 判定。
-    const int goal = 100 * board.threeBV / kGates[gateIndex];
-    budget = Scoring().budget(board.threeBV, target);
-    int bestClicks = board.threeBV;
+    const int goal = 100 * threeBV / kGates[gateIndex];
+    const int budget = Scoring().budget(threeBV, target);
+    int bestClicks = threeBV;
     Bits bestSelected;
 
-    // 需要送 Dom::minimum16 复核时，才把每个零格写入所属零区的代表格号 zeroId。
     auto finish = [&]() {
-        if (bestClicks <= budget) return Verdict::Accept;
+        if (bestClicks > budget) {
+            if (!verifyDom) return false;
+            // 危险：只在送 DOM 前逐字写入有效零区，省去逐盘清零及逐格编号。
+            std::uint64_t openings[64 * 4];
+            for (int j = 0; j < base.groups; ++j)
+                for (int w = 0; w < 4; ++w) openings[4 * j + w] = initialAreas[j].word(w) & zeros.word(w);
+            ++result.domCalls;
+            result.dom = Dom().minimum(16, 16, {&mines.word(0), 4}, {&isolated.word(0), 4},
+                                       {openings, 4 * base.groups}, budget);
+            if (result.dom < 0) return false;
+        }
+        result.mines.resize(16, 16, 0);
+        mines.forEachSetBit([&](int cell) { result.mines[0][cell] = 1; });
+        Bits largest;
         for (int j = 0; j < base.groups; ++j) {
             const Bits region = initialAreas[j] & zeros;
-            const int rep = region.firstSetBit();
-            region.forEachSetBit([&](int cell) { board.zeroId[cell] = static_cast<unsigned char>(rep); });
+            if (region.popcount() > largest.popcount()) largest = region;
         }
-        return Verdict::Verify;
+        largest.forEachSetBit([&](int cell) { result.opening.push_back(cell); });
+        result.threeBV = threeBV;
+        return true;
+    };
+
+    // 后筛线性模型：首项为截距，其余依次对应 Feature 0..n-1。
+    auto evalPostModel = [](const int *weights, const int *f, int n) {
+        int sum = weights[0];
+        for (int i = 0; i < n; ++i) sum += weights[i + 1] * f[i];
+        return sum;
     };
 
     // 单向贪心：先只选严格省击的中心，再放行收益为 0 的中心帮忙搭桥连接区域。
     auto runGreedy = [&](bool reverse, int baseFeatIndex) {
         Workspace::GreedyState state = base;
-        Bits chainAreas[64];
         std::copy_n(initialAreas, base.groups, chainAreas);
 
-        int clicks = board.threeBV, gain = 0, moves = 0;
+        int clicks = threeBV, gain = 0, moves = 0;
         while ((gain = state.selectBestCenter(chainAreas, reverse, false)) > 0) {
             clicks -= gain;
             ++moves;
@@ -416,7 +402,7 @@ Intermediate::Verdict Intermediate::screen(Board &board, Ratio target, int &budg
         f[baseFeatIndex + 3] = state.groups;
         f[baseFeatIndex + 4] = moves;
         f[baseFeatIndex + 5] = neutral.popcount();
-        f[baseFeatIndex + 6] = (board_bits::grid16::expand(neutral) & state.uncovered).popcount();
+        f[baseFeatIndex + 6] = (BoardBits().expand(neutral) & state.uncovered).popcount();
         if (clicks < bestClicks) {
             bestSelected = base.candidates ^ state.candidates;
             bestClicks = clicks;
@@ -433,32 +419,31 @@ Intermediate::Verdict Intermediate::screen(Board &board, Ratio target, int &budg
     runGreedy(false, Feat::FwdClicks);
     if (bestClicks <= budget) return finish();
     if (bestClicks > goal &&
-        (f[Feat::FwdFinalClicks] - goal) * 10000 - Workspace::evalPostModel(kPostAfterForward, f, 27) >
+        (f[Feat::FwdFinalClicks] - goal) * 10000 - evalPostModel(kPostAfterForward, f, 27) >
             kPostForwardCut[gateIndex])
-        return Verdict::Reject;
+        return false;
 
     // 逆序贪心 -> 若未打通，提取残余特征判断是否值得跑局部悔棋替换。
     runGreedy(true, Feat::RevClicks);
     if (bestClicks <= budget) return finish();
 
-    Workspace::fillResidualFeatures(mines, isolated, ones, small, base.candidates, bestSelected, board.threeBV,
-                                    bestClicks, f);
+    fillResidualFeatures(board, bestSelected, bestClicks, f);
     if (bestClicks > goal &&
-        (bestClicks - goal) * 10000 - Workspace::evalPostModel(kPostAfterBoth, f, 50) > kPostBothCut[gateIndex])
-        return Verdict::Reject;
+        (bestClicks - goal) * 10000 - evalPostModel(kPostAfterBoth, f, 50) > kPostBothCut[gateIndex])
+        return false;
 
-    // 局部悔棋替换 -> 若仍未打通，由最终线性裁判决定是否送 Dom::minimum16 精确终验。
-    bestClicks = Workspace::localRepair(mines, zeros, isolated, bestSelected, bestClicks, budget);
+    bestClicks = localRepair(board, bestSelected, chainAreas, bestClicks, budget);
+    if (bestClicks > budget && !verifyDom) return false;
     f[Feat::RepairedClicks] = bestClicks;
     const int gap = bestClicks - goal;
     if (gap <= 0) return finish();
 
     if (gateIndex == 2 || gateIndex == 4) {
         const int cut = gateIndex == 2 ? kPostRepairCut190 : kPostRepairCut220;
-        if (gap * 10000 - Workspace::evalPostModel(kPostAfterRepair, f, 51) > cut) return Verdict::Reject;
+        if (gap * 10000 - evalPostModel(kPostAfterRepair, f, 51) > cut) return false;
     } else {
         const int cutoff = gateIndex == 0 ? kPostByGapCut160 : gateIndex == 1 ? kPostByGapCut180 : kPostByGapCut200;
-        if (gap > 6 || Workspace::evalPostModel(kPostByGap[gap - 1], f, 51) < cutoff) return Verdict::Reject;
+        if (gap > 6 || evalPostModel(kPostByGap[gap - 1], f, 51) < cutoff) return false;
     }
     return finish();
 }
