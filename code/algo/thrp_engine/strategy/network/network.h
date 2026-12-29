@@ -35,6 +35,7 @@ struct Network {
         float scoreScale(float lambda) const;
         int rows_, cols_;
         int width_, blocks_, policySize_, knots_;
+        bool expSlope_;
         float boost_;
         vector<float> tables_, weights_;
     };

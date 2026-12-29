@@ -43,7 +43,7 @@
 
 - **精确 DOM（最少点击数）**：算法源自 [clmpk/min-clicks](https://github.com/clmpk/min-clicks)，在单盘小幅优化的基础上新增了联合筛选 / 批量 DOM（`JointFilter`，基于共享活跃前沿的决策图）。对于来自同一母图的约 100 万张相容摆法，批量 DOM 可带来两位数倍的计算加速。
 - **单招证优（MoveProof）**：无需搜索即可直接证明全局最优的单开、双击与独立孤岛走法。
-- **神经网络中局策略**：[anchor v2](docs/report/2026-12-28-anchor-v2-w96-slope-model.md) 在标准中级由 W32 自动调节 W96，30 万盘独立终测 **912.95 EXP**，领先 anchor v1 **51.37 ± 11.68**。网页与原生版共用 [network.bin](code/ui/web/network.bin)（3,019,580 字节）。
+- **神经网络中局策略**：[anchor v1.5](docs/report/thrp-model-evolution.md) 在标准中级由 W32 自动调节 W96，30 万盘独立终测 **912.95 EXP**，领先 anchor v1 **51.37 ± 11.68**。网页与原生版共用 [network.bin](code/ui/web/network.bin)（3,019,580 字节）。
 
 ### ZNT 分布与极罕见雷图采样
 
@@ -71,7 +71,7 @@
 
 - **ThrP 求解器**：串联 `MoveProof` 证优、根筛联合过滤（`JointFilter`）与残局策略搜索。初级与自定义盘面可分别配置接管条件。初级可选 EXP、CEFF、Target ThrP 和 Zini Match，其余板子统一只留 EXP。选用 Network 时，证优与暴力未接管后，初级提示超出范围，中级自动调节，高级固定 18%，自定义盘固定 14% 且只选必安招，无必安招时交给胜率求解器。所有规格都可手动选择 `JavaSafeEff`。
 - **对局复盘（Reviewer）**：支持粘贴录像码、拖入录像文件，或通过内置书签脚本直接导入 Minesweeper Online（WoM）已结束的标准局回放；逐手给出评级（`Great` / `Best` / `Good` / `Inaccurate` / `Mistake` / `Blunder`）、独立孤岛 ZiNi 损失计算及复盘分享链接。
-- **Eff Board 高效率盘面生成**：按目标 ZNT 门槛筛选盘面，采用八方向启发式初筛，可选精确 DOM 复核。极罕见雷图的多层分裂采样见独立工具 [ZNT_Sampler](code/tools/ZNT_Sampler/README.md)。
+- **Eff Board 高效率盘面生成**：按目标 ZNT 门槛筛选盘面，采用八方向启发式初筛，可选精确 DOM 复核。
 - **ZNT 分布面板**：提供达到下限的 `1 in N` 概率与 95% 置信区间表，以及可缩放的对数色阶热力图（支持 ZNT / CLS 横轴切换与分裂样本叠加）。
 
 ---
@@ -108,20 +108,13 @@ mss-engine/
 | 工具 | 用途 | 文档 |
 | --- | --- | --- |
 | `NN_trainer` | 面向中级 `16×16 / 40` 雷高潜盘（`3BV/DOM > 160%`）的五算子训练闭环（`sample` / `train` / `compose` / `evaluate` / `distill`），基于 C++/CUDA/TensorRT + PyTorch | [code/tools/NN_trainer/README.md](code/tools/NN_trainer/README.md) |
-| `DOMSampler` | 从驾驶员实战对局采集公开根，对相容雷图做精确 / 蒙特卡洛 DOM 标注，并用于固定展开顺序下的前缀 ZNT 分布建模 | [code/tools/DOMSampler/README.md](code/tools/DOMSampler/README.md) |
-| `ZNT_Sampler` | 纯 CPU 多层换雷分裂采样器，用于无偏估计中级和高级空盘极高 ZNT 尾部的自然概率分布 | [code/tools/ZNT_Sampler/README.md](code/tools/ZNT_Sampler/README.md) |
 | `fifty_fifty_catalog` | 根据 `patterns.csv`（533 个模板）生成引擎内置的 50-50 模板表 | `code/tools/fifty_fifty_catalog/` |
 | `NN_replay_export` | 导出神经网络逐招对局回放 | `code/tools/NN_replay_export/` |
 
 ### 研究报告与文档
 
 - [文档索引](docs/README.md)
-- [ThrP `anchor v2`（W96-B4 斜率条件模型）报告](docs/report/2026-12-28-anchor-v2-w96-slope-model.md)
-- [ThrP `anchor v1` 单图多首招训练与评测报告](docs/report/2026-12-27-anchor-v1-single-board-exp.md)
-- [ThrP 历代模型与 v5 定版报告](docs/report/2026-12-09-thrp-model-training-and-evaluation.md)
-- [DOMSampler 分裂采样与自然概率估计](docs/report/DOMSampler-Splitting.md)
-- [DOMSampler 逐行前缀的 ZNT 分布与训练方案](docs/report/DOMSampler-PrefixSplitting.md)
-- [扫雷研究备忘（DOM 打法输入与已放弃方案）](docs/memory.md)
+- [ThrP 神经网络模型演进报告](docs/report/thrp-model-evolution.md)
 
 ---
 
@@ -146,8 +139,6 @@ mss-engine/
 - **fifty_fifty_catalog** 接收 patterns.csv 和输出头文件路径。建议先生成到临时目录，与引擎内的模板目录比对。
 - **[NN_trainer](code/tools/NN_trainer/README.md)** 提供采样、评估、蒸馏和 Python 训练脚本。运行 build.sh 前将 ORT_DIR 指向 ONNX Runtime GPU。单策略评估支持 CPU 直接读取 .f32。推理工具仍需链接 ONNX Runtime、CUDA 运行库和 zlib，运行时 DLL 版本需与头文件匹配。
 - **NN_replay_export** 用 `--policy w64.f32 --board FILE --out replay.html` 导出回放。链接上述推理库及 NN_trainer 下的 infer_reservoir.cpp、game_play.cpp、parallel_game_runner.cpp 和 composer.cpp。
-- **[DOMSampler](code/tools/DOMSampler/README.md)** 先用 sample-roots 生成根局面，再运行 sample-dom。已有根局面可用 `build.sh --cpu` 构建无需网络推理的版本。
-- **[ZNT_Sampler](code/tools/ZNT_Sampler/README.md)** 自带分裂采样实现。Windows 可用 run.bat，单独启动采样器时请在专用输出目录运行。
 
 模型导出与权重格式见 [NN_trainer 使用说明](code/tools/NN_trainer/README.md)。
 

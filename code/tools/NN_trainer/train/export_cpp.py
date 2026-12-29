@@ -2,6 +2,7 @@
 import argparse
 import io
 import json
+import math
 from pathlib import Path
 import struct
 import zipfile
@@ -75,7 +76,7 @@ def export(checkpoint, destination):
     destination.write_bytes(data.astype("<f4").tobytes())
 
 
-def bundle(checkpoint, archive, destination):
+def bundle(checkpoint, archive, destination, *, objective="ceff", a0=0.10):
     saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
     params = saved["model"]
     width, blocks = infer_shape(params)
@@ -91,13 +92,18 @@ def bundle(checkpoint, archive, destination):
         raise ValueError("invalid slope calibration")
     # 固化训练所用的右端点与对数斜率。最后一段也适用于超出表格的输入。
     x = torch.tensor(CEFF_THRESHOLDS, dtype=torch.float32)/100
-    slope = torch.diff(torch.tensor(CEFF_POINTS).log())/torch.diff(x)
+    if objective == "exp":
+        flags, param = 2, float(a0)
+        slope = torch.full_like(x[1:], 20.0 * math.log(2.0))
+    else:
+        flags, param = 1, .16
+        slope = torch.diff(torch.tensor(CEFF_POINTS).log())/torch.diff(x)
     curve = torch.stack((x[1:], slope), 1).numpy().astype("<f4")
     weights = np.concatenate((main, helper)).astype("<f2")
     if not np.isfinite(weights).all():
         raise ValueError("non-finite FP16 weights")
-    # 版本 03，标志位 0 为条件策略，两个长度均以 FP16 元素计。两张表用 FP32。
-    header = struct.pack("<8s6If", b"MSSNN03", width, blocks, 1, len(main), len(helper), len(scale), .16)
+    # 版本 03，标志位 1 为 CEFF 查表偏置，2 为 EXP 固定斜率加截距，两段长度以 FP16 计。两张表用 FP32。
+    header = struct.pack("<8s6If", b"MSSNN03", width, blocks, flags, len(main), len(helper), len(scale), param)
     destination.write_bytes(header + scale.tobytes() + curve.tobytes() + weights.tobytes())
 
 
@@ -106,10 +112,12 @@ if __name__ == "__main__":
     parser.add_argument("checkpoint", type=Path)
     parser.add_argument("destination", type=Path)
     parser.add_argument("--archive", type=Path, help="含 physics.pt 和 calib.json 的训练结果包")
+    parser.add_argument("--objective", choices=["ceff", "exp"], default="ceff")
+    parser.add_argument("--a0", type=float, default=0.10)
     args = parser.parse_args()
     torch.set_num_threads(1)
     if args.archive:
-        bundle(args.checkpoint, args.archive, args.destination)
+        bundle(args.checkpoint, args.archive, args.destination, objective=args.objective, a0=args.a0)
     elif args.destination.suffix == ".bin":
         parser.error("network.bin requires --archive")
     else:

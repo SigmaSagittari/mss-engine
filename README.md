@@ -43,7 +43,7 @@ The win rates, throughput figures and batch DOM speedups below were measured for
 
 - **Exact DOM (minimum clicks)**: Built on the DP algorithm from [clmpk/min-clicks](https://github.com/clmpk/min-clicks) with single-board optimizations, plus a Joint Filter (batch DOM) engine using a shared active-frontier decision diagram. On ~1M compatible layouts sharing the same parent board, batch DOM achieves a double-digit (tens of times) speedup.
 - **MoveProof**: Proves globally optimal single opens, chords, and isolated-island plays directly without exhaustive search.
-- **Neural network midgame**: [anchor v2](docs/report/2026-12-28-anchor-v2-w96-slope-model.md) uses W32 to adjust W96 automatically on standard Intermediate boards, scoring **912.95 EXP** on 300,000 independent boards (**+51.37 ± 11.68** over anchor v1). Both builds share [network.bin](code/ui/web/network.bin) (3,019,580 bytes).
+- **Neural network midgame**: [anchor v1.5](docs/report/thrp-model-evolution.md) uses W32 to adjust W96 automatically on standard Intermediate boards, scoring **912.95 EXP** on 300,000 independent boards (**+51.37 ± 11.68** over anchor v1). Both builds share [network.bin](code/ui/web/network.bin) (3,019,580 bytes).
 
 ### ZNT Distribution & Rare Board Sampling
 
@@ -71,7 +71,7 @@ The UI supports English, Simplified Chinese (汉语), and Vietnamese (Tiếng Vi
 
 - **ThrP Solver**: Combines `MoveProof`, exact root filtering (`JointFilter`), and strategy search. Beginner and custom boards have separate takeover settings. Beginner offers EXP, CEFF, Target ThrP and Zini Match; all other boards use EXP. After proofs and brute force, Network reports out of range on Beginner, adapts automatically on Intermediate, uses a fixed 18% setting on Expert, and ranks only guaranteed safe moves at 14% on custom boards, switching to WinRate when none exist. You can select `JavaSafeEff` on any board.
 - **Game Reviewer**: Import replay codes/files or pull finished standard games directly from Minesweeper Online (WoM) via the built-in bookmarklet. Grades each move (`Great`, `Best`, `Good`, `Inaccurate`, `Mistake`, `Blunder`), computes isolated-island ZiNi losses, and generates shareable review links.
-- **Eff Board generator**: Screen boards at a target ZNT using eight scan orders and optional exact DOM verification. The standalone [ZNT_Sampler](code/tools/ZNT_Sampler/README.md) uses multi-level splitting to study rare boards.
+- **Eff Board generator**: Screen boards at a target ZNT using eight scan orders and optional exact DOM verification.
 - **ZNT Distribution Viewer**: Interactive frequency table (1-in-N odds & 95% CI) and zoomable log-scale heatmap (ZNT / CLS axes, with optional split-sample overlay).
 
 ---
@@ -108,20 +108,13 @@ mss-engine/
 | Tool | Purpose | Documentation |
 | --- | --- | --- |
 | `NN_trainer` | 5-operator C++/CUDA/TensorRT + PyTorch pipeline (`sample`, `train`, `compose`, `evaluate`, `distill`) for Intermediate `16×16 / 40` high-potential (`3BV/DOM > 160%`) ThrP networks | [code/tools/NN_trainer/README.md](code/tools/NN_trainer/README.md) |
-| `DOMSampler` | Driver-policy root collection, exact/MC compatible-layout DOM labeling, and prefix ZNT distribution training | [code/tools/DOMSampler/README.md](code/tools/DOMSampler/README.md) |
-| `ZNT_Sampler` | CPU-only multi-level splitting sampler for estimating natural Intermediate and Expert ZNT tail frequencies | [code/tools/ZNT_Sampler/README.md](code/tools/ZNT_Sampler/README.md) |
 | `fifty_fifty_catalog` | Generates the built-in 50-50 pattern catalog from `patterns.csv` (533 templates) | `code/tools/fifty_fifty_catalog/` |
 | `NN_replay_export` | Exports neural-network self-play replays for inspection | `code/tools/NN_replay_export/` |
 
 ### Research Reports
 
 - [Documentation Index](docs/README.md)
-- [ThrP `anchor v2` (W96-B4 Slope-Conditioned Model) Report](docs/report/2026-12-28-anchor-v2-w96-slope-model.md)
-- [ThrP `anchor v1` Single-Board Multi-First-Move Report](docs/report/2026-12-27-anchor-v1-single-board-exp.md)
-- [ThrP Neural Network Iterations & v5 Report](docs/report/2026-12-09-thrp-model-training-and-evaluation.md)
-- [DOMSampler: Estimating Natural Probabilities of High-Efficiency Boards via Splitting](docs/report/DOMSampler-Splitting.md)
-- [DOMSampler: Row-by-Row Prefix ZNT Distribution & Training Plan](docs/report/DOMSampler-PrefixSplitting.md)
-- [Research Notes & Abandoned Approaches](docs/memory.md)
+- [ThrP Neural Network Model Evolution](docs/report/thrp-model-evolution.md)
 
 ---
 
@@ -146,8 +139,6 @@ Build these separately from the application. Use `g++ -std=c++20 -O2 -Wall -Wext
 - **fifty_fifty_catalog** takes patterns.csv and an output header path. Compare the generated catalog with the engine header before replacing it.
 - **[NN_trainer](code/tools/NN_trainer/README.md)** provides sampling, evaluation, distillation and Python training. Use build.sh with ORT_DIR pointing to ONNX Runtime GPU. Single-policy evaluation accepts raw .f32 on CPU. The inference binaries still link ONNX Runtime, CUDA runtime and zlib. Match runtime DLLs to the headers.
 - **NN_replay_export** produces HTML from `--policy w64.f32 --board FILE --out replay.html`. Link the same inference libraries and NN_trainer's infer_reservoir.cpp, game_play.cpp, parallel_game_runner.cpp and composer.cpp.
-- **[DOMSampler](code/tools/DOMSampler/README.md)** uses sample-roots followed by sample-dom. The CPU-only build (`build.sh --cpu`) processes existing roots without neural inference.
-- **[ZNT_Sampler](code/tools/ZNT_Sampler/README.md)** includes its own splitting implementation. Use run.bat on Windows. Run the sampler from a dedicated output directory.
 
 See [NN_trainer](code/tools/NN_trainer/README.md) for the weight format and export instructions.
 

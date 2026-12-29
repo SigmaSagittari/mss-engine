@@ -32,7 +32,7 @@ MSS_NOINLINE Network::Workspace &Network::getWorkspace() {
 }
 
 Network::Model::Model(int rows, int cols)
-    : rows_(rows), cols_(cols), width_(0), blocks_(0), policySize_(0), knots_(0), boost_(0) { assert_(rows > 0 && cols > 0, "网络尺寸必须为正"); }
+    : rows_(rows), cols_(cols), width_(0), blocks_(0), policySize_(0), knots_(0), expSlope_(false), boost_(0) { assert_(rows > 0 && cols > 0, "网络尺寸必须为正"); }
 int Network::Model::rows() const { return rows_; }
 int Network::Model::cols() const { return cols_; }
 bool Network::supports(int rows, int cols, int mines) const {
@@ -62,8 +62,8 @@ bool Network::Model::loadBundle(span<const unsigned char> bytes) {
         const unsigned char *p = bytes.data + offset;
         return (unsigned)p[0] | (unsigned)p[1] << 8 | (unsigned)p[2] << 16 | (unsigned)p[3] << 24;
     };
-    const unsigned w = word(8), blocks = word(12), knots = word(28);
-    if (!((w == 96 && blocks == 4) || (w == 64 && blocks == 2)) || word(16) != 1 || knots < 2 || knots > 65535) return false;
+    const unsigned w = word(8), blocks = word(12), flags = word(16), knots = word(28);
+    if (!((w == 96 && blocks == 4) || (w == 64 && blocks == 2)) || (flags != 1 && flags != 2) || knots < 2 || knots > 65535) return false;
     // 输入卷积、前后两组残差块、上下文、两个动作头及三组条件参数。
     const int policy = 181*w + 4*blocks*(9*w + 1)*w + (2*w + 1)*w + (10*w + 17)*w + 2 + 18*w;
     const int helper = 49602;
@@ -86,6 +86,7 @@ bool Network::Model::loadBundle(span<const unsigned char> bytes) {
     blocks_ = blocks;
     policySize_ = policy;
     knots_ = knots;
+    expSlope_ = flags == 2;
     boost_ = boost;
     tables_.resize(tableSize);
     for (int i = 0; i < tableSize; ++i) tables_[i] = entry(i);
@@ -398,8 +399,12 @@ float Network::infer(const Model &model, const Decision &decision, vector<float>
             const float eff = bv / (std::round(global[64] * (n - decision.mines)) + rem);
             const vector<float> &table = model.tables_;
             int i = 2*model.knots_;
-            while (i + 2 < (int)table.size && eff + model.boost_ > table[i]) i += 2;
-            lambda = std::clamp(table[i + 1] * (eff * eff) / bv, 0.15f, 1.20f);
+            if (model.expSlope_) {
+                lambda = std::clamp(model.boost_ + table[i + 1] * (eff * eff) / bv, 0.15f, 1.20f);
+            } else {
+                while (i + 2 < (int)table.size && eff + model.boost_ > table[i]) i += 2;
+                lambda = std::clamp(table[i + 1] * (eff * eff) / bv, 0.15f, 1.20f);
+            }
             return true;
         } else {
             // 三组 FiLM 向量按盘面共享，顺序为全局上下文、单开和双击。每组先偏移再缩放。
