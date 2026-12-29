@@ -1,12 +1,12 @@
-import {byId,textElement} from "./view.js?t=1798516750";
-import {request,interrupt} from "./api.js?t=1798516750";
-import {tr} from "./i18n.js?t=1798516750";
-import {isBeginner,thrConfig,winConfig} from "./config.js?t=1798516750";
-import {isProbabilityScore} from "./results.js?t=1798516750";
-import {isEfficiency} from "./settings.js?t=1798516750";
-import {candidates,moveLabel,resetSelection} from "./candidates.js?t=1798516750";
-import {bookmark,parseReplay} from "./replay_import.js?t=1798516750";
-import {follow} from "./track.js?t=1798516750";
+import {byId,textElement} from "./view.js?t=1798523330";
+import {request,interrupt} from "./api.js?t=1798523330";
+import {tr} from "./i18n.js?t=1798523330";
+import {isBeginner,thrConfig,winConfig} from "./config.js?t=1798523330";
+import {isProbabilityScore} from "./results.js?t=1798523330";
+import {isEfficiency} from "./settings.js?t=1798523330";
+import {candidates,moveLabel,resetSelection} from "./candidates.js?t=1798523330";
+import {bookmark,parseReplay} from "./replay_import.js?t=1798523330";
+import {follow} from "./track.js?t=1798523330";
 
 const get = name => byId("review-"+name);
 const colors = {Great:"#5c8bb0",Best:"#81b64c",Good:"#96af8b",Inaccurate:"#f7c631",

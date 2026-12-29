@@ -1,6 +1,6 @@
-import {byId} from "./view.js?t=1798516750";
-import {tr} from "./i18n.js?t=1798516750";
-import {request} from "./api.js?t=1798516750";
+import {byId} from "./view.js?t=1798523330";
+import {tr} from "./i18n.js?t=1798523330";
+import {request} from "./api.js?t=1798523330";
 
 const modes = {play:"Play",editor:"Editor",analysis:"Analysis",review:"Reviewer"};
 
