@@ -2,9 +2,9 @@
 
 #include "core/cancellation.h"
 
-#include "algo/thrp_engine/base/move.h"
-#include "algo/thrp_engine/base/ratio.h"
-#include "algo/thrp_engine/base/scoring.h"
+#include "algo/zini_engine/base/move.h"
+#include "algo/zini_engine/base/ratio.h"
+#include "algo/zini_engine/base/scoring.h"
 #include "core/datastructure/span.h"
 #include "core/datastructure/vector.h"
 #include "core/datastructure/vector_pool.h"
@@ -14,8 +14,8 @@ namespace mss::thrp {
 
 struct BruteForce {
     struct Config {
-        Scoring::Config scoring;
-        Ratio minThrP;
+        zini::Scoring::Config scoring;
+        zini::Ratio minThrP;
         int jointLimit;                      // 根筛相容摆法上限，含端点。
         unsigned long long jointMemoryBytes; // 联合筛选的动态存储上限，单位为字节。
         unsigned long long queryLimit;       // solve 的单次查询额度，0 表示搜完。分批分析由 advance 给额度。
@@ -25,13 +25,13 @@ struct BruteForce {
         enum class Completion { Partial, Finished };
 
         struct Distribution {
-            thrp::Ratio ratio;
+            zini::Ratio ratio;
             vectorPool<int>::vector won; // 属于本结果的 winsByExtraClicks，按额外击数统计胜局。
             int discarded, unsearched;
         };
 
         struct Move {
-            thrp::Move move;
+            zini::Move move;
             long double score; // 按 totalLayouts 平均的期望分，未达标雷图计 0。
             int completed, won;
             bool reachedUpperBound;
@@ -45,8 +45,8 @@ struct BruteForce {
             std::uint64_t lo, hi;
         };
 
-        Scoring::Config scoring;
-        Ratio minThrP;
+        zini::Scoring::Config scoring;
+        zini::Ratio minThrP;
         Completion completion;
         unsigned long long totalLayouts;    // 全部相容雷图数，作为评分分母。
         unsigned long long eligibleLayouts; // 达标的相容雷图数，收集完成后才发布。
@@ -75,8 +75,8 @@ struct BruteForce {
         struct Search;
         Search *search; // 池独占搜索存储，析构时释放。
         // 零达标时供 advance 重发评分规则和根筛统计。
-        Scoring::Config scoring;
-        Ratio minThrP;
+        zini::Scoring::Config scoring;
+        zini::Ratio minThrP;
         unsigned long long totalLayouts, rootDomCalls;
     };
 
@@ -111,7 +111,7 @@ struct BruteForce {
         return accepted && !task.cancelled();
     }
     // 直接评估当前局面的完整合法招法，双击保留原始插拔旗掩码。空列表自动选招。
-    bool startMoves(Position::State &position, Position::Pool &positions, span<const Move> requested,
+    bool startMoves(Position::State &position, Position::Pool &positions, span<const zini::Move> requested,
                     const Config &config, Pool &pool, Result &result);
     // 复算同一局面的指定招时，最多推进到原搜索已发布的雷图批次。
     void advanceTo(unsigned long long queryBudget, int completed, Pool &pool, Result &result);
@@ -129,7 +129,7 @@ struct BruteForce {
     struct Fixed;
     struct Workspace;
     Workspace &getWorkspace();
-    void startMoves(Pool::Search &search, span<const Move> requested);
+    void startMoves(Pool::Search &search, span<const zini::Move> requested);
     bool initialize(Position::State &position, Position::Pool &positions, const Config &config, Pool &pool, Result &result);
     bool collect(Pool &pool, Position::State &position, Position::Pool &positions, const Config &config, Result &result);
     void retain(Pool::Search &search, const Grid<char> &mines, int threeBV, int minimum, int budget);

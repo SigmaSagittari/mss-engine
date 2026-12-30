@@ -28,17 +28,8 @@
     <Filter Include="algo\thrp_engine">
       <UniqueIdentifier>{7E4DD203-FE8A-55C6-8784-2E4B772B023F}</UniqueIdentifier>
     </Filter>
-    <Filter Include="algo\thrp_engine\base">
-      <UniqueIdentifier>{9A2A4B68-12C9-57C0-B205-9B67D086A35C}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="algo\thrp_engine\board_gen">
-      <UniqueIdentifier>{90972485-8B8A-5CEE-BB8C-06A54ECC422E}</UniqueIdentifier>
-    </Filter>
     <Filter Include="algo\thrp_engine\bruteforce">
       <UniqueIdentifier>{89A064C6-CE68-51D7-AAD0-771918491325}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="algo\thrp_engine\dom">
-      <UniqueIdentifier>{5B1EB345-29B8-5604-AAA9-AC702A7FBB1A}</UniqueIdentifier>
     </Filter>
     <Filter Include="algo\thrp_engine\move_proof">
       <UniqueIdentifier>{97EC9669-CAE3-565C-A435-38AAF7F21793}</UniqueIdentifier>
@@ -75,6 +66,18 @@
     </Filter>
     <Filter Include="algo\winrate_engine\strategy\lowrisk">
       <UniqueIdentifier>{03C7205C-FC02-59C2-8EC2-1E2111A12247}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="algo\zini_engine">
+      <UniqueIdentifier>{F4C05B0E-CFFC-5021-AE73-7504B533E245}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="algo\zini_engine\base">
+      <UniqueIdentifier>{577B955F-A8F5-592D-818A-0627111D5A94}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="algo\zini_engine\board_gen">
+      <UniqueIdentifier>{FBA8AC0F-B771-5B72-84E8-8BFD4B8E5D6B}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="algo\zini_engine\dom">
+      <UniqueIdentifier>{0F610815-03C1-5E62-8049-E6BD5A361878}</UniqueIdentifier>
     </Filter>
     <Filter Include="core">
       <UniqueIdentifier>{53348232-C395-4FBC-9D9A-40F6FFFD3FDB}</UniqueIdentifier>
@@ -132,47 +135,14 @@
     <ClCompile Include="..\code\algo\probability_engine\structure\structure.cpp">
       <Filter>algo\probability_engine\structure</Filter>
     </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\base\click_plans.cpp">
-      <Filter>algo\thrp_engine\base</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\base\move.cpp">
-      <Filter>algo\thrp_engine\base</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\base\scoring.cpp">
-      <Filter>algo\thrp_engine\base</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\base\three_bv.cpp">
-      <Filter>algo\thrp_engine\base</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\base\topology.cpp">
-      <Filter>algo\thrp_engine\base</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\board_gen\astras_zini.cpp">
-      <Filter>algo\thrp_engine\board_gen</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\board_gen\beginner.cpp">
-      <Filter>algo\thrp_engine\board_gen</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\board_gen\eff_board_gen.cpp">
-      <Filter>algo\thrp_engine\board_gen</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\board_gen\expert.cpp">
-      <Filter>algo\thrp_engine\board_gen</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\board_gen\intermediate.cpp">
-      <Filter>algo\thrp_engine\board_gen</Filter>
-    </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\bruteforce\bruteforce.cpp">
+      <Filter>algo\thrp_engine\bruteforce</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\bruteforce\endgame_filter.cpp">
       <Filter>algo\thrp_engine\bruteforce</Filter>
     </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\bruteforce\plan_table.cpp">
       <Filter>algo\thrp_engine\bruteforce</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\dom\dom_solver.cpp">
-      <Filter>algo\thrp_engine\dom</Filter>
-    </ClCompile>
-    <ClCompile Include="..\code\algo\thrp_engine\dom\endgame_filter.cpp">
-      <Filter>algo\thrp_engine\dom</Filter>
     </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\move_proof\move_proof.cpp">
       <Filter>algo\thrp_engine\move_proof</Filter>
@@ -227,6 +197,39 @@
     </ClCompile>
     <ClCompile Include="..\code\algo\winrate_engine\winrate.cpp">
       <Filter>algo\winrate_engine</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\zini_engine\base\click_plans.cpp">
+      <Filter>algo\zini_engine\base</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\zini_engine\base\move.cpp">
+      <Filter>algo\zini_engine\base</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\zini_engine\base\scoring.cpp">
+      <Filter>algo\zini_engine\base</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\zini_engine\base\three_bv.cpp">
+      <Filter>algo\zini_engine\base</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\zini_engine\base\topology.cpp">
+      <Filter>algo\zini_engine\base</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\zini_engine\board_gen\astras_zini.cpp">
+      <Filter>algo\zini_engine\board_gen</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\zini_engine\board_gen\beginner.cpp">
+      <Filter>algo\zini_engine\board_gen</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\zini_engine\board_gen\eff_board_gen.cpp">
+      <Filter>algo\zini_engine\board_gen</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\zini_engine\board_gen\expert.cpp">
+      <Filter>algo\zini_engine\board_gen</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\zini_engine\board_gen\intermediate.cpp">
+      <Filter>algo\zini_engine\board_gen</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\zini_engine\dom\dom_solver.cpp">
+      <Filter>algo\zini_engine\dom</Filter>
     </ClCompile>
     <ClCompile Include="..\code\core\algorithm\combination.cpp">
       <Filter>core\algorithm</Filter>
@@ -289,68 +292,17 @@
     <ClInclude Include="..\code\algo\probability_engine\structure\structure.h">
       <Filter>algo\probability_engine\structure</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\base\click_plans.h">
-      <Filter>algo\thrp_engine\base</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\base\move.h">
-      <Filter>algo\thrp_engine\base</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\base\ratio.h">
-      <Filter>algo\thrp_engine\base</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\base\scoring.h">
-      <Filter>algo\thrp_engine\base</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\base\three_bv.h">
-      <Filter>algo\thrp_engine\base</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\base\topology.h">
-      <Filter>algo\thrp_engine\base</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\board_gen\astras_zini.h">
-      <Filter>algo\thrp_engine\board_gen</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\board_gen\beginner.h">
-      <Filter>algo\thrp_engine\board_gen</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\board_gen\board_bits.h">
-      <Filter>algo\thrp_engine\board_gen</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\board_gen\board_draw.h">
-      <Filter>algo\thrp_engine\board_gen</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\board_gen\eff_board_gen.h">
-      <Filter>algo\thrp_engine\board_gen</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\board_gen\eff_board_type.h">
-      <Filter>algo\thrp_engine\board_gen</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\board_gen\eff_board_weights.h">
-      <Filter>algo\thrp_engine\board_gen</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\board_gen\expert.h">
-      <Filter>algo\thrp_engine\board_gen</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\board_gen\intermediate.h">
-      <Filter>algo\thrp_engine\board_gen</Filter>
-    </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\bruteforce.h">
+      <Filter>algo\thrp_engine\bruteforce</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\bv_counter.h">
+      <Filter>algo\thrp_engine\bruteforce</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\bruteforce\endgame_filter.h">
       <Filter>algo\thrp_engine\bruteforce</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\bruteforce\plan_table.h">
       <Filter>algo\thrp_engine\bruteforce</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\dom\bv_counter.h">
-      <Filter>algo\thrp_engine\dom</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\dom\dom_solver.h">
-      <Filter>algo\thrp_engine\dom</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\dom\endgame_filter.h">
-      <Filter>algo\thrp_engine\dom</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\algo\thrp_engine\dom\frontier_rule.h">
-      <Filter>algo\thrp_engine\dom</Filter>
     </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\move_proof\move_proof.h">
       <Filter>algo\thrp_engine\move_proof</Filter>
@@ -408,6 +360,57 @@
     </ClInclude>
     <ClInclude Include="..\code\algo\winrate_engine\winrate.h">
       <Filter>algo\winrate_engine</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\zini_engine\base\click_plans.h">
+      <Filter>algo\zini_engine\base</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\zini_engine\base\move.h">
+      <Filter>algo\zini_engine\base</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\zini_engine\base\ratio.h">
+      <Filter>algo\zini_engine\base</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\zini_engine\base\scoring.h">
+      <Filter>algo\zini_engine\base</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\zini_engine\base\three_bv.h">
+      <Filter>algo\zini_engine\base</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\zini_engine\base\topology.h">
+      <Filter>algo\zini_engine\base</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\zini_engine\board_gen\astras_zini.h">
+      <Filter>algo\zini_engine\board_gen</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\zini_engine\board_gen\beginner.h">
+      <Filter>algo\zini_engine\board_gen</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\zini_engine\board_gen\board_bits.h">
+      <Filter>algo\zini_engine\board_gen</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\zini_engine\board_gen\board_draw.h">
+      <Filter>algo\zini_engine\board_gen</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\zini_engine\board_gen\eff_board_gen.h">
+      <Filter>algo\zini_engine\board_gen</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\zini_engine\board_gen\eff_board_type.h">
+      <Filter>algo\zini_engine\board_gen</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\zini_engine\board_gen\eff_board_weights.h">
+      <Filter>algo\zini_engine\board_gen</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\zini_engine\board_gen\expert.h">
+      <Filter>algo\zini_engine\board_gen</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\zini_engine\board_gen\intermediate.h">
+      <Filter>algo\zini_engine\board_gen</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\zini_engine\dom\dom_solver.h">
+      <Filter>algo\zini_engine\dom</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\zini_engine\dom\frontier_rule.h">
+      <Filter>algo\zini_engine\dom</Filter>
     </ClInclude>
     <ClInclude Include="..\code\core\algorithm\combination.h">
       <Filter>core\algorithm</Filter>

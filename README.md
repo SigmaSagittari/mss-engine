@@ -39,7 +39,9 @@
 - Combines a built-in catalog of 533 50-50 patterns (`LongTermRisk` Forced/Semi-50-50 diagnostics) with exact endgame `BruteForce` takeover.
 - Search throughput is roughly **100k nodes/s** in the browser (WebAssembly SIMD) and **400k nodes/s** in native local deployment.
 
-### 3. Efficiency (ThrP) & Exact DOM Engine
+### 3. Efficiency engines
+
+[ZiNi](code/algo/zini_engine) computes click counts and generates boards from known layouts. [ThrP](code/algo/thrp_engine) chooses moves with incomplete information and uses ZiNi to evaluate possible layouts.
 
 - **Exact DOM (minimum clicks)**: Built on the dynamic programming algorithm from [clmpk/min-clicks](https://github.com/clmpk/min-clicks) with single-board optimizations, plus `JointFilter` (batch DOM via a shared active-frontier decision diagram) delivering a tens-of-times speedup on ~1M compatible layouts sharing a parent board.
 - **MoveProof**: Directly proves globally optimal single opens, chords, and isolated-island plays without search.

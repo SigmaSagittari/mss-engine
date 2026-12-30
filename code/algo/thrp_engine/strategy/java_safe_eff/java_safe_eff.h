@@ -1,6 +1,6 @@
 #pragma once
 
-#include "algo/thrp_engine/base/move.h"
+#include "algo/zini_engine/base/move.h"
 #include "algo/winrate_engine/winrate.h"
 #include "game/position.h"
 
@@ -15,7 +15,7 @@ struct JavaSafeEff {
         enum class Source { SafeEff, WinRate };
 
         Source source;
-        Move move;
+        zini::Move move;
     };
 
     // 有必安时自行选择效率招。仅无必安时调用 WinRate，此时最多得到一个单开格。

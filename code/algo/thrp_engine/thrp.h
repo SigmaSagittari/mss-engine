@@ -2,7 +2,7 @@
 
 #include "core/cancellation.h"
 
-#include "algo/thrp_engine/base/move.h"
+#include "algo/zini_engine/base/move.h"
 #include "algo/thrp_engine/bruteforce/bruteforce.h"
 #include "algo/thrp_engine/move_proof/move_proof.h"
 #include "algo/thrp_engine/strategy/java_safe_eff/java_safe_eff.h"
@@ -26,12 +26,12 @@ struct ThrP {
         optional<thrp::BruteForce::Result> bruteForce;
         optional<thrp::JavaSafeEff::Result> javaSafeEff;
         optional<thrp::Network::Result> network;
-        thrp::Move winRate; // 自定义盘无必安招时的胜率推荐。
+        zini::Move winRate; // 自定义盘无必安招时的胜率推荐。
 
         Result() : engine(Engine::None), outOfRange(false) {}
 
         // 有推荐时覆写 move。暴力证明无达标雷图时保留 BruteForce 结果，返回 false。
-        bool recommendation(thrp::Move &move) const;
+        bool recommendation(zini::Move &move) const;
     };
 
     struct Config {
@@ -54,9 +54,9 @@ struct ThrP {
     // recommend、prepare 和 start 在暴力证明零达标时直接结束，禁止回退。分析结果保留 BruteForce。
     // recommend 和 prepare 使用 solve。存在达标雷图但首批完成前用尽 queryLimit 时，必须走配置的后备策略。
     // 网络后备须传入已加载的模型，标准初级按 None 处理。
-    bool recommend(Position::State &position, Position::Pool &positions, const Config &config, thrp::Move &move);
+    bool recommend(Position::State &position, Position::Pool &positions, const Config &config, zini::Move &move);
     bool recommend(Position::State &position, Position::Pool &positions, const Config &config, const thrp::Network::Model &model,
-                   thrp::Move &move);
+                   zini::Move &move);
 
     // 结束旧搜索并覆写 result。暴力接管先收集雷图，后续由 advance 推进。需要网络时同步推理。
     // requested 为空时自动分析。非空时须为互异盘内格号，跳过 MoveProof，
@@ -103,7 +103,7 @@ struct ThrP {
     Workspace &getWorkspace();
     bool dispatch(Position::State &position, Position::Pool &positions, const Config &config, const thrp::Network::Model *model,
                   const vector<int> &requested, thrp::BruteForce::Pool *search, thrp::Network::Decision &decision,
-                  thrp::Move *move, Result *result);
+                  zini::Move *move, Result *result);
 };
 
 } // 命名空间 mss

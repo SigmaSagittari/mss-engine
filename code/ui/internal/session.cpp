@@ -12,10 +12,10 @@
 #include <random>
 #include <thread>
 
-#include "algo/thrp_engine/base/three_bv.h"
-#include "algo/thrp_engine/base/topology.h"
-#include "algo/thrp_engine/board_gen/eff_board_gen.h"
-#include "algo/thrp_engine/dom/dom_solver.h"
+#include "algo/zini_engine/base/three_bv.h"
+#include "algo/zini_engine/base/topology.h"
+#include "algo/zini_engine/board_gen/eff_board_gen.h"
+#include "algo/zini_engine/dom/dom_solver.h"
 #include "algo/winrate_engine/long_term_risk/long_term_risk.h"
 #include "core/algorithm/rng.h"
 #include "ui/internal/codec.h"
@@ -74,9 +74,9 @@ struct Session::State {
         Status status;
         int rows, cols, mines, threads;
         U128 nextSeed;
-        thrp::EffBoardGen::Progress progress;
-        thrp::EffBoardGen::Config config;
-        thrp::EffBoardGen::Result result;
+        zini::EffBoardGen::Progress progress;
+        zini::EffBoardGen::Config config;
+        zini::EffBoardGen::Result result;
         Finder() : status(Status::Idle), rows(0), cols(0), mines(0), threads(1), nextSeed{}, progress{}, config{} {}
     } finder;
 
@@ -163,11 +163,11 @@ struct Session::State {
     std::unique_ptr<Game> game;
     EditorState editor;
     std::unique_ptr<thrp::Network::Model> model;
-    thrp::Topology topology;
+    zini::Topology topology;
     int exploded;
     JsonValue input;
     vector<int> requested, safe;
-    vector<thrp::Move> moves;
+    vector<zini::Move> moves;
     DynamicBitset seen;
 
 #ifndef __EMSCRIPTEN__
@@ -217,10 +217,10 @@ struct Session::State {
         std::random_device random;
         return {((unsigned long long)random() << 32) | random(), ((unsigned long long)random() << 32) | random()};
     }
-    bool ratio(int id, thrp::Ratio &out) const {
+    bool ratio(int id, zini::Ratio &out) const {
         int n = 0, d = 0;
         if (!number(field(id, "numerator"), n) || !number(field(id, "denominator"), d) || !d) return false;
-        out = thrp::Ratio(n, d);
+        out = zini::Ratio(n, d);
         return true;
     }
     bool layout(int id, int rows, int cols, int mines, Grid<char> &out) const {
@@ -271,9 +271,9 @@ struct Session::State {
         out.key("layout"); out.string(layoutText(grid));
         out.end();
     }
-    void writeMove(JsonWriter &out, const thrp::Move &move) const {
+    void writeMove(JsonWriter &out, const zini::Move &move) const {
         out.object();
-        out.key("kind"); out.string(move.kind == thrp::Move::Kind::Open ? "open" : "chord");
+        out.key("kind"); out.string(move.kind == zini::Move::Kind::Open ? "open" : "chord");
         out.key("cell"); out.integer(move.cell);
         out.key("addFlags"); out.integer(move.addFlags);
         out.key("removeFlags"); out.integer(move.removeFlags);
@@ -366,8 +366,8 @@ struct Session::State {
         out.key("clicks"); out.integer(game->clicks());
         if (game->state() != Game::State::Running) {
             out.key("layout"); out.string(layoutText(game->mines()));
-            out.key("threeBV"); out.integer(thrp::ThreeBV().threeBV(game->mines()));
-            out.key("solvedThreeBV"); out.integer(thrp::ThreeBV().solvedThreeBV(game->mines(), game->position().board));
+            out.key("threeBV"); out.integer(zini::ThreeBV().threeBV(game->mines()));
+            out.key("solvedThreeBV"); out.integer(zini::ThreeBV().solvedThreeBV(game->mines(), game->position().board));
             if (game->state() == Game::State::Lost) {
                 out.key("exploded"); out.integer(exploded);
             }
@@ -497,10 +497,10 @@ struct Session::State {
         if (exact < 0) return true;
         thrp::BruteForce::Config &b = out.exact.emplace();
         const std::string mode = text(field(exact, "scoring"));
-        if (mode == "ThrP") b.scoring.mode = thrp::Scoring::Config::Mode::ThrpGoal;
-        else if (mode == "Eff") b.scoring.mode = thrp::Scoring::Config::Mode::ExpScore;
-        else if (mode == "Ceff") b.scoring.mode = thrp::Scoring::Config::Mode::Ceff;
-        else if (mode == "ZiniMatch") b.scoring.mode = thrp::Scoring::Config::Mode::ZiniMatch;
+        if (mode == "ThrP") b.scoring.mode = zini::Scoring::Config::Mode::ThrpGoal;
+        else if (mode == "Eff") b.scoring.mode = zini::Scoring::Config::Mode::ExpScore;
+        else if (mode == "Ceff") b.scoring.mode = zini::Scoring::Config::Mode::Ceff;
+        else if (mode == "ZiniMatch") b.scoring.mode = zini::Scoring::Config::Mode::ZiniMatch;
         else return false;
         return ratio(field(exact, "minThrP"), b.minThrP) && number(field(exact, "jointLimit"), b.jointLimit) &&
                count(field(exact, "jointMemoryBytes"), b.jointMemoryBytes) && count(field(exact, "queryLimit"), b.queryLimit);
@@ -660,7 +660,7 @@ struct Session::State {
         const char *names[] = {"None", "MoveProof", "BruteForce", "JavaSafeEff", "Network", "WinRate"};
         return names[(int)engine];
     }
-    const char *name(thrp::Scoring::Config::Mode mode) const {
+    const char *name(zini::Scoring::Config::Mode mode) const {
         const char *names[] = {"Eff", "Ceff", "ThrP", "ZiniMatch"};
         return names[(int)mode];
     }
@@ -784,7 +784,7 @@ struct Session::State {
         out.end();
         out.key("moves"); out.array();
         if (r.engine == Eff::MoveProof || r.engine == Eff::JavaSafeEff || r.engine == Eff::WinRate) {
-            thrp::Move move;
+            zini::Move move;
             r.recommendation(move);
             out.object();
             out.key("move"); writeMove(out, move);
@@ -1107,11 +1107,11 @@ struct Session::State {
     bool find(const std::string &op, JsonWriter &out, Error &error) {
         using Status = Finder::Status;
         Finder &f = finder;
-        thrp::EffBoardGen::Result &r = f.result;
+        zini::EffBoardGen::Result &r = f.result;
         if (op == "start") {
             int rows = 0, cols = 0, mines = 0, threads = 1;
             U128 initial;
-            thrp::EffBoardGen::Config cfg{};
+            zini::EffBoardGen::Config cfg{};
             const int verify = field("verifyDom");
             if (!spec(0, rows, cols, mines) || mines == rows * cols || !seed(field("seed"), initial) ||
                 !ratio(field("target"), cfg.target) || !cfg.target.numerator || verify < 0 || input[verify].kind != Json::Boolean) return false;
@@ -1143,7 +1143,7 @@ struct Session::State {
             } else if (!task) return false;
             const long long old = f.progress.attempts, dom = f.progress.domCalls;
             bool found = false;
-            auto onHit = [&](thrp::EffBoardGen::Result &hit) {
+            auto onHit = [&](zini::EffBoardGen::Result &hit) {
                 r.mines.swap(hit.mines);
                 r.opening.swap(hit.opening);
                 r.seed = hit.seed;
@@ -1152,12 +1152,12 @@ struct Session::State {
                 found = true;
                 return false;
             };
-            auto onProgress = [&](const thrp::EffBoardGen::Progress &p) {
+            auto onProgress = [&](const zini::EffBoardGen::Progress &p) {
                 f.progress.attempts = old + p.attempts;
                 f.progress.domCalls = dom + p.domCalls;
                 progress(f.progress.attempts, f.progress.domCalls);
             };
-            f.nextSeed = thrp::EffBoardGen().find(f.rows, f.cols, f.mines, f.nextSeed, f.config,
+            f.nextSeed = zini::EffBoardGen().find(f.rows, f.cols, f.mines, f.nextSeed, f.config,
                 f.threads, attempts, {onHit, [&] { return running(); }, onProgress});
             if (found) f.status = Status::Found;
         } else if (op == "stop") {
@@ -1205,9 +1205,9 @@ struct Session::State {
         for (int i = 0; i < b.rows * b.cols; ++i) numbers += (char)('0' + g.number(i % b.cols, i / b.cols));
         out.object();
         out.key("numbers"); out.string(numbers);
-        out.key("threeBV"); out.integer(thrp::ThreeBV().threeBV(b.layout));
+        out.key("threeBV"); out.integer(zini::ThreeBV().threeBV(b.layout));
         if (input.value(show) == "true") {
-            const int clicks = thrp::Dom().plan(b.layout, (int)max, moves);
+            const int clicks = zini::Dom().plan(b.layout, (int)max, moves);
             out.key("clicks"); out.integer(clicks);
             out.key("moves"); out.array();
             for (int i = 0; i < moves.size; ++i) writeMove(out, moves[i]);
@@ -1309,7 +1309,7 @@ struct Session::State {
                     return false;
                 }
                 out.object();
-                out.key("zini"); out.integer(std::min(play.rows, play.cols) <= 16 ? thrp::Dom().minimum(game->mines()) : -1);
+                out.key("zini"); out.integer(std::min(play.rows, play.cols) <= 16 ? zini::Dom().minimum(game->mines()) : -1);
                 out.end();
                 return true;
             }

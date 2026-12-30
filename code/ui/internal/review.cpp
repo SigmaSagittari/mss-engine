@@ -3,23 +3,23 @@
 #include <algorithm>
 #include <cmath>
 
-#include "algo/thrp_engine/base/click_plans.h"
-#include "algo/thrp_engine/dom/dom_solver.h"
+#include "algo/zini_engine/base/click_plans.h"
+#include "algo/zini_engine/dom/dom_solver.h"
 #include "core/compiler.h"
 
 namespace mss {
 
 struct Review::Workspace {
     struct Board {
-        thrp::Topology topology;
-        thrp::ClickPlans::Frontier frontier;
+        zini::Topology topology;
+        zini::ClickPlans::Frontier frontier;
         DynamicBitset safe, mines;
     } board;
     DynamicBitset island, visited, used;
     vector<int> queue, requested;
     vector<unsigned> singles, chords;
     DynamicBitset targets;
-    vector<thrp::Move> plan;
+    vector<zini::Move> plan;
     Position::Pool positions;
     thrp::BruteForce::Pool exact;
     winrate::AnytimeSearch::Pool search;
@@ -51,12 +51,12 @@ bool Review::next(Game &game, const vector<Action> &actions, int first, Frame &f
     const Action &action = actions[decision];
     if (action.kind == Kind::Open) {
         execute(first, decision);
-        frame = {decision, decision, thrp::ClickPlans().open(action.cell).move};
+        frame = {decision, decision, zini::ClickPlans().open(action.cell).move};
         return true;
     }
 
     Workspace &workspace = getWorkspace();
-    thrp::Topology &topology = workspace.board.topology;
+    zini::Topology &topology = workspace.board.topology;
     const probability::ObservedBoard::Result &board = game.position().board;
     topology.reset(board.cells.rows(), board.cells.cols());
     const span<const int> near = topology.adjacent(action.cell);
@@ -72,7 +72,7 @@ bool Review::next(Game &game, const vector<Action> &actions, int first, Frame &f
     }
     execute(first, start);
     // 后缀内每格互异，可直接用前缀执行后的实旗核对每一格。只折叠最后一段有效改旗。
-    thrp::Move move(thrp::Move::Kind::Chord, action.cell, 0, 0);
+    zini::Move move(zini::Move::Kind::Chord, action.cell, 0, 0);
     for (int j = decision - 1; j >= start; --j) {
         const Action &change = actions[j];
         const bool add = change.kind == Kind::Flag;
@@ -105,7 +105,7 @@ void Review::prepare(const Position::State &source, Position::State &position, P
     position.opens = source.opens;
     Position().rebuild(position, positions);
     board.topology.reset(position.board.cells.rows(), position.board.cells.cols());
-    thrp::ClickPlans().build(board.topology, position.board, board.frontier);
+    zini::ClickPlans().build(board.topology, position.board, board.frontier);
     const int count = board.topology.cellCount();
     board.safe.resize(count);
     board.safe.clear();
@@ -124,7 +124,7 @@ void Review::prepare(const Position::State &source, Position::State &position, P
 // 双击目标必在同一分量：中心若未揭则直接相邻，若已揭则通过该中心连接。
 template <class Board>
 void Review::islands(const Board &board, DynamicBitset &island) {
-    const thrp::Topology &topology = board.topology;
+    const zini::Topology &topology = board.topology;
     const DynamicBitset &hidden = board.frontier.hidden;
     Workspace &workspace = getWorkspace();
     DynamicBitset &visited = workspace.visited;
@@ -162,14 +162,14 @@ void Review::islands(const Board &board, DynamicBitset &island) {
 template <class Board>
 int Review::cost(const Board &board, const Position::State &position, const DynamicBitset &island) {
     Workspace &workspace = getWorkspace();
-    vector<thrp::Move> &plan = workspace.plan;
-    thrp::Dom().plan(position, island, board.mines, plan);
+    vector<zini::Move> &plan = workspace.plan;
+    zini::Dom().plan(position, island, board.mines, plan);
     // 最优计划的每次双击恰好使用中心周围的全部真雷，跨招只收一次旗费。
     DynamicBitset &used = workspace.used;
     used = position.usedFlags;
     int clicks = (int)plan.size;
     for (int i = 0; i < plan.size; ++i) {
-        if (plan[i].kind != thrp::Move::Kind::Chord) continue;
+        if (plan[i].kind != zini::Move::Kind::Chord) continue;
         for (int cell : board.topology.adjacent(plan[i].cell))
             if (board.mines.test(cell) && !used.test(cell)) {
                 used.set(cell);
@@ -181,8 +181,8 @@ int Review::cost(const Board &board, const Position::State &position, const Dyna
 
 // MoveProof 只发布首个证明。对玩家指定的另一招，直接检查其目标能否抵消单开、双击及新旗的费用。
 template <class Board>
-bool Review::local(const Board &board, const Position::State &position, const thrp::Move &move) {
-    const thrp::Topology &topology = board.topology;
+bool Review::local(const Board &board, const Position::State &position, const zini::Move &move) {
+    const zini::Topology &topology = board.topology;
     const DynamicBitset &hidden = board.frontier.hidden, &mines = board.mines;
     auto possibleZero = [&](int cell) {
         if (!hidden.test(cell) || mines.test(cell)) return false;
@@ -196,7 +196,7 @@ bool Review::local(const Board &board, const Position::State &position, const th
             if (possibleZero(n)) return false;
         return true;
     };
-    if (move.kind == thrp::Move::Kind::Open) {
+    if (move.kind == zini::Move::Kind::Open) {
         if (!eligible(move.cell)) return false;
         for (int center : topology.adjacent(move.cell))
             if (!mines.test(center))
@@ -291,7 +291,7 @@ bool Review::local(const Board &board, const Position::State &position, const th
 }
 
 template <class Result>
-void Review::grade(const thrp::Move &move, Result &result, double tolerance, const Thresholds &thresholds) {
+void Review::grade(const zini::Move &move, Result &result, double tolerance, const Thresholds &thresholds) {
     vector<Candidate> &moves = result.candidates;
     if (!moves.size) return;
     std::sort(moves.data, moves.data + moves.size, [](const Candidate &a, const Candidate &b) {
@@ -315,16 +315,16 @@ Review::Grade Review::classify(long double loss, long double lead, double tolera
     return Grade::Good;
 }
 
-void Review::analyze(Game &game, const thrp::Move &move, const ThrP::Config &config, EfficiencyResult &result) {
+void Review::analyze(Game &game, const zini::Move &move, const ThrP::Config &config, EfficiencyResult &result) {
     efficiency(game, move, config, nullptr, result);
 }
 
-void Review::analyze(Game &game, const thrp::Move &move, const ThrP::Config &config, const thrp::Network::Model &model,
+void Review::analyze(Game &game, const zini::Move &move, const ThrP::Config &config, const thrp::Network::Model &model,
                      EfficiencyResult &result) {
     efficiency(game, move, config, &model, result);
 }
 
-void Review::efficiency(Game &game, const thrp::Move &move, const ThrP::Config &config, const thrp::Network::Model *model,
+void Review::efficiency(Game &game, const zini::Move &move, const ThrP::Config &config, const thrp::Network::Model *model,
                         EfficiencyResult &result) {
     using Engine = ThrP::Result::Engine;
     using Kind = EfficiencyResult::Island::Kind;
@@ -350,7 +350,7 @@ void Review::efficiency(Game &game, const thrp::Move &move, const ThrP::Config &
         info.before = cost(board, position, island);
         if (!check.running()) return;
         bool inside = island.test(move.cell);
-        if (move.kind == thrp::Move::Kind::Chord) {
+        if (move.kind == zini::Move::Kind::Chord) {
             const span<const int> near = board.topology.adjacent(move.cell);
             for (int i = 0; i < near.size; ++i)
                 if (island.test(near[i]) && (!position.flags.test(near[i]) || (move.removeFlags & (1 << i)))) inside = true;
@@ -389,20 +389,20 @@ void Review::efficiency(Game &game, const thrp::Move &move, const ThrP::Config &
     result.engine = answer.engine;
     result.outOfRange = answer.outOfRange;
     if (answer.engine == Engine::MoveProof) {
-        const thrp::Move &proof = answer.moveProof->move;
+        const zini::Move &proof = answer.moveProof->move;
         result.candidates.push_back({proof, false, 0});
         result.proved = move == proof;
         if (!result.proved && answer.moveProof->kind == thrp::MoveProof::Result::Kind::LocalCheck) {
             if (info.kind == Kind::Skipped) {
                 board.safe.andNot(island);
-                thrp::ClickPlans().build(board.topology, state.board, board.frontier);
+                zini::ClickPlans().build(board.topology, state.board, board.frontier);
             }
             result.proved = local(board, state, move);
             if (result.proved) result.candidates.push_back({move, false, 0});
         }
         if (result.proved) result.grade = Grade::Best;
     } else if (answer.engine == Engine::JavaSafeEff || answer.engine == Engine::WinRate) {
-        thrp::Move chosen;
+        zini::Move chosen;
         answer.recommendation(chosen);
         result.candidates.push_back({chosen, false, 0});
         if (move == chosen) result.grade = Grade::Best;
@@ -449,7 +449,7 @@ void Review::efficiency(Game &game, const thrp::Move &move, const ThrP::Config &
     }
 }
 
-void Review::analyze(Game &game, const thrp::Move &move, const WinRate::Config &config, WinRateResult &result) {
+void Review::analyze(Game &game, const zini::Move &move, const WinRate::Config &config, WinRateResult &result) {
     using Engine = WinRate::Result::Engine;
     result = WinRateResult();
     const Position::State &position = game.position();
@@ -466,9 +466,9 @@ void Review::analyze(Game &game, const thrp::Move &move, const WinRate::Config &
         result.engine = Engine::Safe;
         result.hasSafe = true;
         board.safe.forEachSetBit([&](int cell) {
-            result.candidates.push_back({thrp::ClickPlans().open(cell).move, false, 0});
+            result.candidates.push_back({zini::ClickPlans().open(cell).move, false, 0});
         });
-        if (move.kind == thrp::Move::Kind::Open) result.playedSafe = board.safe.test(move.cell);
+        if (move.kind == zini::Move::Kind::Open) result.playedSafe = board.safe.test(move.cell);
         else {
             result.playedSafe = true;
             const span<const int> near = board.topology.adjacent(move.cell);
@@ -491,7 +491,7 @@ void Review::analyze(Game &game, const thrp::Move &move, const WinRate::Config &
     bool found = false;
     auto add = [&](int cell, long double score) {
         if (cell == move.cell) found = true;
-        result.candidates.push_back({thrp::ClickPlans().open(cell).move, true, (double)score});
+        result.candidates.push_back({zini::ClickPlans().open(cell).move, true, (double)score});
     };
     requested.clear();
     const Cancellation::Check check;
@@ -512,7 +512,7 @@ void Review::analyze(Game &game, const thrp::Move &move, const WinRate::Config &
             const vector<winrate::LowRisk::Score> &moves = answer.lowRisk->moves;
             for (int i = 0; i < moves.size; ++i) add(moves[i].cell, moves[i].safety);
         }
-        if (move.kind != thrp::Move::Kind::Open || found) break;
+        if (move.kind != zini::Move::Kind::Open || found) break;
         if (requested.size) {
             add(move.cell, 0);
             break;

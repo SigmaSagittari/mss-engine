@@ -81,7 +81,7 @@ MSS_NOINLINE PlanTable::Workspace &PlanTable::getWorkspace() {
     return workspace;
 }
 
-PlanTable::Result PlanTable::build(const Topology &topology, const signed char *digits, const vector<int> &hidden,
+PlanTable::Result PlanTable::build(const zini::Topology &topology, const signed char *digits, const vector<int> &hidden,
                                    const DynamicBitset &used, int optimum, int budget, Pool &pool) {
     using Coverage = Result::Coverage;
     const int count = topology.cellCount();
@@ -194,7 +194,7 @@ PlanTable::Result PlanTable::build(const Topology &topology, const signed char *
 }
 
 template <bool Cancellable, class Cells>
-PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const Topology &topology, const signed char *digits,
+PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const zini::Topology &topology, const signed char *digits,
                                                 int &least, int slack, span<const int> region, Cells &cells,
                                                 Pool &pool, vectorPool<Pool::Plan>::vector &plans) {
     using Coverage = Result::Coverage;
@@ -599,7 +599,7 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const Topol
 }
 
 template <bool Estimate, bool Cancellable>
-int PlanTable::scan(Cancellation *task, const Topology &topology, const signed char *digits, const DynamicBitset &revealed,
+int PlanTable::scan(Cancellation *task, const zini::Topology &topology, const signed char *digits, const DynamicBitset &revealed,
                     const DynamicBitset &used, const Result &result, const Pool &pool, Cost *costs) {
     using Mask = Workspace::Mask;
     const int infinity = 3 * topology.cellCount() + 1;
@@ -747,14 +747,14 @@ int PlanTable::scan(Cancellation *task, const Topology &topology, const signed c
     return total;
 }
 
-int PlanTable::minimum(const Topology &topology, const signed char *digits, const DynamicBitset &revealed,
+int PlanTable::minimum(const zini::Topology &topology, const signed char *digits, const DynamicBitset &revealed,
                        const DynamicBitset &used, const Result &result, const Pool &pool) {
     return Cancellation::Check().dispatch([&]<bool Cancellable>(Cancellation *task) {
         return scan<false, Cancellable>(task, topology, digits, revealed, used, result, pool, nullptr);
     });
 }
 
-void PlanTable::estimate(const Topology &topology, const signed char *digits, const DynamicBitset &revealed,
+void PlanTable::estimate(const zini::Topology &topology, const signed char *digits, const DynamicBitset &revealed,
                          const DynamicBitset &used, const Result &result, const Pool &pool, Cost *costs) {
     Cancellation::Check().dispatch([&]<bool Cancellable>(Cancellation *task) {
         scan<true, Cancellable>(task, topology, digits, revealed, used, result, pool, costs);

@@ -20,13 +20,13 @@ struct Review {
     struct Frame {
         int first; // 折叠的插拔旗后缀起点，无折叠时等于 decision。
         int decision; // 单开或双击的原始下标。
-        thrp::Move move; // 对应原始操作流的闭区间 [first, decision]。
+        zini::Move move; // 对应原始操作流的闭区间 [first, decision]。
     };
 
     enum class Grade { Opening, Great, Best, Good, Inaccurate, Mistake, Blunder, Unknown };
 
     struct Candidate {
-        thrp::Move move;
+        zini::Move move;
         bool hasScore;
         double score; // 仅 hasScore 时读取，允许只有推荐的候选。
     };
@@ -45,7 +45,7 @@ struct Review {
 
         ThrP::Result::Engine engine; // MoveProof、BruteForce、JavaSafeEff、Network 或 WinRate，未调用引擎时为 None。
         Grade grade; // 首手 clicks() == 0 且全盘隐藏时直接判 Opening。
-        thrp::Scoring::Config scoring; // 仅 BruteForce 使用。
+        zini::Scoring::Config scoring; // 仅 BruteForce 使用。
         bool outOfRange; // 暴力未接管且没有适用的后备策略。
         float lambda; // 本帧实际使用的条件斜率，0 表示未使用条件网。
         bool proved; // 玩家该手是否已证优。
@@ -83,27 +83,27 @@ struct Review {
 
     // 每次仅评估当前局面的一手合法操作，保留对局和历史，仅允许分析缓存更新。
     // 结果自持，下一手可复用同一输出。效率模式使用网络后备时须传入已加载权重的模型。
-    void analyze(Game &game, const thrp::Move &move, const ThrP::Config &config, EfficiencyResult &result);
+    void analyze(Game &game, const zini::Move &move, const ThrP::Config &config, EfficiencyResult &result);
     template <class KeepRunning>
-    bool analyze(Game &game, const thrp::Move &move, const ThrP::Config &config, EfficiencyResult &result, KeepRunning &&keepRunning) {
+    bool analyze(Game &game, const zini::Move &move, const ThrP::Config &config, EfficiencyResult &result, KeepRunning &&keepRunning) {
         if (!keepRunning()) return false;
         Cancellation task(keepRunning);
         analyze(game, move, config, result);
         return !task.cancelled();
     }
-    void analyze(Game &game, const thrp::Move &move, const ThrP::Config &config, const thrp::Network::Model &model,
+    void analyze(Game &game, const zini::Move &move, const ThrP::Config &config, const thrp::Network::Model &model,
                  EfficiencyResult &result);
     template <class KeepRunning>
-    bool analyze(Game &game, const thrp::Move &move, const ThrP::Config &config, const thrp::Network::Model &model,
+    bool analyze(Game &game, const zini::Move &move, const ThrP::Config &config, const thrp::Network::Model &model,
                  EfficiencyResult &result, KeepRunning &&keepRunning) {
         if (!keepRunning()) return false;
         Cancellation task(keepRunning);
         analyze(game, move, config, model, result);
         return !task.cancelled();
     }
-    void analyze(Game &game, const thrp::Move &move, const WinRate::Config &config, WinRateResult &result);
+    void analyze(Game &game, const zini::Move &move, const WinRate::Config &config, WinRateResult &result);
     template <class KeepRunning>
-    bool analyze(Game &game, const thrp::Move &move, const WinRate::Config &config, WinRateResult &result, KeepRunning &&keepRunning) {
+    bool analyze(Game &game, const zini::Move &move, const WinRate::Config &config, WinRateResult &result, KeepRunning &&keepRunning) {
         if (!keepRunning()) return false;
         Cancellation task(keepRunning);
         analyze(game, move, config, result);
@@ -114,7 +114,7 @@ struct Review {
     struct Workspace;
     Workspace &getWorkspace();
     bool opening(const Position::State &position);
-    void efficiency(Game &game, const thrp::Move &move, const ThrP::Config &config, const thrp::Network::Model *model,
+    void efficiency(Game &game, const zini::Move &move, const ThrP::Config &config, const thrp::Network::Model *model,
                     EfficiencyResult &result);
     template <class Board>
     void prepare(const Position::State &source, Position::State &position, Position::Pool &positions, Board &board);
@@ -123,12 +123,12 @@ struct Review {
     template <class Board>
     int cost(const Board &board, const Position::State &position, const DynamicBitset &island);
     template <class Board>
-    bool local(const Board &board, const Position::State &position, const thrp::Move &move);
+    bool local(const Board &board, const Position::State &position, const zini::Move &move);
     struct Thresholds {
         long double great, inaccurate, mistake, blunder;
     };
     template <class Result>
-    void grade(const thrp::Move &move, Result &result, double tolerance, const Thresholds &thresholds);
+    void grade(const zini::Move &move, Result &result, double tolerance, const Thresholds &thresholds);
     Grade classify(long double loss, long double lead, double tolerance, const Thresholds &thresholds);
 };
 

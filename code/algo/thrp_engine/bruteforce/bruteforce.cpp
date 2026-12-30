@@ -6,11 +6,11 @@
 #include <compare>
 #include <limits>
 
-#include "algo/thrp_engine/base/click_plans.h"
-#include "algo/thrp_engine/base/three_bv.h"
+#include "algo/zini_engine/base/click_plans.h"
+#include "algo/zini_engine/base/three_bv.h"
 #include "algo/thrp_engine/bruteforce/plan_table.h"
-#include "algo/thrp_engine/dom/dom_solver.h"
-#include "algo/thrp_engine/dom/endgame_filter.h"
+#include "algo/zini_engine/dom/dom_solver.h"
+#include "algo/thrp_engine/bruteforce/endgame_filter.h"
 #include "algo/thrp_engine/move_proof/move_proof.h"
 #include "core/assert.h"
 #include "core/compiler.h"
@@ -48,7 +48,7 @@ struct BruteForce::Workspace {
     struct Layout {
         vectorPool<signed char>::vector digits; // 负值为雷，其余为邻雷数。
         int threeBV, minimum, budget, rank;
-        Ratio ratio;
+        zini::Ratio ratio;
         vectorPool<int>::vector conflicts;
     };
 
@@ -69,14 +69,14 @@ struct BruteForce::Workspace {
         Fixed upper;
     };
     struct Candidate {
-        ClickPlans::Plan plan;
+        zini::ClickPlans::Plan plan;
         bool combined, postpone;
         vectorPool<int>::vector opens, flags;
     };
     vector<Candidate> candidates;
     vectorPool<int> cells;
     struct Action {
-        ClickPlans::Plan plan;
+        zini::ClickPlans::Plan plan;
         vectorPool<Case>::vector children;
         Fixed upper, guaranteed;
         Fixed singleEstimate, largestBranch;
@@ -109,7 +109,7 @@ struct BruteForce::Workspace {
         int cursor, maxWins, index;
         Fixed upper, possible, need, guaranteed;
         Answer best, trial;
-        Move selected;
+        zini::Move selected;
         U128 key;
     };
     struct Change {
@@ -118,10 +118,10 @@ struct BruteForce::Workspace {
         U128 observation;
     };
     Grid<char> mines;
-    ClickPlans::Frontier frontier;
+    zini::ClickPlans::Frontier frontier;
     DynamicBitset certain, safe, zeros;
     DynamicBitset requested, skip, common;
-    vector<Move> expanded;
+    vector<zini::Move> expanded;
     vector<int> masks;
     struct Quote {
         int offset;
@@ -136,7 +136,7 @@ struct BruteForce::Workspace {
 
 struct BruteForce::Pool::Search {
     Config config;
-    Topology topology;
+    zini::Topology topology;
     // 仅使用观测、开击数和已付旗位。实旗保持根局面，用于生成可直接回放的根招。
     Position::State state;
     DynamicBitset revealed;
@@ -153,7 +153,7 @@ struct BruteForce::Pool::Search {
     vector<Workspace::Layout> layouts;
     vector<int> order;
     vectorPool<int> conflicts;
-    vector<ClickPlans::Plan> roots;
+    vector<zini::ClickPlans::Plan> roots;
     FlatHashTable<U128, Workspace::Distance, U128Hash> distance;
     FlatHashTable<U128, int, U128Hash> strategies;
     vector<Workspace::Answer> answers;
@@ -168,7 +168,7 @@ struct BruteForce::Pool::Search {
     vectorPool<Workspace::Win> wins;
     Result published, batch;
     int prefix, root, old, linked;
-    Move firstMove, previousMove;
+    zini::Move firstMove, previousMove;
     Fixed recommendedScore;
     int shift;
     bool running, specified, sharedQuery;
@@ -230,7 +230,7 @@ void BruteForce::retain(Pool::Search &s, const Grid<char> &mines, int bv, int mi
                 ++values[next];
         }
     s.order.push_back(s.layouts.size);
-    s.layouts.push_back({digits, bv, minimum, budget, 0, minimum ? Ratio(bv, minimum) : Ratio(1, 0), {}});
+    s.layouts.push_back({digits, bv, minimum, budget, 0, minimum ? zini::Ratio(bv, minimum) : zini::Ratio(1, 0), {}});
 }
 
 bool BruteForce::collect(Pool &pool, Position::State &position, Position::Pool &positions, const Config &config, Result &result) {
@@ -240,9 +240,9 @@ bool BruteForce::collect(Pool &pool, Position::State &position, Position::Pool &
     EndgameFilter::Result &filtered = workspace.filtered;
     const Cancellation::Check check;
     auto accept = [&](int bv, int minimum, int budget) {
-        if (config.scoring.mode == Scoring::Config::Mode::ZiniMatch) {
+        if (config.scoring.mode == zini::Scoring::Config::Mode::ZiniMatch) {
             ++result.rootDomCalls;
-            if (Dom().minimum(mines, minimum) != minimum) return;
+            if (zini::Dom().minimum(mines, minimum) != minimum) return;
             budget = minimum;
         }
         if (!pool.search) pool.search = new Pool::Search(position, config);
@@ -265,10 +265,10 @@ bool BruteForce::collect(Pool &pool, Position::State &position, Position::Pool &
         return Position().enumerate(position, positions, std::numeric_limits<int>::max(), [&](const vector<int> &placed) {
             for (int i = 0; i < placed.size; ++i)
                 mines[0][placed[i]] = 1;
-            const int bv = ThreeBV().threeBV(mines);
-            const int budget = Scoring().budget(bv, config.minThrP);
+            const int bv = zini::ThreeBV().threeBV(mines);
+            const int budget = zini::Scoring().budget(bv, config.minThrP);
             ++result.rootDomCalls;
-            const int minimum = Dom().minimum(mines, position, budget);
+            const int minimum = zini::Dom().minimum(mines, position, budget);
             if (minimum >= 0) accept(bv, minimum, budget);
             for (int i = 0; i < placed.size; ++i)
                 mines[0][placed[i]] = 0;
@@ -285,7 +285,7 @@ bool BruteForce::collect(Pool &pool, Position::State &position, Position::Pool &
         const EndgameFilter::Result::Layout &layout = filtered.layouts[i];
         for (int cell : filtered.mines.span(layout.mines))
             mines[0][cell] = 1;
-        accept(layout.threeBV, layout.clicks, Scoring().budget(layout.threeBV, config.minThrP));
+        accept(layout.threeBV, layout.clicks, zini::Scoring().budget(layout.threeBV, config.minThrP));
         for (int cell : filtered.mines.span(layout.mines))
             mines[0][cell] = 0;
     }
@@ -308,14 +308,14 @@ bool BruteForce::start(Position::State &position, Position::Pool &positions, con
         assert_(cell >= 0 && cell < targets.size() && !targets.test(cell), "指定格须在盘内且互异");
         targets.set(cell);
     }
-    vector<Move> &expanded = workspace.expanded;
+    vector<zini::Move> &expanded = workspace.expanded;
     expanded.clear();
     generate<false>(nullptr, s);
     startMoves(s, {expanded.data, (int)expanded.size});
     return true;
 }
 
-bool BruteForce::startMoves(Position::State &position, Position::Pool &positions, span<const Move> requested,
+bool BruteForce::startMoves(Position::State &position, Position::Pool &positions, span<const zini::Move> requested,
                             const Config &config, Pool &pool, Result &result) {
     if (!initialize(position, positions, config, pool, result)) return false;
     if (!requested.size || !pool.search) return true;
@@ -323,10 +323,10 @@ bool BruteForce::startMoves(Position::State &position, Position::Pool &positions
     return true;
 }
 
-void BruteForce::startMoves(Pool::Search &s, span<const Move> requested) {
+void BruteForce::startMoves(Pool::Search &s, span<const zini::Move> requested) {
     s.specified = true;
-    for (const Move &move : requested)
-        s.roots.push_back(ClickPlans().plan(s.topology, s.revealed, s.state.flags, move));
+    for (const zini::Move &move : requested)
+        s.roots.push_back(zini::ClickPlans().plan(s.topology, s.revealed, s.state.flags, move));
 }
 
 bool BruteForce::initialize(Position::State &position, Position::Pool &positions, const Config &config, Pool &pool, Result &result) {
@@ -352,7 +352,7 @@ bool BruteForce::initialize(Position::State &position, Position::Pool &positions
     s.published = result;
     s.published.eligibleLayouts = s.layouts.size;
     std::sort(s.order.data, s.order.data + s.order.size, [&](int a, int b) {
-        Ratio x = s.layouts[a].ratio, y = s.layouts[b].ratio;
+        zini::Ratio x = s.layouts[a].ratio, y = s.layouts[b].ratio;
         return x == y ? a < b : x > y;
     });
     for (int i = 0; i < s.order.size; ++i)
@@ -362,8 +362,8 @@ bool BruteForce::initialize(Position::State &position, Position::Pool &positions
         for (int i = 0; i < s.order.size; ++i) {
             const Workspace::Layout &layout = s.layouts[s.order[i]];
             if (!layout.minimum) continue;
-            Scoring::Board board{s.topology.rows(), s.topology.cols(), s.state.board.totalMines, layout.threeBV};
-            maximum = Scoring().score(config.scoring, board, layout.minimum);
+            zini::Scoring::Board board{s.topology.rows(), s.topology.cols(), s.state.board.totalMines, layout.threeBV};
+            maximum = zini::Scoring().score(config.scoring, board, layout.minimum);
             break;
         }
         if (maximum > 0) {
@@ -382,7 +382,7 @@ bool BruteForce::initialize(Position::State &position, Position::Pool &positions
 template <class Plan>
 bool BruteForce::survives(const Pool::Search &s, const Plan &plan, int id) {
     const signed char *digits = s.digits.data.data + s.layouts[id].digits.offset;
-    if (plan.move.kind == Move::Kind::Open) return digits[plan.move.cell] >= 0;
+    if (plan.move.kind == zini::Move::Kind::Open) return digits[plan.move.cell] >= 0;
     int bit = 1;
     for (int cell : s.topology.adjacent(plan.move.cell)) {
         if ((plan.opened & bit) && digits[cell] < 0) return false;
@@ -396,7 +396,7 @@ void BruteForce::generate(Cancellation *task, Pool::Search &s) {
     using Action = Workspace::Action;
     const bool specified = !s.stack.size;
     Workspace &workspace = getWorkspace();
-    ClickPlans::Frontier &frontier = workspace.frontier;
+    zini::ClickPlans::Frontier &frontier = workspace.frontier;
     frontier.hidden.resize(s.topology.cellCount());
     frontier.hidden.setAll();
     frontier.hidden.andNot(s.revealed);
@@ -405,7 +405,7 @@ void BruteForce::generate(Cancellation *task, Pool::Search &s) {
     DynamicBitset &skip = workspace.skip;
     skip.resize(s.topology.cellCount());
     skip.clear();
-    vector<Move> &expanded = workspace.expanded;
+    vector<zini::Move> &expanded = workspace.expanded;
     const DynamicBitset &targets = workspace.requested;
     vector<int> &masks = workspace.masks;
     const bool continuation = s.stack.size > 1;
@@ -434,9 +434,9 @@ void BruteForce::generate(Cancellation *task, Pool::Search &s) {
         if (!continuation) {
             const Workspace::Case &entry = s.cases.span(f.cases)[0];
             if (entry.minimum == s.rootPaid + s.hiddenSafe)
-                f.selected = ClickPlans().open(safeCells.firstSetBit()).move;
+                f.selected = zini::ClickPlans().open(safeCells.firstSetBit()).move;
             else if (!MoveProof().localCheck(s.state, frontier.hidden, certain, safeCells, zeros, f.selected)) {
-                f.selected = Dom().first(s.state, certain, entry.minimum);
+                f.selected = zini::Dom().first(s.state, certain, entry.minimum);
                 if constexpr (Cancellable)
                     if (task->cancelled()) {
                         f.phase = Workspace::Frame::Phase::Generate;
@@ -450,12 +450,12 @@ void BruteForce::generate(Cancellation *task, Pool::Search &s) {
             return;
         }
         skip |= certain;
-        Move m;
+        zini::Move m;
         if (safeCells.any() && MoveProof().localCheck(s.state, frontier.hidden, certain, safeCells, zeros, m)) {
             Action action{};
             action.forced = true;
-            if (m.kind == Move::Kind::Open)
-                action.plan = ClickPlans().open(m.cell);
+            if (m.kind == zini::Move::Kind::Open)
+                action.plan = zini::ClickPlans().open(m.cell);
             else {
                 int mask = 0, bit = 1;
                 for (int n : s.topology.adjacent(m.cell)) {
@@ -463,7 +463,7 @@ void BruteForce::generate(Cancellation *task, Pool::Search &s) {
                     bit <<= 1;
                 }
                 frontier.centers.set(m.cell);
-                action.plan = ClickPlans().chord(s.topology, frontier, s.state.usedFlags, m.cell, mask);
+                action.plan = zini::ClickPlans().chord(s.topology, frontier, s.state.usedFlags, m.cell, mask);
             }
             s.actions.push_back(f.actions, action);
             group<Cancellable>(task, s);
@@ -488,11 +488,11 @@ void BruteForce::generate(Cancellation *task, Pool::Search &s) {
     vectorPool<int> &cells = workspace.cells;
     moves.clear();
     cells.data.clear();
-    auto add = [&](ClickPlans::Plan plan, bool combined) {
+    auto add = [&](zini::ClickPlans::Plan plan, bool combined) {
         Workspace::Candidate c{plan, combined, false, cells.push_back(), {}};
         if (continuation) {
-            if (combined || plan.move.kind == Move::Kind::Open) cells.push_back(c.opens, plan.move.cell);
-            if (plan.move.kind == Move::Kind::Chord) {
+            if (combined || plan.move.kind == zini::Move::Kind::Open) cells.push_back(c.opens, plan.move.cell);
+            if (plan.move.kind == zini::Move::Kind::Chord) {
                 int bit = 1;
                 for (int x : s.topology.adjacent(plan.move.cell)) {
                     if (plan.opened & bit) {
@@ -538,19 +538,19 @@ void BruteForce::generate(Cancellation *task, Pool::Search &s) {
             for (int i = 0; i < s.layouts.size; ++i)
                 collectMask(i);
             for (int i = 0; i < masks.size; ++i)
-                expanded.push_back(ClickPlans().chordMove(center, masks[i], flagged));
+                expanded.push_back(zini::ClickPlans().chordMove(center, masks[i], flagged));
             return;
         }
         for (const Workspace::Case &entry : s.cases.span(s.stack[s.stack.size - 1].cases))
             collectMask(entry.id);
         for (int i = 0; i < masks.size; ++i)
-            add(ClickPlans().chord(s.topology, frontier, continuation ? s.state.usedFlags : s.state.flags, center, masks[i]),
+            add(zini::ClickPlans().chord(s.topology, frontier, continuation ? s.state.usedFlags : s.state.flags, center, masks[i]),
                 combined);
     };
     frontier.centers.forEachSetBit([&](int c) { chords(c, (int)s.state.board.cells[0][c], false); });
     frontier.hidden.forEachSetBit([&](int cell) {
         if (specified) {
-            if (targets.test(cell)) expanded.push_back({Move::Kind::Open, cell, 0, 0});
+            if (targets.test(cell)) expanded.push_back({zini::Move::Kind::Open, cell, 0, 0});
             return;
         }
         if (skip.test(cell)) return;
@@ -568,14 +568,14 @@ void BruteForce::generate(Cancellation *task, Pool::Search &s) {
             chords(cell, digit, true);
             return;
         }
-        add(ClickPlans().open(cell), false);
+        add(zini::ClickPlans().open(cell), false);
     });
     if (specified) return;
     if (continuation) reduce(s);
     Workspace::Frame &f = s.stack[s.stack.size - 1];
     for (int i = 0; i < moves.size; ++i) {
         const Workspace::Candidate &c = moves[i];
-        if (c.plan.move.kind == Move::Kind::Open && skip.test(c.plan.move.cell)) continue;
+        if (c.plan.move.kind == zini::Move::Kind::Open && skip.test(c.plan.move.cell)) continue;
         Action a{};
         a.plan = c.plan;
         a.combined = c.combined;
@@ -626,7 +626,7 @@ void BruteForce::reduce(Pool::Search &s) {
         const Candidate &a = moves[i];
         for (int j = 0; j < moves.size; ++j) {
             const Candidate &b = moves[j];
-            if (i == j || b.plan.move.cell < 0 || b.plan.move.kind != Move::Kind::Chord || b.combined > a.combined) continue;
+            if (i == j || b.plan.move.cell < 0 || b.plan.move.kind != zini::Move::Kind::Chord || b.combined > a.combined) continue;
             int spare = int(a.combined) - int(b.combined);
             if (b.opens.count + spare < a.opens.count || b.flags.count > a.flags.count + spare) continue;
             if (i < j && a.combined == b.combined && a.opens.count == b.opens.count && a.flags.count == b.flags.count) continue;
@@ -650,8 +650,8 @@ void BruteForce::reduce(Pool::Search &s) {
         return false;
     };
     auto postpone = [&](const Candidate &a) {
-        const Move &m = a.plan.move;
-        if (a.combined || m.kind != Move::Kind::Chord || m.addFlags || m.removeFlags) return false;
+        const zini::Move &m = a.plan.move;
+        if (a.combined || m.kind != zini::Move::Kind::Chord || m.addFlags || m.removeFlags) return false;
         int id = s.cases.span(f.cases)[0].id;
         for (int x : cells.span(a.opens)) {
             int digit = s.digits.data[s.layouts[id].digits.offset + x];
@@ -834,7 +834,7 @@ void BruteForce::prepareActions(Cancellation *task, Pool::Search &s) {
 
 void BruteForce::reveal(Pool::Search &s, int id) {
     const Workspace::Frame &f = s.stack[s.stack.size - 1];
-    const ClickPlans::Plan &plan = s.actions.span(f.actions)[f.index].plan;
+    const zini::ClickPlans::Plan &plan = s.actions.span(f.actions)[f.index].plan;
     const signed char *digits = s.digits.data.data + s.layouts[id].digits.offset;
     Workspace::Change change{s.opened.push_back(), 0, {}};
     U128Hasher hash;
@@ -850,7 +850,7 @@ void BruteForce::reveal(Pool::Search &s, int id) {
         open(plan.move.cell);
         ++s.state.opens;
     }
-    if (plan.move.kind == Move::Kind::Open)
+    if (plan.move.kind == zini::Move::Kind::Open)
         open(plan.move.cell);
     else {
         int bit = 1;
@@ -908,8 +908,8 @@ BruteForce::Fixed BruteForce::score(Pool::Search &s, int id, int clicks) {
     int bv = s.layouts[id].threeBV;
     unsigned long long key = ((unsigned long long)bv << 32) | clicks;
     if (const Fixed *value = s.rewards.find(key)) return *value;
-    Scoring::Board board{s.topology.rows(), s.topology.cols(), s.state.board.totalMines, bv};
-    long double reward = Scoring().score(s.config.scoring, board, clicks);
+    zini::Scoring::Board board{s.topology.rows(), s.topology.cols(), s.state.board.totalMines, bv};
+    long double reward = zini::Scoring().score(s.config.scoring, board, clicks);
     long double scaled = std::round(std::ldexp(reward, s.shift));
     Fixed value;
     value.hi = (std::uint64_t)std::ldexp(scaled, -64);
@@ -932,7 +932,7 @@ void BruteForce::group(Cancellation *task, Pool::Search &s) {
     vector<Workspace::Quote> &quotes = workspace.quotes;
     vector<PlanTable::Cost> &costs = workspace.costs;
     const int spent = s.state.clicks();
-    const bool single = a.plan.move.kind == Move::Kind::Open;
+    const bool single = a.plan.move.kind == zini::Move::Kind::Open;
     const bool estimateMove = single || CountBits()(a.plan.opened) >= 2;
     bool zero = single && !(s.specified && s.stack.size == 1);
     Fixed upper = 0;
@@ -1175,7 +1175,7 @@ bool BruteForce::tighten(Cancellation *task, Pool::Search &s, Grid<char> &mines,
                 const int cell = s.rootHidden[i];
                 mines[0][cell] = digits[cell] < 0;
             }
-            minimum = Dom().minimum(mines, s.state, budget);
+            minimum = zini::Dom().minimum(mines, s.state, budget);
         }
         if constexpr (Cancellable) {
             if (task->cancelled()) {
@@ -1437,7 +1437,7 @@ void BruteForce::advanceTo(unsigned long long queryBudget, int completed, Pool &
                         if constexpr (Cancellable)
                             if (!(top.checked & 255) && !task->running()) return;
                         const int cell = top.plan.move.cell;
-                        const bool direct = top.plan.move.kind == Move::Kind::Open &&
+                        const bool direct = top.plan.move.kind == zini::Move::Kind::Open &&
                                             s.digits.data[s.layouts[entry.id].digits.offset + cell] > 0;
                         if (direct) s.revealed.set(cell);
                         else reveal(s, entry.id);

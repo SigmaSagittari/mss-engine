@@ -1,6 +1,6 @@
 #pragma once
 
-#include "algo/thrp_engine/base/move.h"
+#include "algo/zini_engine/base/move.h"
 #include "core/datastructure/grid.h"
 #include "core/datastructure/span.h"
 #include "core/datastructure/vector.h"
@@ -43,7 +43,7 @@ struct Network {
     // 一次推理的完整输入。可独占移交给其他线程，不借用模型、局面或临时存储。
     struct Decision {
         struct Candidate {
-            Move move;
+            zini::Move move;
             bool safe; // 该招直接揭开的格子全部概率必安，不计零区展开。
             std::uint8_t opened; // 双击直接揭开的邻格，单开为 0。
         };
@@ -65,7 +65,7 @@ struct Network {
 
     struct Result {
         struct Score {
-            Move move;
+            zini::Move move;
             float score;
             bool safe; // 沿用对应候选的单招安全性。
         };
@@ -80,13 +80,13 @@ struct Network {
     // 自定义盘只保留必安招。先清空 decision，返回通过精确存活校验的招数。
     // 只有一招时只写 unique，至少两招时按 decision.moves.size 推理。
     int prepare(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
-                const Config &config, Move &unique, Decision &decision);
+                const Config &config, zini::Move &unique, Decision &decision);
     // 同步推理要求 model.hasWeights()，否则触发 assert_。按候选顺序覆写 scores，条件网还原到 v5 分数尺度。
     // 返回本次使用的斜率，非条件网返回 0。取消时不发布分数。
     float infer(const Model &model, const Decision &decision, vector<float> &scores);
     // 同步与外部推理共用。按候选顺序传入分值，直接返回选中的招，仅在需要时覆写完整快照。
-    Move finish(const Decision &decision, span<const float> scores);
-    Move finish(const Decision &decision, span<const float> scores, Result &result);
+    zini::Move finish(const Decision &decision, span<const float> scores);
+    zini::Move finish(const Decision &decision, span<const float> scores, Result &result);
 
   private:
     struct Workspace;

@@ -25,7 +25,7 @@ ThrP::Config::Fallback ThrP::Config::fallback() const {
     return Fallback::None;
 }
 
-bool ThrP::Result::recommendation(thrp::Move &move) const {
+bool ThrP::Result::recommendation(zini::Move &move) const {
     if (engine == Engine::MoveProof)
         move = moveProof->move;
     else if (engine == Engine::BruteForce && bruteForce->recommended >= 0)
@@ -41,7 +41,7 @@ bool ThrP::Result::recommendation(thrp::Move &move) const {
     return true;
 }
 
-bool ThrP::recommend(Position::State &position, Position::Pool &positions, const Config &config, thrp::Move &move) {
+bool ThrP::recommend(Position::State &position, Position::Pool &positions, const Config &config, zini::Move &move) {
     Workspace &workspace = getWorkspace();
     const vector<int> &empty = workspace.empty;
     thrp::Network::Decision &decision = workspace.decision;
@@ -49,7 +49,7 @@ bool ThrP::recommend(Position::State &position, Position::Pool &positions, const
 }
 
 bool ThrP::recommend(Position::State &position, Position::Pool &positions, const Config &config, const thrp::Network::Model &model,
-                     thrp::Move &move) {
+                     zini::Move &move) {
     Workspace &workspace = getWorkspace();
     const vector<int> &empty = workspace.empty;
     thrp::Network::Decision &decision = workspace.decision;
@@ -83,7 +83,7 @@ bool ThrP::prepare(Position::State &position, Position::Pool &positions, const C
 // recommend 返回有无推荐，prepare 返回是否需要外部推理，start 通过 result 发布。
 bool ThrP::dispatch(Position::State &position, Position::Pool &positions, const Config &config, const thrp::Network::Model *model,
                     const vector<int> &requested, thrp::BruteForce::Pool *search, thrp::Network::Decision &decision,
-                    thrp::Move *move, Result *result) {
+                    zini::Move *move, Result *result) {
     using Engine = Result::Engine;
     using Fallback = Config::Fallback;
     using Proof = thrp::MoveProof;
@@ -164,14 +164,14 @@ bool ThrP::dispatch(Position::State &position, Position::Pool &positions, const 
             targets.set(cell);
         }
     }
-    thrp::Move unique;
+    zini::Move unique;
     const int surviving = network.prepare(position, positions, probability, *config.network, unique, decision);
     if (!surviving) {
         if (!decision.safeOnly()) return false;
         vector<int> &guesses = workspace.guesses;
         WinRate().recommend(position, positions, config.winRate, guesses);
         if (!guesses.size || (requested.size && !targets.test(guesses[0]))) return false;
-        const thrp::Move guess(thrp::Move::Kind::Open, guesses[0], 0, 0);
+        const zini::Move guess(zini::Move::Kind::Open, guesses[0], 0, 0);
         if (move) {
             *move = guess;
             return true;

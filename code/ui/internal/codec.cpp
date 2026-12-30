@@ -4,7 +4,7 @@
 #include <bit>
 #include <limits>
 
-#include "algo/thrp_engine/base/topology.h"
+#include "algo/zini_engine/base/topology.h"
 
 namespace mss::ui {
 
@@ -239,7 +239,7 @@ struct Codec::Stream {
     }
 
     struct Workspace {
-        thrp::Topology topology;
+        zini::Topology topology;
         vector<int> free, centers, flags;
     };
 
@@ -248,7 +248,7 @@ struct Codec::Stream {
     bool replay(Game &game, const PlayState &src, PlayState &dst, int count) {
         using Kind = Review::Action::Kind;
         Workspace &workspace = getWorkspace();
-        thrp::Topology &topology = workspace.topology;
+        zini::Topology &topology = workspace.topology;
         vector<int> &freeCells = workspace.free;
         vector<int> &centers = workspace.centers;
         vector<int> &flagged = workspace.flags;

@@ -39,7 +39,9 @@
 - 结合 533 个内置 50-50 模板目录（`LongTermRisk` 长期风险 / Forced & Semi-50-50 诊断）与残局精确暴力接管（`BruteForce`）。
 - 搜索速度：网页端（WebAssembly SIMD）约 **100k nodes/s**，本地原生部署约 **400k nodes/s**。
 
-### 3. 效率（ThrP）与精确 DOM 引擎
+### 3. 效率引擎
+
+[ZiNi](code/algo/zini_engine) 在雷图已知时计算击数，也负责生成效率盘。[ThrP](code/algo/thrp_engine) 在雷图未知时选择走法，调用 ZiNi 评估可能的雷图。
 
 - **精确 DOM（最少点击数）**：基于 [clmpk/min-clicks](https://github.com/clmpk/min-clicks) 动态规划并优化单盘求解；新增联合筛选 / 批量 DOM（`JointFilter`，基于共享活跃前沿的决策图），对来自同一母图的约 100 万张相容摆法实现两位数倍加速。
 - **单招证优（`MoveProof`）**：无需搜索直接证明全局最优的单开、双击与独立孤岛走法。

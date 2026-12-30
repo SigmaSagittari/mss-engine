@@ -3,18 +3,18 @@
 #include <algorithm>
 #include <cmath>
 
-#include "algo/thrp_engine/base/click_plans.h"
+#include "algo/zini_engine/base/click_plans.h"
 #include "core/compiler.h"
 
 namespace mss::thrp {
 
 struct JavaSafeEff::Workspace {
     struct Chord {
-        Move move;
+        zini::Move move;
         int gain, exposed;
     };
-    Topology topology;
-    ClickPlans::Frontier frontier;
+    zini::Topology topology;
+    zini::ClickPlans::Frontier frontier;
     vector<int> clears, exposure, chordAt;
     vector<Chord> chords;
     vector<char> nonzero;
@@ -39,16 +39,16 @@ bool JavaSafeEff::analyze(Position::State &position, Position::Pool &positions, 
     if (!clears.size) {
         WinRate().recommend(position, positions, config.winRate, clears);
         if (!clears.size) return false;
-        result = {Result::Source::WinRate, ClickPlans().open(clears[0]).move};
+        result = {Result::Source::WinRate, zini::ClickPlans().open(clears[0]).move};
         return true;
     }
 
     const Grid<Cell> &digits = position.board.cells;
     const int rows = digits.rows(), cols = digits.cols(), count = rows * cols;
-    Topology &topology = workspace.topology;
+    zini::Topology &topology = workspace.topology;
     topology.reset(rows, cols);
-    ClickPlans::Frontier &frontier = workspace.frontier;
-    ClickPlans().build(topology, position.board, frontier);
+    zini::ClickPlans::Frontier &frontier = workspace.frontier;
+    zini::ClickPlans().build(topology, position.board, frontier);
     DynamicBitset &safe = workspace.safe, &mines = workspace.mines;
     safe.resize(count);
     safe.clear();
@@ -88,7 +88,7 @@ bool JavaSafeEff::analyze(Position::State &position, Position::Pool &positions, 
             ++index;
         }
         if (!hidden || known != (int)digits[0][cell]) continue;
-        Move move = ClickPlans().chord(topology, frontier, position.flags, cell, target).move;
+        zini::Move move = zini::ClickPlans().chord(topology, frontier, position.flags, cell, target).move;
         int gain = hidden - move.clicks(position);
         if (gain < 0) continue;
         int exposed = 0;
@@ -126,7 +126,7 @@ bool JavaSafeEff::analyze(Position::State &position, Position::Pool &positions, 
     int firstGain = first < 0 ? 0 : chords[first].gain;
     const long double total = probability.totalWays;
     long double best = firstGain * total;
-    Move selected;
+    zini::Move selected;
     if (first >= 0) selected = chords[first].move;
     int neutral = clears[0];
     bool hasNeutral = false;
@@ -156,7 +156,7 @@ bool JavaSafeEff::analyze(Position::State &position, Position::Pool &positions, 
             // 先按十位小数四舍五入再与 0.375 比较。
             if (reading.probability[0] < 0.37499999995L) continue;
             if (std::none_of(reading.probability + 1, reading.probability + 10, [](long double p) { return p != 0; })) {
-                result = {Result::Source::SafeEff, ClickPlans().open(cell).move};
+                result = {Result::Source::SafeEff, zini::ClickPlans().open(cell).move};
                 return true;
             }
         }
@@ -185,10 +185,10 @@ bool JavaSafeEff::analyze(Position::State &position, Position::Pool &positions, 
         }
         if (gain > best) {
             best = gain;
-            selected = prior < 0 ? ClickPlans().open(cell).move : chords[prior].move;
+            selected = prior < 0 ? zini::ClickPlans().open(cell).move : chords[prior].move;
         }
     }
-    result = {Result::Source::SafeEff, selected.cell < 0 ? ClickPlans().open(neutral).move : selected};
+    result = {Result::Source::SafeEff, selected.cell < 0 ? zini::ClickPlans().open(neutral).move : selected};
     return true;
 }
 

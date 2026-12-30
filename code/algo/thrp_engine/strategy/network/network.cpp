@@ -7,7 +7,7 @@
 #include <limits>
 #include <type_traits>
 
-#include "algo/thrp_engine/base/click_plans.h"
+#include "algo/zini_engine/base/click_plans.h"
 #include "core/assert.h"
 #include "core/cancellation.h"
 #include "core/compiler.h"
@@ -16,8 +16,8 @@
 namespace mss::thrp {
 
 struct Network::Workspace {
-    Topology topology;
-    ClickPlans::Frontier frontier;
+    zini::Topology topology;
+    zini::ClickPlans::Frontier frontier;
     vector<long double> risk;
     vector<probability::ObservedBoard::Delta::Change> assumptions;
     vector<float> maps, scratch;
@@ -120,7 +120,7 @@ void Network::Decision::swap(Decision &other) {
 }
 
 int Network::prepare(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
-                     const Config &config, Move &unique, Decision &decision) {
+                     const Config &config, zini::Move &unique, Decision &decision) {
     using Cell = probability::ObservedBoard::CellState;
     using Mark = probability::Basic::Mark;
     decision.moves.clear();
@@ -137,10 +137,10 @@ int Network::prepare(Position::State &position, Position::Pool &positions, const
     // 高级固定 18%，自定义盘取模型斜率下限。
     decision.manualLambda = decision.intermediate() ? config.manualLambda : decision.expert() ? (float)-std::log(0.82) : 0.15f;
     Workspace &workspace = getWorkspace();
-    Topology &topology = workspace.topology;
+    zini::Topology &topology = workspace.topology;
     topology.reset(rows, cols);
-    ClickPlans::Frontier &frontier = workspace.frontier;
-    ClickPlans().build(topology, position.board, frontier);
+    zini::ClickPlans::Frontier &frontier = workspace.frontier;
+    zini::ClickPlans().build(topology, position.board, frontier);
     vector<long double> &risk = workspace.risk;
     risk.resize(topology.cellCount());
     for (int i = 0; i < topology.cellCount(); ++i) {
@@ -166,14 +166,14 @@ int Network::prepare(Position::State &position, Position::Pool &positions, const
         return false;
     };
     vector<probability::ObservedBoard::Delta::Change> &assumptions = workspace.assumptions;
-    ClickPlans::Enumeration plans(topology, frontier, position.board, position.flags);
-    ClickPlans::Plan plan;
+    zini::ClickPlans::Enumeration plans(topology, frontier, position.board, position.flags);
+    zini::ClickPlans::Plan plan;
     while (plans.next(plan)) {
-        const Move &move = plan.move;
+        const zini::Move &move = plan.move;
         const int cell = move.cell;
         bool safe = true;
         assumptions.clear();
-        if (move.kind == Move::Kind::Open) {
+        if (move.kind == zini::Move::Kind::Open) {
             safe = risk[cell] == 0;
             if (safeOnly ? !safe : risk[cell] == 1 || !reachable(cell)) continue;
         } else {
@@ -216,8 +216,8 @@ int Network::prepare(Position::State &position, Position::Pool &positions, const
 
 void Network::features(const Position::State &position, Decision &decision) {
     Workspace &workspace = getWorkspace();
-    const Topology &topology = workspace.topology;
-    const ClickPlans::Frontier &frontier = workspace.frontier;
+    const zini::Topology &topology = workspace.topology;
+    const zini::ClickPlans::Frontier &frontier = workspace.frontier;
     const DynamicBitset &hidden = frontier.hidden;
     const vector<long double> &risk = workspace.risk;
     const int n = topology.cellCount(), mines = position.board.totalMines;
@@ -249,12 +249,12 @@ void Network::features(const Position::State &position, Decision &decision) {
     decision.candidateFeatures.resize(decision.moves.size, 9, 0.f);
     for (int i = 0; i < decision.moves.size; ++i) {
         const Decision::Candidate &candidate = decision.moves[i];
-        const Move &move = candidate.move;
+        const zini::Move &move = candidate.move;
         float *v = decision.candidateFeatures[i];
-        v[0] = move.kind == Move::Kind::Chord;
+        v[0] = move.kind == zini::Move::Kind::Chord;
         v[1] = (float)move.clicks(position);
         v[3] = candidate.safe;
-        if (move.kind == Move::Kind::Open) {
+        if (move.kind == zini::Move::Kind::Open) {
             v[2] = 1;
             v[4] = (float)(1 - (double)risk[move.cell]);
             continue;
@@ -283,7 +283,7 @@ float Network::infer(const Model &model, const Decision &decision, vector<float>
                 decision.candidateFeatures.rows() == (int)decision.moves.size && decision.candidateFeatures.cols() == 9,
             "网络输入或权重不完整");
     Workspace &workspace = getWorkspace();
-    Topology &topology = workspace.topology;
+    zini::Topology &topology = workspace.topology;
     topology.reset(rows, cols);
     vector<float> &maps = workspace.maps, &scratch = workspace.scratch;
     float lambda = 0;
@@ -435,10 +435,10 @@ float Network::infer(const Model &model, const Decision &decision, vector<float>
             scores.resize(decision.moves.size);
             for (int i = 0; i < decision.moves.size; ++i) {
                 const Decision::Candidate &candidate = decision.moves[i];
-                const Move &move = candidate.move;
+                const zini::Move &move = candidate.move;
                 const float *values = decision.candidateFeatures[i];
                 std::copy_n(h + at(move.cell), W, fields);
-                const bool isChord = move.kind == Move::Kind::Chord;
+                const bool isChord = move.kind == zini::Move::Kind::Chord;
                 if (isChord) {
                     auto neighbors = [&](int mask, float *sum) {
                         float *maximum = sum + W;
@@ -506,9 +506,9 @@ int Network::best(const Decision &decision, span<const float> scores) {
     return index;
 }
 
-Move Network::finish(const Decision &decision, span<const float> scores) { return decision.moves[best(decision, scores)].move; }
+zini::Move Network::finish(const Decision &decision, span<const float> scores) { return decision.moves[best(decision, scores)].move; }
 
-Move Network::finish(const Decision &decision, span<const float> scores, Result &result) {
+zini::Move Network::finish(const Decision &decision, span<const float> scores, Result &result) {
     result.lambda = 0;
     result.recommended = best(decision, scores);
     result.moves.resize(scores.size);

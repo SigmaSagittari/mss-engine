@@ -3,8 +3,8 @@
 #include <algorithm>
 #include <bit>
 
-#include "algo/thrp_engine/base/click_plans.h"
-#include "algo/thrp_engine/dom/dom_solver.h"
+#include "algo/zini_engine/base/click_plans.h"
+#include "algo/zini_engine/dom/dom_solver.h"
 #include "core/assert.h"
 #include "core/compiler.h"
 #include "core/datastructure/bit_mask.h"
@@ -19,14 +19,14 @@ struct MoveProof::Workspace {
     };
 
     struct Graph {
-        Topology topology;
-        ClickPlans::Frontier frontier;
+        zini::Topology topology;
+        zini::ClickPlans::Frontier frontier;
         DynamicBitset safe, mines, hidden, zeros, eligible, recorded;
         vector<Payment> payments;
     } graph;
     DynamicBitset island, visited;
     vector<int> queue;
-    vector<Move> moves;
+    vector<zini::Move> moves;
 };
 
 MSS_NOINLINE MoveProof::Workspace &MoveProof::getWorkspace() {
@@ -37,8 +37,8 @@ MSS_NOINLINE MoveProof::Workspace &MoveProof::getWorkspace() {
 template <class Graph>
 bool MoveProof::prepare(Graph &graph, const Position::State &position, const Position::ProbabilityResult &probability,
                         const probability::Probability::Pool &probabilities) {
-    Topology &topology = graph.topology;
-    ClickPlans::Frontier &frontier = graph.frontier;
+    zini::Topology &topology = graph.topology;
+    zini::ClickPlans::Frontier &frontier = graph.frontier;
     DynamicBitset &safe = graph.safe;
     DynamicBitset &mines = graph.mines;
     DynamicBitset &hidden = graph.hidden;
@@ -90,7 +90,7 @@ bool MoveProof::prepare(Graph &graph, const Position::State &position, const Pos
 }
 
 bool MoveProof::localCheck(const Position::State &position, const DynamicBitset &hidden, const DynamicBitset &mines,
-                           const DynamicBitset &safe, const DynamicBitset &zeros, Move &move) {
+                           const DynamicBitset &safe, const DynamicBitset &zeros, zini::Move &move) {
     Workspace &workspace = getWorkspace();
     Workspace::Graph &graph = workspace.graph;
     graph.topology.reset(position.board.cells.rows(), position.board.cells.cols());
@@ -105,8 +105,8 @@ bool MoveProof::localCheck(const Position::State &position, const DynamicBitset 
 
 template <class Graph>
 bool MoveProof::prepareLocal(Graph &graph) {
-    Topology &topology = graph.topology;
-    ClickPlans::Frontier &frontier = graph.frontier;
+    zini::Topology &topology = graph.topology;
+    zini::ClickPlans::Frontier &frontier = graph.frontier;
     DynamicBitset &eligible = graph.eligible, &safe = graph.safe, &zeros = graph.zeros;
     int cells = topology.cellCount();
     frontier.centers.resize(cells);
@@ -129,7 +129,7 @@ bool MoveProof::prepareLocal(Graph &graph) {
 // 检查双击时，hidden 临时移除了这次双击的直接目标，只剩可能在目标外揭开的格。
 template <class Graph>
 bool MoveProof::hasOutside(Graph &graph, int center) {
-    Topology &topology = graph.topology;
+    zini::Topology &topology = graph.topology;
     DynamicBitset &hidden = graph.hidden;
     for (int n : topology.adjacent(center))
         if (hidden.test(n)) return true;
@@ -140,7 +140,7 @@ bool MoveProof::hasOutside(Graph &graph, int center) {
 // 除本次新增的旗外，能被目标外的操作复用的旗不能抵扣。
 template <class Graph>
 bool MoveProof::pays(Graph &graph, int center, int added, const DynamicBitset &used) {
-    Topology &topology = graph.topology;
+    zini::Topology &topology = graph.topology;
     DynamicBitset &mines = graph.mines;
     for (int mine : topology.adjacent(center)) {
         if (mine == added) return true;
@@ -158,8 +158,8 @@ bool MoveProof::pays(Graph &graph, int center, int added, const DynamicBitset &u
 
 template <class Graph>
 bool MoveProof::witness(Graph &graph, int target, int added, const DynamicBitset &used, unsigned bit, unsigned &prior) {
-    Topology &topology = graph.topology;
-    ClickPlans::Frontier &frontier = graph.frontier;
+    zini::Topology &topology = graph.topology;
+    zini::ClickPlans::Frontier &frontier = graph.frontier;
     DynamicBitset &mines = graph.mines;
     DynamicBitset &hidden = graph.hidden;
     DynamicBitset &zeros = graph.zeros;
@@ -205,9 +205,9 @@ bool MoveProof::witness(Graph &graph, int target, int added, const DynamicBitset
 }
 
 template <class Graph>
-bool MoveProof::chord(Graph &graph, int center, const Position::State &position, Move &move) {
-    Topology &topology = graph.topology;
-    ClickPlans::Frontier &frontier = graph.frontier;
+bool MoveProof::chord(Graph &graph, int center, const Position::State &position, zini::Move &move) {
+    zini::Topology &topology = graph.topology;
+    zini::ClickPlans::Frontier &frontier = graph.frontier;
     DynamicBitset &mines = graph.mines;
     DynamicBitset &hidden = graph.hidden;
     DynamicBitset &zeros = graph.zeros;
@@ -245,7 +245,7 @@ bool MoveProof::chord(Graph &graph, int center, const Position::State &position,
     for (unsigned bits = witnesses; bits; bits &= bits - 1) {
         const int i = std::countr_zero(bits);
         if (!witness(graph, near[i], added, position.usedFlags, 1u << i, prior)) continue;
-        move = ClickPlans().chord(topology, frontier, position.flags, center, (std::uint8_t)flags).move;
+        move = zini::ClickPlans().chord(topology, frontier, position.flags, center, (std::uint8_t)flags).move;
         return true;
     }
     for (unsigned bits = targets; bits; bits &= bits - 1)
@@ -255,7 +255,7 @@ bool MoveProof::chord(Graph &graph, int center, const Position::State &position,
 
 template <class Graph>
 bool MoveProof::single(Graph &graph, int cell) {
-    Topology &topology = graph.topology;
+    zini::Topology &topology = graph.topology;
     DynamicBitset &mines = graph.mines;
     DynamicBitset &hidden = graph.hidden;
     for (int center : topology.adjacent(cell)) {
@@ -267,13 +267,13 @@ bool MoveProof::single(Graph &graph, int cell) {
 }
 
 template <class Graph>
-bool MoveProof::localCheck(Graph &graph, const Position::State &position, Move &move) {
-    ClickPlans::Frontier &frontier = graph.frontier;
+bool MoveProof::localCheck(Graph &graph, const Position::State &position, zini::Move &move) {
+    zini::ClickPlans::Frontier &frontier = graph.frontier;
     DynamicBitset &eligible = graph.eligible;
     if (firstMatch(frontier.centers, [&](int c) { return chord(graph, c, position, move); })) return true;
     return firstMatch(eligible, [&](int cell) {
         if (!single(graph, cell)) return false;
-        move = ClickPlans().open(cell).move;
+        move = zini::ClickPlans().open(cell).move;
         return true;
     });
 }
@@ -282,7 +282,7 @@ bool MoveProof::localCheck(Graph &graph, const Position::State &position, Move &
 template <class Graph>
 bool MoveProof::closed(Graph &graph, int start, const Position::State &position, DynamicBitset &island, DynamicBitset &visited,
                        vector<int> &queue) {
-    const Topology &topology = graph.topology;
+    const zini::Topology &topology = graph.topology;
     const DynamicBitset &hidden = graph.frontier.hidden, &mines = graph.mines;
     island.clear();
     queue.clear();
@@ -321,18 +321,18 @@ bool MoveProof::closed(Graph &graph, int start, const Position::State &position,
 }
 
 template <class Graph>
-bool MoveProof::isolatedIsland(Graph &graph, const Position::State &position, Move &move) {
+bool MoveProof::isolatedIsland(Graph &graph, const Position::State &position, zini::Move &move) {
     Workspace &workspace = getWorkspace();
     DynamicBitset &island = workspace.island, &visited = workspace.visited;
     vector<int> &queue = workspace.queue;
-    vector<Move> &moves = workspace.moves;
+    vector<zini::Move> &moves = workspace.moves;
     visited.resize(graph.topology.cellCount());
     visited.clear();
     island.resize(visited.size());
     if (!firstMatch(graph.safe, [&](int c) { return !visited.test(c) && closed(graph, c, position, island, visited, queue); }))
         return false;
     graph.mines &= island;
-    Dom().plan(position, island, graph.mines, moves);
+    zini::Dom().plan(position, island, graph.mines, moves);
     if (!Cancellation::Check().running()) return false;
     assert_(moves.size > 0, "含必安格的确定孤岛必须有解");
     move = moves[0];
@@ -354,7 +354,7 @@ bool MoveProof::analyze(const Position::State &position, const Position::Probabi
     Workspace &workspace = getWorkspace();
     Workspace::Graph &graph = workspace.graph;
     if (!prepare(graph, position, probability, probabilities)) return false;
-    Move move;
+    zini::Move move;
     if (localCheck(graph, position, move))
         result = {Result::Kind::LocalCheck, move};
     else if (isolatedIsland(graph, position, move))
