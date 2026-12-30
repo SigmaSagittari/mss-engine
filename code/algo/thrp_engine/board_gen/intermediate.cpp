@@ -155,7 +155,7 @@ MSS_NOINLINE Intermediate::Workspace &Intermediate::getWorkspace() {
 }
 
 template <class State>
-bool Intermediate::preScreen(State &board, int gateIndex, int *f) {
+bool Intermediate::preScreen(State &board, Ratio target, int gateIndex, int *f) {
     using Bits = Workspace::Bits;
     using Word = Workspace::Word;
     using Feat = Workspace::Feat;
@@ -194,12 +194,12 @@ bool Intermediate::preScreen(State &board, int gateIndex, int *f) {
         f[Feat::CornerIsolated] += CountBits()(iso & kCorner.word(i));
     }
 
-    const int allowance = (euler + f[Feat::IsolatedCount]) * 100 / kGates[gateIndex] * 100000;
-    // 200% / 220% 档：仅凭前 5 项骨架 + 欧拉数 + 相邻对数即可先淘汰绝大部分废盘，免算数字大小。
-    if (gateIndex >= 3) {
-        const int slack = gateIndex == 3 ? kPreStage5Slack200 : kPreStage5Slack220;
-        if (evalPreModel(kPreStage5, f, 5, euler, adjPairs) > allowance + slack) return false;
-    }
+    // 零区有孔时欧拉数可能为负。先按真实门槛算整击预算，再换成模型的十万分之一击。
+    const int approxBV = std::max(0, euler + f[Feat::IsolatedCount]);
+    const int allowance = (int)(1LL * approxBV * target.denominator / target.numerator) * 100000;
+    const Gate &gate = kGates[gateIndex];
+    if (gate.useFive && evalPreModel(kPreStage5, f, 5, euler, adjPairs) > allowance + gate.firstSlack)
+        return false;
 
     // 用 3×3 全加器一次算出所有数字 1（ones）、1/2（small）与 >=3（large）。
     std::fill(f + Feat::OneCount, f + Feat::IsolatedNotNearOne, 0);
@@ -216,11 +216,8 @@ bool Intermediate::preScreen(State &board, int gateIndex, int *f) {
         f[Feat::IsolatedOneCount] += CountBits()(one & isolated.word(i));
         f[Feat::IsolatedLargeCount] += CountBits()(large & isolated.word(i));
     }
-    // 160% ~ 190% 档：用前 9 项先淘汰一波，跳过较重的高收益 1 覆盖统计。
-    if (gateIndex < 3) {
-        if (evalPreModel(kPreStage9, f, 9, euler, adjPairs) > allowance + kPreStage9Slack[gateIndex])
-            return false;
-    }
+    if (!gate.useFive && evalPreModel(kPreStage9, f, 9, euler, adjPairs) > allowance + gate.firstSlack)
+        return false;
 
     // 第二趟：统计孤立格是否被 1/2 覆盖，以及高收益数字 1（3×3 内含 >=3..6 个孤立格）的联合覆盖能力。
     std::fill(f + Feat::IsolatedNotNearOne, f + Feat::CoverByOne3, 0);
@@ -243,7 +240,7 @@ bool Intermediate::preScreen(State &board, int gateIndex, int *f) {
     for (int k = 0; k < 4; ++k)
         f[Feat::CoverByOne3 + k] = (isolated & bits.expand(highYieldOnes[k])).popcount();
 
-    return evalPreModel(kPreFull17, f, 17, euler, adjPairs) <= allowance + kPreFull17Slack[gateIndex];
+    return evalPreModel(kPreFull17, f, 17, euler, adjPairs) <= allowance + gate.fullSlack;
 }
 
 // 思路：纯贪心可能在前几步选了次优双击点把好坑占死。
@@ -326,15 +323,16 @@ bool Intermediate::tryBoard(BoardDraw &draw, Ratio target, bool verifyDom, EffBo
     using Feat = Workspace::Feat;
     using namespace board_weights::intermediate;
 
-    // 近似筛选向下匹配校准档，实际达标判断始终使用原门槛。
-    int gateIndex = 4;
-    while (gateIndex && 100LL * target.numerator < 1LL * kGates[gateIndex] * target.denominator) --gateIndex;
+    // 160% 起每 5 个百分点向下选档，超过 220% 只沿用最后一档的筛选参数。
+    const int percent = target >= Ratio(11, 5) ? 220 : (int)(100LL * target.numerator / target.denominator);
+    const int gateIndex = (percent - 160) / 5;
+    const Gate &gate = kGates[gateIndex];
 
     Workspace::Board board;
     draw.deal(board.mines);
     // 危险：仅在各阶段清零要累加的特征，其余直接赋值。首轮早退只写前五项。
     int f[Feat::kFeatureCount];
-    if (!preScreen(board, gateIndex, f)) return false;
+    if (!preScreen(board, target, gateIndex, f)) return false;
     Bits &mines = board.mines, &zeros = board.zeros, &isolated = board.isolated;
 
     Workspace &workspace = getWorkspace();
@@ -345,8 +343,6 @@ bool Intermediate::tryBoard(BoardDraw &draw, Ratio target, bool verifyDom, EffBo
     const int threeBV = f[Feat::ThreeBV] = base.groups + f[Feat::IsolatedCount];
     f[Feat::ZeroRegions] = base.groups;
 
-    // 近似筛选按校准档 goal 评估，直接签发与精确 DOM 始终按实际预算 budget 判定。
-    const int goal = 100 * threeBV / kGates[gateIndex];
     const int budget = Scoring().budget(threeBV, target);
     int bestClicks = threeBV;
     Bits bestSelected;
@@ -416,9 +412,7 @@ bool Intermediate::tryBoard(BoardDraw &draw, Ratio target, bool verifyDom, EffBo
     // 正序贪心 -> 若未打通且回归判断无希望，直接跳过逆序贪心与后续阶段。
     runGreedy(false, Feat::FwdClicks);
     if (bestClicks <= budget) return finish();
-    if (bestClicks > goal &&
-        (f[Feat::FwdFinalClicks] - goal) * 10000 - evalPostModel(kPostAfterForward, f, 27) >
-            kPostForwardCut[gateIndex])
+    if ((f[Feat::FwdFinalClicks] - budget) * 10000 - evalPostModel(kPostAfterForward, f, 27) > gate.forwardCut)
         return false;
 
     // 逆序贪心 -> 若未打通，提取残余特征判断是否值得跑局部悔棋替换。
@@ -426,22 +420,19 @@ bool Intermediate::tryBoard(BoardDraw &draw, Ratio target, bool verifyDom, EffBo
     if (bestClicks <= budget) return finish();
 
     fillResidualFeatures(board, bestSelected, bestClicks, f);
-    if (bestClicks > goal &&
-        (bestClicks - goal) * 10000 - evalPostModel(kPostAfterBoth, f, 50) > kPostBothCut[gateIndex])
+    if ((bestClicks - budget) * 10000 - evalPostModel(kPostAfterBoth, f, 50) > gate.bothCut)
         return false;
 
     bestClicks = localRepair(board, bestSelected, chainAreas, bestClicks, budget);
     if (bestClicks > budget && !verifyDom) return false;
     f[Feat::RepairedClicks] = bestClicks;
-    const int gap = bestClicks - goal;
+    const int gap = bestClicks - budget;
     if (gap <= 0) return finish();
 
-    if (gateIndex == 2 || gateIndex == 4) {
-        const int cut = gateIndex == 2 ? kPostRepairCut190 : kPostRepairCut220;
-        if (gap * 10000 - evalPostModel(kPostAfterRepair, f, 51) > cut) return false;
+    if (gate.byGap) {
+        if (gap > 6 || evalPostModel(kPostByGap[gap - 1], f, 51) < gate.finalCut) return false;
     } else {
-        const int cutoff = gateIndex == 0 ? kPostByGapCut160 : gateIndex == 1 ? kPostByGapCut180 : kPostByGapCut200;
-        if (gap > 6 || evalPostModel(kPostByGap[gap - 1], f, 51) < cutoff) return false;
+        if (gap * 10000 - evalPostModel(kPostAfterRepair, f, 51) > gate.finalCut) return false;
     }
     return finish();
 }

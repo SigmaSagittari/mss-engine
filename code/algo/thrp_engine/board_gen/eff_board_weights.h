@@ -30,9 +30,9 @@ inline constexpr unsigned char kMinDomBy3BV[] = {
 
 // 初级离线线性回归预筛参数：
 //   预测值 = intercept + sum(w_i * feat_i) ≈ 真实 DOM 击数 × 1,000
-//   estGap = 预测值 - 1000 * goal（正数表示预测比目标击数更差）
+//   estGap = 预测值 - 1000 * budget（正数表示预测比目标击数更差）
 //   - 预筛判定：estGap > preCut 则直接淘汰（不跑双向贪心）；
-//   - 复核判定：双向贪心未达标时，estGap + verifyGapSlope * (greedyClicks - goal) > verifyCut 则不送 DOM。
+//   - 复核判定：双向贪心未达标时，estGap + verifyGapSlope * (greedyClicks - budget) > verifyCut 则不送 DOM。
 struct LinearParams {
     int intercept, bv, zeroCount, zeroRegions, borderMines, borderIsolated, isolatedAdjPairs;
     int ones, isolatedOnes, isolatedNotNearOne, isolatedNotNearSmall, minesNearIsolated, minesNotNearOne, isolatedLarge;
@@ -76,10 +76,29 @@ inline constexpr LinearParams kLinear{
 // ============================================================================
 namespace intermediate {
 
-// 五个离线校准档位（%）。
-// 自定义百分比（如 175%、205%）向下取最近预设档（160%、200%）做近似筛选，
-// 但最终能否直接签发或通过精确 DOM 始终严格按用户输入的实际 budget 判断。
-inline constexpr int kGates[5] = {160, 180, 190, 200, 220};
+// 从左到右依次是首轮是否只算 5 项、两次前筛的余量、正序和双向贪心的上限、
+// 最后是否按击数差选模型及其阈值。每一档都用用户的实际门槛算预算。
+struct Gate {
+    bool useFive;
+    int firstSlack, fullSlack, forwardCut, bothCut;
+    bool byGap;
+    int finalCut;
+};
+inline constexpr Gate kGates[] = {
+    {false, 565000, 445000, 32200, 27400, true,  -39100}, // 160%
+    {false, 588000, 467000, 35400, 30200, true,  -42100}, // 165%
+    {false, 606000, 490000, 36700, 31400, true,  -44400}, // 170%
+    {false, 632000, 510000, 39200, 33500, true,  -47200}, // 175%
+    {false, 655000, 533000, 41100, 34500, true,  -48500}, // 180%
+    {false, 682000, 552000, 44800, 38100, true,  -55900}, // 185%
+    {false, 716000, 575000, 47200, 40300, true,  -60300}, // 190%
+    {true,  820000, 600000, 49800, 42500, true,  -67200}, // 195%
+    {true,  835000, 635000, 52700, 44900, true,  -71900}, // 200%
+    {true,  851000, 666000, 55000, 47300, true,  -74900}, // 205%
+    {true,  880000, 703000, 57900, 49100, false, 44800}, // 210%
+    {true,  903000, 745000, 60700, 51400, false, 47800}, // 215%
+    {true,  925000, 790000, 63800, 54400, false, 50000}, // 220%
+};
 
 // 中级全流程具名特征枚举（共 51 项，随漏斗逐级填充，替代原始匿名数组 f[0..50]）。
 enum Feature : int {
@@ -148,35 +167,29 @@ enum Feature : int {
 // 前筛离线线性回归权重：预测最小总击数 × 100,000。
 // 末尾三项固定为：(零区欧拉数权重, 孤立格相邻对数权重, 截距)。
 // 淘汰条件：predict(...) > allowance + slack（预测击数超出欧拉近似预算 + 放宽量则淘汰）。
-//   - 200%/220% 先过极简 5 项早退（kPreStage5），跳过算数字和后半程；
-//   - 160%～190% 先过 9 项早退（kPreStage9），跳过高收益 1 覆盖统计；
+//   - 首轮算 5 项时可省去数字统计，算 9 项时可省去高收益数字 1 的覆盖统计；
 //   - 通过早退者再算完整 17 项（kPreFull17）。
 inline constexpr int kPreStage5[8] = {
     4906, 88925, 9503, -14444, 9634, 89232, -34267, 250076
 };
-inline constexpr int kPreStage5Slack200 = 830000;
-inline constexpr int kPreStage5Slack220 = 925000;
 
 inline constexpr int kPreStage9[12] = {
     -5572, 80112, 16521, -3230, 14684, -4110, 43, -13068, 13520, 94178, -26879, 1166272
 };
-inline constexpr int kPreStage9Slack[3] = {595000, 710000, 740000};
 
 inline constexpr int kPreFull17[20] = {
     -4497, 80429, 12836, 17, 8012, -3628, -156, -1000, 8074, -7090,
     18584, 9178, -925, -5164, -16732, 3781, -4553, 95895, -14366, 714090
 };
-inline constexpr int kPreFull17Slack[5] = {460000, 550000, 595000, 680000, 810000};
 
 // 贪心后筛离线回归权重（首项为截距，其余依次对应 Feature 0..n-1；预测「DOM 还能再省下的击数 × 10,000」）。
-// 淘汰条件：(当前击数 - goal) * 10000 - 预测可省击数 > cut（连预期可省击数都填不平缺口则淘汰）。
+// 淘汰条件：(当前击数 - budget) * 10000 - 预测可省击数 > cut（连预期可省击数都填不平缺口则淘汰）。
 // 1) 正序贪心后快速截断（27 项特征），避免无希望盘浪费时间跑逆序贪心
 inline constexpr int kPostAfterForward[28] = {
     -26304, 226, -145, -618, -54, -423, 133, -28, 80, -327, 392, -551, -693,
     -37, 173, 384, 86, 132, -1352, -1206, -1158, -389, 229, -409, -589, 518,
     -43, 4165
 };
-inline constexpr int kPostForwardCut[5] = {32500, 41500, 46000, 58500, 64000};
 
 // 2) 双向贪心后快速截断（50 项特征），跳过无希望盘的局部悔棋替换
 inline constexpr int kPostAfterBoth[51] = {
@@ -185,20 +198,16 @@ inline constexpr int kPostAfterBoth[51] = {
     -57, -2153, 481, 6, 254, 52, 170, 244, -17, -2140, 2737, -2149, 249,
     -288, 47, -260, -65, -62, -177, 12, 65, 59, -34, 90, 83
 };
-inline constexpr int kPostBothCut[5] = {27500, 34500, 37500, 51500, 55000};
 
 // 3) 局部悔棋替换后、送精确 DOM 前的最终线性裁判（51 项特征）：
-//    - 190% / 220% 用通用回归表 kPostAfterRepair（大于 cut 淘汰）；
-//    - 160% / 180% / 200% 用按「还差 1..6 击」分别拟合的逻辑回归表 kPostByGap[gap-1]（小于 cutoff 淘汰），
-//      能把 190%/200% 误送进精确 DOM 的废盘砍掉 63%~72%。
+//    - 通用回归表 kPostAfterRepair 预测还可以省几击，剩余差距大于 finalCut 就淘汰。
+//    - kPostByGap 按还差 1～6 击分别打分，差距更大或得分低于 finalCut 就淘汰。
 inline constexpr int kPostAfterRepair[52] = {
     411, 119, 91, -362, -17, -185, 52, -48, 83, -174, 192, -244, -446,
     -26, 90, 138, 57, 55, -341, -432, 379, 29, 221, 134, -6, 192,
     -38, -1722, 437, 3, 186, 126, 122, 206, -4, -1729, 103, -444, 354,
     -332, 201, -199, -49, -125, -20, -29, 58, 16, 1, 13, 68, 3084
 };
-inline constexpr int kPostRepairCut190 = 32500;
-inline constexpr int kPostRepairCut220 = 50000;
 
 inline constexpr int kPostByGap[6][52] = {
     // 差 1 击（逻辑回归 logit × 10,000，越高越有希望 DOM 省出 1 击）
@@ -232,9 +241,6 @@ inline constexpr int kPostByGap[6][52] = {
      5, -30, -5, -9, 79, -76, -11, 68, -118, 77, 60, -90, 84,
      48, 15, -221, -162, 5, -413, -77, -33, 114, 40, -17, 112, 106}
 };
-inline constexpr int kPostByGapCut160 = -39100;
-inline constexpr int kPostByGapCut180 = -48000;
-inline constexpr int kPostByGapCut200 = -79000; // 200% 取更宽松阈值，实测漏率仅 0.144%
 
 } // 命名空间 intermediate
 

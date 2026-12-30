@@ -1,4 +1,4 @@
-"""导出桌面与 Wasm 共用的小端权重。保留原单网工具使用的 W64 FP32 输出。"""
+"""导出桌面与 Wasm 共用的小端权重（code/ui/web/network.bin）。保留离线 W64 FP32 输出。"""
 import argparse
 import io
 import json
@@ -10,7 +10,14 @@ import zipfile
 import numpy as np
 import torch
 
-from model import CEFF_POINTS, CEFF_THRESHOLDS, infer_shape
+CEFF_THRESHOLDS = (100, 105, 110, 115, 120, 125, 130, 135, 140, 145, 150, 155, 160, 165, 170, 175, 180, 190)
+CEFF_POINTS = (0.015, 0.02, 0.03, 0.05, 0.07, 0.1, 0.15, 0.2, 0.3, 0.5, 0.7, 1, 2, 5, 15, 60, 300, 1500)
+
+
+def infer_shape(params):
+    width = int(params["stem.0.weight"].shape[0])
+    blocks = sum(k.startswith("first.") and k.endswith(".body.0.weight") for k in params)
+    return width, blocks
 
 
 def state(source):

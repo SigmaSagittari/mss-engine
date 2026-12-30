@@ -94,15 +94,6 @@
     <Filter Include="tools\fifty_fifty_catalog">
       <UniqueIdentifier>{FCDF31B5-EF18-553A-98C5-F74CEEF8C2ED}</UniqueIdentifier>
     </Filter>
-    <Filter Include="tools\NN_replay_export">
-      <UniqueIdentifier>{1DE9B919-BA79-4A26-AF03-DBC9739FF34D}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="tools\NN_trainer">
-      <UniqueIdentifier>{4840EEA9-EA11-52AC-B2BB-3BF9284C53E2}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="tools\NN_trainer\train">
-      <UniqueIdentifier>{81D0ED63-8F4E-5C54-AAEC-167D8A3B0EAF}</UniqueIdentifier>
-    </Filter>
     <Filter Include="ui">
       <UniqueIdentifier>{FEF879E7-24C0-4113-811C-A7C39E6731B1}</UniqueIdentifier>
     </Filter>
@@ -475,33 +466,6 @@
     <ClInclude Include="..\code\game\position.h">
       <Filter>game</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\tools\NN_trainer\compatible_layouts.h">
-      <Filter>tools\NN_trainer</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\tools\NN_trainer\composer.h">
-      <Filter>tools\NN_trainer</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\tools\NN_trainer\distiller.h">
-      <Filter>tools\NN_trainer</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\tools\NN_trainer\evaluator.h">
-      <Filter>tools\NN_trainer</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\tools\NN_trainer\game_play.h">
-      <Filter>tools\NN_trainer</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\tools\NN_trainer\infer_reservoir.h">
-      <Filter>tools\NN_trainer</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\tools\NN_trainer\parallel_game_runner.h">
-      <Filter>tools\NN_trainer</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\tools\NN_trainer\policy.h">
-      <Filter>tools\NN_trainer</Filter>
-    </ClInclude>
-    <ClInclude Include="..\code\tools\NN_trainer\sampler.h">
-      <Filter>tools\NN_trainer</Filter>
-    </ClInclude>
     <ClInclude Include="..\code\ui\internal\codec.h">
       <Filter>ui\internal</Filter>
     </ClInclude>
@@ -520,65 +484,14 @@
     <ClInclude Include="..\code\ui\ui.h">
       <Filter>ui</Filter>
     </ClInclude>
+    <None Include="..\code\tools\export_cpp.py">
+      <Filter>tools</Filter>
+    </None>
     <None Include="..\code\tools\fifty_fifty_catalog\generate.cpp">
       <Filter>tools\fifty_fifty_catalog</Filter>
     </None>
     <None Include="..\code\tools\fifty_fifty_catalog\patterns.csv">
       <Filter>tools\fifty_fifty_catalog</Filter>
-    </None>
-    <None Include="..\code\tools\NN_replay_export\replay.cpp">
-      <Filter>tools\NN_replay_export</Filter>
-    </None>
-    <None Include="..\code\tools\NN_trainer\build.sh">
-      <Filter>tools\NN_trainer</Filter>
-    </None>
-    <None Include="..\code\tools\NN_trainer\composer.cpp">
-      <Filter>tools\NN_trainer</Filter>
-    </None>
-    <None Include="..\code\tools\NN_trainer\distill.sh">
-      <Filter>tools\NN_trainer</Filter>
-    </None>
-    <None Include="..\code\tools\NN_trainer\distiller.cpp">
-      <Filter>tools\NN_trainer</Filter>
-    </None>
-    <None Include="..\code\tools\NN_trainer\evaluator.cpp">
-      <Filter>tools\NN_trainer</Filter>
-    </None>
-    <None Include="..\code\tools\NN_trainer\game_play.cpp">
-      <Filter>tools\NN_trainer</Filter>
-    </None>
-    <None Include="..\code\tools\NN_trainer\infer_reservoir.cpp">
-      <Filter>tools\NN_trainer</Filter>
-    </None>
-    <None Include="..\code\tools\NN_trainer\main.cpp">
-      <Filter>tools\NN_trainer</Filter>
-    </None>
-    <None Include="..\code\tools\NN_trainer\parallel_game_runner.cpp">
-      <Filter>tools\NN_trainer</Filter>
-    </None>
-    <None Include="..\code\tools\NN_trainer\README.md">
-      <Filter>tools\NN_trainer</Filter>
-    </None>
-    <None Include="..\code\tools\NN_trainer\sampler.cpp">
-      <Filter>tools\NN_trainer</Filter>
-    </None>
-    <None Include="..\code\tools\NN_trainer\train\distill.py">
-      <Filter>tools\NN_trainer\train</Filter>
-    </None>
-    <None Include="..\code\tools\NN_trainer\train\export_cpp.py">
-      <Filter>tools\NN_trainer\train</Filter>
-    </None>
-    <None Include="..\code\tools\NN_trainer\train\export_onnx.py">
-      <Filter>tools\NN_trainer\train</Filter>
-    </None>
-    <None Include="..\code\tools\NN_trainer\train\model.py">
-      <Filter>tools\NN_trainer\train</Filter>
-    </None>
-    <None Include="..\code\tools\NN_trainer\train\read_shards.py">
-      <Filter>tools\NN_trainer\train</Filter>
-    </None>
-    <None Include="..\code\tools\NN_trainer\train\train.py">
-      <Filter>tools\NN_trainer\train</Filter>
     </None>
     <None Include="..\code\ui\build_wasm.py">
       <Filter>ui</Filter>

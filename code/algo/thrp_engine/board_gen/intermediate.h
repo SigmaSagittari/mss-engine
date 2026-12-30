@@ -18,7 +18,7 @@ struct Intermediate {
     struct Workspace;
     Workspace &getWorkspace();
     template <class State>
-    bool preScreen(State &state, int gateIndex, int *features);
+    bool preScreen(State &state, Ratio target, int gateIndex, int *features);
     template <class State, class Bits>
     int localRepair(const State &state, Bits selected, Bits *chainAreas, int clicks, int goal);
     template <class State, class Bits>

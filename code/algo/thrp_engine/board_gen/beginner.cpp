@@ -57,12 +57,9 @@ bool Beginner::tryBoard(BoardDraw &draw, Ratio target, bool verifyDom, EffBoardR
     const int budget = Scoring().budget(bv, target);
     if (budget < kMinDomBy3BV[bv]) return false;
 
-    // 自定义门槛向下匹配最近校准档做预筛，最终直接签发与精确 DOM 始终按实际 budget 判定。
-    const int gate = target >= Ratio(27, 10) ? 270
-                   : target >= Ratio(5, 2)   ? 250
-                   : target >= Ratio(23, 10) ? 230
-                   : target >= Ratio(2, 1)   ? 200
-                                             : 0;
+    // 200% 起启用线性筛选，230% 起换用高档余量。两档都按实际预算算差距。
+    const bool screen = target >= Ratio(2, 1);
+    const bool high = target >= Ratio(23, 10);
     const Bits digits = kAll.without(mines | zeros);
 
     // 使用离线线性回归权重（eff_board_weights.h）估计最小总击数（单位：千分之一击）。
@@ -102,9 +99,8 @@ bool Beginner::tryBoard(BoardDraw &draw, Ratio target, bool verifyDom, EffBoardR
         cost += w.coverByOne7 * coveredByOnes(isoCount.atLeast7());
         return cost;
     };
-    const int goal = gate ? 100 * bv / gate : budget;
-    const int estGap = gate ? estimateClicksMilli() - 1000 * goal : 0;
-    if (estGap > (gate >= 230 ? kLinear.preCutHigh : kLinear.preCutLow)) return false;
+    const int estGap = screen ? estimateClicksMilli() - 1000 * budget : 0;
+    if (estGap > (high ? kLinear.preCutHigh : kLinear.preCutLow)) return false;
 
     // 实时合并双击链的合法击数上界贪心：
     // 任选双击中心集合 S，总击数合法上界 = |S| + |M∩D(S)| + |I\D(S)| + K(Z∪S)，
@@ -152,8 +148,8 @@ bool Beginner::tryBoard(BoardDraw &draw, Ratio target, bool verifyDom, EffBoardR
     if (clicks > budget) clicks = std::min(clicks, greedyClicks(isolated, mines, digits, bv, budget, true));
     if (clicks > budget) {
         if (!verifyDom) return false;
-        const int verifyCut = gate >= 230 ? kLinear.verifyCutHigh : kLinear.verifyCutLow;
-        if (gate && clicks > goal && estGap + kLinear.verifyGapSlope * (clicks - goal) > verifyCut) return false;
+        const int verifyCut = high ? kLinear.verifyCutHigh : kLinear.verifyCutLow;
+        if (screen && estGap + kLinear.verifyGapSlope * (clicks - budget) > verifyCut) return false;
     }
 
     result.mines.resize(9, 9, 0);

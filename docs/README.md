@@ -21,7 +21,8 @@
 
 ## 工具说明
 
-- [NN_trainer](../code/tools/NN_trainer/README.md) · 策略采样、训练、合成、评估、蒸馏和导出
+- [export_cpp.py](../code/tools/export_cpp.py) · 将训练好的 `.pt` 权重导出为桌面与 Wasm 共用的 `code/ui/web/network.bin`
+- `code/tools/fifty_fifty_catalog/` · 生成内置 50-50 模板目录
 
 ## 研究报告
 

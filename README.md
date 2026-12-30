@@ -54,15 +54,16 @@
 - Screens uniformly random natural boards across Beginner, Intermediate, Expert, and custom dimensions using **approximate pre-screening + legal upper-bound fast-accept + exact DOM verification** (`< 1%` miss rate; every accepted board is strictly guaranteed to meet the target efficiency).
 - On CPU, combines per-difficulty bitmap pre-screening, **`Astras_zini`** tight legal click upper bounds, and unified single/multi-threaded streaming search. For ultra-high Intermediate thresholds, `Astras_zini` and bitmap `Dom` also serve as the high-speed CPU verification backend behind an external CUDA GPU pre-screening pipeline (cascaded device pools + lightweight CNN).
 
-Measured Intermediate (`16×16`, 40 mines) generation throughput on Ryzen 7 9850X3D + RTX 5080 (`< 1%` miss-rate pre-screening with legal upper-bound fast-accept and exact DOM verification for borderline boards):
+Expected Intermediate (`16×16`, 40 mines) generation throughput on Ryzen 7 9850X3D + RTX 5080 (code calibrates 13 gates from `160%` to `220%` in 5% steps; selected gates shown below; `< 1%` miss-rate pre-screening with legal upper-bound fast-accept and exact DOM verification for borderline boards; computed as steady-state natural-board scan throughput × `znt_data.js` target frequency to avoid rare-hit Poisson variance):
 
-| Intermediate Gate | CPU 1T | CPU 8T | GPU Pre-Screen + CPU 8T |
-| --- | ---: | ---: | ---: |
-| `160%` | 5,411 boards/s | 37,627 boards/s | **73,930 boards/s** |
-| `180%` | 1,190 boards/s | 8,031 boards/s | **20,831 boards/s** |
-| `190%` | 348.7 boards/s | 2,594 boards/s | **8,560 boards/s** |
-| `200%` | 65.55 boards/s | 431.5 boards/s | **2,495 boards/s** |
-| `220%` | 0.53 boards/s | 3.88 boards/s | **513.2 boards/s** |
+| Intermediate Gate | CPU 1T | CPU 8T | GPU Pre-Screen + CPU 8T | GPU Equiv. Scan Rate |
+| --- | ---: | ---: | ---: | ---: |
+| `160%` | 5,161 boards/s | 33,780 boards/s | **75,605 boards/s** | 0.77M boards/s |
+| `180%` | 1,112 boards/s | 7,252 boards/s | **20,118 boards/s** | 4.80M boards/s |
+| `190%` | 366.4 boards/s | 2,316 boards/s | **9,717 boards/s** | 20.6M boards/s |
+| `200%` | 100.5 boards/s | 616.5 boards/s | **4,457 boards/s** | 100M boards/s |
+| `210%` | 12.3 boards/s | 72.9 boards/s | **1,678 boards/s** | 1.02B boards/s |
+| `220%` | 0.59 boards/s | 3.47 boards/s | **507.1 boards/s** | 10.5B boards/s |
 
 ### ZNT Distribution & Rare-Tail Statistics
 
@@ -103,7 +104,7 @@ Active source lives under `code/` (`core/` containers, `game/` board state, `alg
 
 - [Documentation Index](docs/README.md)
 - [ThrP Neural Network Model Evolution (`tau v1` → `anchor v2`)](docs/report/thrp-model-evolution.md)
-- [NN_trainer Training & Sampling Toolchain](code/tools/NN_trainer/README.md) (alongside `code/tools/fifty_fifty_catalog/` and `code/tools/NN_replay_export/`)
+- Utilities: [export_cpp.py](code/tools/export_cpp.py) (exports `code/ui/web/network.bin`) and `code/tools/fifty_fifty_catalog/` (50-50 pattern catalog generator)
 
 ---
 

@@ -204,15 +204,6 @@
     <ClInclude Include="..\code\core\datastructure\vector_pool.h" />
     <ClInclude Include="..\code\game\game.h" />
     <ClInclude Include="..\code\game\position.h" />
-    <ClInclude Include="..\code\tools\NN_trainer\compatible_layouts.h" />
-    <ClInclude Include="..\code\tools\NN_trainer\composer.h" />
-    <ClInclude Include="..\code\tools\NN_trainer\distiller.h" />
-    <ClInclude Include="..\code\tools\NN_trainer\evaluator.h" />
-    <ClInclude Include="..\code\tools\NN_trainer\game_play.h" />
-    <ClInclude Include="..\code\tools\NN_trainer\infer_reservoir.h" />
-    <ClInclude Include="..\code\tools\NN_trainer\parallel_game_runner.h" />
-    <ClInclude Include="..\code\tools\NN_trainer\policy.h" />
-    <ClInclude Include="..\code\tools\NN_trainer\sampler.h" />
     <ClInclude Include="..\code\ui\internal\codec.h" />
     <ClInclude Include="..\code\ui\internal\http_server.h" />
     <ClInclude Include="..\code\ui\internal\json.h" />
@@ -221,26 +212,9 @@
     <ClInclude Include="..\code\ui\ui.h" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="..\code\tools\export_cpp.py" />
     <None Include="..\code\tools\fifty_fifty_catalog\generate.cpp" />
     <None Include="..\code\tools\fifty_fifty_catalog\patterns.csv" />
-    <None Include="..\code\tools\NN_replay_export\replay.cpp" />
-    <None Include="..\code\tools\NN_trainer\build.sh" />
-    <None Include="..\code\tools\NN_trainer\composer.cpp" />
-    <None Include="..\code\tools\NN_trainer\distill.sh" />
-    <None Include="..\code\tools\NN_trainer\distiller.cpp" />
-    <None Include="..\code\tools\NN_trainer\evaluator.cpp" />
-    <None Include="..\code\tools\NN_trainer\game_play.cpp" />
-    <None Include="..\code\tools\NN_trainer\infer_reservoir.cpp" />
-    <None Include="..\code\tools\NN_trainer\main.cpp" />
-    <None Include="..\code\tools\NN_trainer\parallel_game_runner.cpp" />
-    <None Include="..\code\tools\NN_trainer\README.md" />
-    <None Include="..\code\tools\NN_trainer\sampler.cpp" />
-    <None Include="..\code\tools\NN_trainer\train\distill.py" />
-    <None Include="..\code\tools\NN_trainer\train\export_cpp.py" />
-    <None Include="..\code\tools\NN_trainer\train\export_onnx.py" />
-    <None Include="..\code\tools\NN_trainer\train\model.py" />
-    <None Include="..\code\tools\NN_trainer\train\read_shards.py" />
-    <None Include="..\code\tools\NN_trainer\train\train.py" />
     <None Include="..\code\ui\build_wasm.py" />
     <None Include="..\code\ui\web\analysis.js" />
     <None Include="..\code\ui\web\api.js" />

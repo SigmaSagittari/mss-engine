@@ -230,20 +230,31 @@ bool Game::chord(probability::ObservedBoard::CellId cell) {
     // 危险：只读取已收集的邻格。双击合法后才写入首次使用的旗位。
     probability::ObservedBoard::CellId cells[8], fresh[8];
     int count = 0, flagged = 0, added = 0;
+    bool mine = false;
     forEachAdjacent(row, col, board.cells.rows(), board.cells.cols(), [&](int y, int x) {
         const probability::ObservedBoard::CellId near = board.id(y, x);
         if (position_.flags.test(near)) {
             ++flagged;
             if (!position_.usedFlags.test(near)) fresh[added++] = near;
-        } else if (!probability::ObservedBoard().isNumber(board.cells[y][x])) cells[count++] = near;
+        } else if (!probability::ObservedBoard().isNumber(board.cells[y][x])) {
+            cells[count++] = near;
+            if (mines_[y][x]) mine = true;
+        }
     });
     if (count == 0 || flagged != probability::ObservedBoard().numberValue(observed)) return false;
-    reveal(cells, count, true);
+    if (mine) {
+        if (recording_)
+            actions_.push_back({revealed_.size, (int)position_.confirmedMines.size, -1, generated_, (unsigned char)added});
+        state_ = State::Lost;
+        ++position_.opens;
+    } else {
+        reveal(cells, count, true);
+        if (recording_) actions_[actions_.size - 1].newFlags = (unsigned char)added;
+    }
     for (int i = 0; i < added; ++i) {
         position_.usedFlags.set(fresh[i]);
         if (recording_) newlyUsed_.push_back(fresh[i]);
     }
-    if (recording_) actions_[actions_.size - 1].newFlags = (unsigned char)added;
     return true;
 }
 
