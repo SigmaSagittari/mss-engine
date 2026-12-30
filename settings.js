@@ -1,6 +1,6 @@
-import {isBeginner} from "./config.js?t=1798579481";
-import {byId, setLocalizedText} from "./view.js?t=1798579481";
-import {applyLanguage} from "./i18n.js?t=1798579481";
+import {isBeginner} from "./config.js?t=1798608256";
+import {byId, setLocalizedText} from "./view.js?t=1798608256";
+import {applyLanguage} from "./i18n.js?t=1798608256";
 
 const environment = byId("environment");
 const settingsDialog = byId("settings-dialog");

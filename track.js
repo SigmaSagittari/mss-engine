@@ -1,6 +1,6 @@
-import {byId, textElement} from "./view.js?t=1798579481";
-import {cellCoordinate} from "./board.js?t=1798579481";
-import {tr} from "./i18n.js?t=1798579481";
+import {byId, textElement} from "./view.js?t=1798608256";
+import {cellCoordinate} from "./board.js?t=1798608256";
+import {tr} from "./i18n.js?t=1798608256";
 
 const types = {
     open:["domOpen","#a6d94c"], chord:["domChord","#5ea6f2"], flag:["domFlag","#d84a48"], unflag:["unflag","#8f9baa"]
