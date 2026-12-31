@@ -1,6 +1,6 @@
-import {byId} from "./view.js?t=1798608256";
-import {tr} from "./i18n.js?t=1798608256";
-import {request} from "./api.js?t=1798608256";
+import {byId} from "./view.js?t=1798739852";
+import {tr} from "./i18n.js?t=1798739852";
+import {request} from "./api.js?t=1798739852";
 
 const modes = {play:"Play",editor:"Editor",analysis:"Analysis",review:"Reviewer"};
 
@@ -30,7 +30,7 @@ function david({rows,cols,mines,cells,flags}) {
 }
 
 function fragment(text) {
-    return text.match(/^(?:https?:\/\/[^#\s]+)?(#(?:[pae][\w-]+|review=[\w.-]+))$/)?.[1];
+    return text.match(/^(?:https?:\/\/[^#\s]+)?(#(?:[pae][\w-]+|review=[pz][\w-]+))$/)?.[1];
 }
 
 async function openms(text, signal) {
@@ -70,7 +70,7 @@ async function openms(text, signal) {
 
 async function parse(text, review, signal) {
     const hash = fragment(text);
-    if (review || hash?.startsWith("#review=") || text.startsWith("MSS1.") || text.startsWith("["))
+    if (review || hash?.startsWith("#review="))
         return {mode:"review",source:hash ?? text};
     if (hash) return {hash};
     const board = await openms(text,signal);

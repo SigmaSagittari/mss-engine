@@ -57,7 +57,7 @@ const messages = {
         date => `Dấu trang đã được cập nhật vào ${date}. Nếu đã lưu trước đó, hãy xóa dấu trang cũ rồi kéo lại liên kết phía trên vào thanh dấu trang.`
     ],
     reviewWeb: ["将上方链接拖到书签栏。打开已结束的标准局回放，暂停播放后点击书签。读取完成后会自动打开复盘。", "Drag to your bookmarks bar. Pause a finished standard replay, click the bookmark and wait for the review to open.", "Kéo vào thanh dấu trang. Tạm dừng bản phát lại chuẩn đã kết thúc, nhấn dấu trang và đợi."],
-    reviewLocal: ["将上方链接拖到书签栏。打开已结束的标准局回放，暂停播放后点击书签。复制录像码后，回到这里按 Ctrl + V。", "Drag to your bookmarks bar. Pause a finished standard replay, click the bookmark, wait for the copy prompt, then paste here.", "Kéo vào thanh dấu trang. Tạm dừng bản phát lại chuẩn đã kết thúc, nhấn dấu trang, đợi sao chép rồi dán tại đây."],
+    reviewLocal: ["将上方链接拖到书签栏。打开已结束的标准局回放，暂停播放后点击书签。复制回放数据后，回到这里按 Ctrl + V。", "Drag to your bookmarks bar. Pause a finished standard replay, click the bookmark, wait for the copy prompt, then paste here.", "Kéo vào thanh dấu trang. Tạm dừng bản phát lại chuẩn đã kết thúc, nhấn dấu trang, đợi sao chép rồi dán tại đây."],
     reviewCopy: ["复制录像码", "Copy replay code", "Sao chép mã"],
     reviewCopied: ["已复制", "Copied", "Đã sao chép"],
     reviewLink: ["复制复盘链接", "Copy review link", "Sao chép liên kết"],
@@ -238,7 +238,7 @@ const messages = {
     thrpMinPercent: ["最低 ThrP（%）", "Minimum ThrP (%)", "ThrP tối thiểu (%)"],
     thrpBeginnerTakeover: ["初级暴力接管", "Beginner brute-force takeover", "Vét cạn cho bàn dễ"],
     thrpCusTakeover: ["CUS 暴力接管", "CUS brute-force takeover", "Vét cạn cho CUS"],
-    thrpCusRule: ["适用于初级以外的盘面。最低 ThrP 设为 0 时，全部合法摆法参与评分，无需根筛前沿表。", "Applies to non-beginner boards. A minimum ThrP of 0 scores all legal layouts without using the root frontier table.", "Áp dụng cho bàn ngoài cấp dễ có. Đặt ThrP tối thiểu bằng 0 để chấm điểm mọi cách bố trí hợp lệ mà không dùng bảng biên ở gốc."],
+    thrpCusRule: ["适用于初级以外的盘面。最低 ThrP 设为 0 时，全部合法摆法参与评分，仍可使用根筛前沿表。", "For non-beginner boards. With minimum ThrP set to 0, all legal layouts count and the root frontier table may still be used.", "Áp dụng cho bàn ngoài cấp dễ. Khi ThrP tối thiểu bằng 0, mọi cách bố trí hợp lệ đều được tính điểm và vẫn có thể dùng bảng biên ở gốc."],
     thrpCandidateLimit: ["根筛候选摆法上限", "Root candidate layout limit", "Giới hạn số cách bố trí khi lọc ở gốc"],
     thrpRootMemoryLimit: ["根筛前沿表内存上限（MiB）", "Root frontier memory limit (MiB)", "Giới hạn bộ nhớ bảng biên khi lọc ở gốc (MiB)"],
     thrpDomLimit: ["搜索节点上限（0 不限）", "Search node limit (0 unlimited)", "Giới hạn số nút tìm kiếm (0 vô hạn)"],
@@ -260,6 +260,7 @@ const messages = {
 
     httpFailed: [status => "请求失败（HTTP " + status + "）。", status => "Request failed (HTTP " + status + ").", status => "Yêu cầu thất bại (HTTP " + status + ")."],
     requestFailed: ["请求失败。", "Request failed.", "Yêu cầu thất bại."],
+    modelUnavailable: ["未加载网络权重，请检查 network.bin 或选择其他策略。", "Network weights unavailable. Check network.bin or select another strategy.", "Chưa tải được trọng số mạng. Hãy kiểm tra network.bin hoặc chọn chiến lược khác."],
     unknownErrorCode: [code => "请求失败（错误码 " + code + "）。", code => "Request failed (error code " + code + ").", code => "Yêu cầu thất bại (mã lỗi " + code + ")."],
     thrpDisconnected: ["ThrP 分析连接已中断。", "The ThrP analysis connection was interrupted.", "Kết nối phân tích ThrP đã bị gián đoạn."],
     outdatedWasm: ["载入的 Wasm 版本过旧，请刷新页面后重新分析。", "The loaded Wasm version is outdated. Reload and try again.", "Phiên bản Wasm đang dùng đã cũ. Hãy tải lại trang rồi thử lại."],

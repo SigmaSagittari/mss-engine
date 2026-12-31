@@ -1,12 +1,12 @@
-import {byId,textElement} from "./view.js?t=1798608256";
-import {request,interrupt} from "./api.js?t=1798608256";
-import {tr} from "./i18n.js?t=1798608256";
-import {isBeginner,thrConfig,winConfig} from "./config.js?t=1798608256";
-import {isProbabilityScore} from "./results.js?t=1798608256";
-import {isEfficiency} from "./settings.js?t=1798608256";
-import {candidates,moveLabel,resetSelection} from "./candidates.js?t=1798608256";
-import {bookmark,parseReplay} from "./replay_import.js?t=1798608256";
-import {follow} from "./track.js?t=1798608256";
+import {byId,textElement,updateText} from "./view.js?t=1798739852";
+import {request,submit} from "./api.js?t=1798739852";
+import {tr} from "./i18n.js?t=1798739852";
+import {isBeginner,thrConfig,winConfig} from "./config.js?t=1798739852";
+import {isProbabilityScore} from "./results.js?t=1798739852";
+import {isEfficiency} from "./settings.js?t=1798739852";
+import {candidates,moveLabel,resetSelection} from "./candidates.js?t=1798739852";
+import {bookmark,parseReplay} from "./replay_import.js?t=1798739852";
+import {follow} from "./track.js?t=1798739852";
 
 const get = name => byId("review-"+name);
 const colors = {Great:"#5c8bb0",Best:"#81b64c",Good:"#96af8b",Inaccurate:"#f7c631",
@@ -16,7 +16,8 @@ const title = grade => ["Opening","Unknown","Pending"].includes(grade) ? tr("rev
 export function initReviewer(host) {
     bookmark();
     let epoch = 0, view = 0, index = 0, target = 0, frame, game, fragment, timer;
-    let ratings = [], counts = {}, dirty, running, paused;
+    let ratings = [], counts = {}, dirty, running, scoring, paused, redraw;
+    let lastDraw = -100, shownEnd;
     const safe = item => item?.hasSafe && item.playedSafe;
     const first = i => ratings[i]?.start ?? i;
     const after = i => ratings[first(i)]?.end ?? i+1;
@@ -31,26 +32,33 @@ export function initReviewer(host) {
     }
     function leave() {
         paused = true;
-        if (running === epoch) interrupt();
+        clearTimeout(redraw);
+        redraw = null;
+        scoring?.cancel();
         ++view;
         target = index;
         stop();
         get("error").hidden = true;
     }
     function legend() {
-        const items = [];
+        const list = get("legend");
+        let index = 0;
         for (const [grade,color] of Object.entries(colors)) {
-            if (!counts[grade] && ["Opening","Unknown","Pending"].includes(grade)) continue;
-            const item = textElement("span",title(grade)+" "+(counts[grade] || 0));
-            item.style.setProperty("--grade",color);
-            if (grade === "Blunder" && !(isEfficiency() && isBeginner(game))) {
-                const help = textElement("button","?","help-icon");
-                help.title = tr("reviewCaution");
-                item.append(help);
+            let item = list.children[index++];
+            if (!item) {
+                item = document.createElement("span");
+                item.style.setProperty("--grade",color);
+                item.append(document.createElement("bdi"));
+                if (grade === "Blunder") item.append(textElement("button","?","help-icon"));
+                list.append(item);
             }
-            items.push(item);
+            item.hidden = !counts[grade] && ["Opening","Unknown","Pending"].includes(grade);
+            updateText(item.firstChild,title(grade)+" "+(counts[grade] || 0));
+            if (grade === "Blunder") {
+                item.lastChild.hidden = isEfficiency() && isBeginner(game);
+                item.lastChild.title = tr("reviewCaution");
+            }
         }
-        get("legend").replaceChildren(...items);
     }
     function gradeBar(i,grade) {
         const bar = track.children[i];
@@ -61,11 +69,12 @@ export function initReviewer(host) {
     function draw() {
         if (!frame) return;
         const item = ratings[index];
+        shownEnd = item?.end;
         const grade = item?.grade ?? "Pending";
         const label = get("title");
-        label.textContent = index === game.length ? tr("gameOver") : title(grade);
+        updateText(label,index === game.length ? tr("gameOver") : title(grade));
         label.style.setProperty("--grade",colors[grade]);
-        get("action").textContent = frame.move ? moveLabel(frame.move,frame) : "";
+        let action = frame.move ? moveLabel(frame.move,frame) : "";
         const lines = [];
         if (item) {
             if (item.outOfRange) lines.push(tr("thrpOutOfRange"));
@@ -78,15 +87,17 @@ export function initReviewer(host) {
             if (island?.kind === "Inside") lines.push("ZiNi · "+tr("reviewIsland",island.before,island.spent,island.after));
             if (island?.kind === "Skipped") lines.push("ZiNi · Skipped "+island.before);
         }
-        get("message").textContent = lines.join(" · ");
-        get("position").textContent = (isEfficiency() ? index : Math.min(index+1,game.length))+" / "+game.length+" · CLS "+frame.clicks;
+        updateText(get("message"),lines.join(" · "));
+        let position = (isEfficiency() ? index : Math.min(index+1,game.length))+" / "+game.length+" · CLS "+frame.clicks;
         if (safe(item)) {
             const end = after(index);
             if (end > index + 1) {
-                get("action").textContent = tr("safeRun")+" × "+(end-index);
-                get("position").textContent = (index+1)+"–"+end+" / "+game.length+" · CLS "+frame.clicks+"–"+(ratings[end-1].endClicks ?? "…");
+                action = tr("safeRun")+" × "+(end-index);
+                position = (index+1)+"–"+end+" / "+game.length+" · CLS "+frame.clicks+"–"+(ratings[end-1].endClicks ?? "…");
             }
         }
+        updateText(get("action"),action);
+        updateText(get("position"),position);
         get("prev").disabled = !index;
         get("next").disabled = index === game.length;
         candidates(frame,item && {moves:item.candidates,engine:item.engine,scoring:item.scoring,recommended:[0]},item?.hasSafe != null);
@@ -108,14 +119,22 @@ export function initReviewer(host) {
         host.render();
         follow(track,index);
     }
+    // 快速连续评完多手时只重绘一次当前帧和计数，最后一手立即显示。
+    function refresh() {
+        redraw = null;
+        if (paused || host.mode !== "review") return;
+        lastDraw = performance.now();
+        if (ratings[index]?.end !== shownEnd) draw();
+        else legend();
+    }
     async function score(id) {
         const efficiency = isEfficiency();
         const input = {mode:efficiency ? "Efficiency" : "WinRate",config:efficiency ? thrConfig(game) : winConfig()};
         while (!paused && host.mode === "review" && id === epoch && counts.Pending > 0) {
             const i = efficiency ? counts.Pending - 1 : game.length - counts.Pending;
-            const item = await request("reviewer/next",input);
-            if (id !== epoch || item.done) return;
-            if (item.cancelled) continue;
+            scoring = submit("reviewer/next",input);
+            const item = await scoring.result;
+            if (id !== epoch || item.done || item.cancelled) return;
             ratings[i] = item;
             counts.Pending--;
             const merged = safe(item) && safe(ratings[i-1]);
@@ -124,20 +143,21 @@ export function initReviewer(host) {
             if (merged) track.children[i].hidden = true;
             else counts[item.grade] = (counts[item.grade] ?? 0)+1;
             gradeBar(i,item.grade);
-            const end = safe(item) ? i+1 : i;
-            if (host.mode !== "review") return;
+            if (host.mode !== "review" || paused) return;
             if (merged && index === i) await go(first(i));
-            else if (first(i) === index || first(end-1) === index) draw();
-            else legend();
+            if (!counts.Pending) {
+                clearTimeout(redraw);
+                refresh();
+            } else if (!redraw) redraw = setTimeout(refresh,Math.max(0,lastDraw+100-performance.now()));
         }
     }
     function resume() {
         paused = false;
-        if (running === epoch) return;
-        const id = running = epoch;
-        score(id).catch(error=>{ if (id===epoch) host.fail(error); }).finally(()=>{
-            if (running === id) running = null;
-        });
+        const id = epoch;
+        const previous = running;
+        running = Promise.resolve(previous).then(() => {
+            if (id === epoch && !paused) return score(id);
+        }).catch(error=>{ if (id===epoch) host.fail(error); });
     }
     async function load(input, current = 0, commit) {
         const previous = epoch;

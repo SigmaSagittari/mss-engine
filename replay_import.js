@@ -1,29 +1,5 @@
-import {byId} from "./view.js?t=1798608256";
-async function encode(record) {
-    const bytes = new Blob([JSON.stringify(record)]).stream().pipeThrough(new CompressionStream("deflate"));
-    const data = new Uint8Array(await new Response(bytes).arrayBuffer());
-    let binary = "";
-    for (const byte of data) binary += String.fromCharCode(byte);
-    return "MSS1." + btoa(binary).replaceAll("+","-").replaceAll("/","_").replace(/=+$/, "");
-}
-async function decode(encoded) {
-    if (encoded.length > 12000000) throw new Error("Replay too large");
-    const bytes = Uint8Array.from(atob(encoded.replaceAll("-", "+").replaceAll("_", "/")), c => c.charCodeAt(0));
-    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"));
-    const reader = stream.getReader(), chunks = [];
-    let length = 0;
-    for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        length += value.length;
-        if (length > 24000000) {
-            await reader.cancel();
-            throw new Error("Replay too large");
-        }
-        chunks.push(value);
-    }
-    return JSON.parse(await new Blob(chunks).text());
-}
+import {byId} from "./view.js?t=1798739852";
+
 async function capture() {
     const fail = reason => { throw new Error(reason); };
     const here = location.href;
@@ -87,24 +63,28 @@ async function capture() {
             if (!Number.isInteger(x) || !Number.isInteger(y) || x<0 || x>=cols || y<0 || y>=rows) fail("Invalid replay coordinates.");
             return y*cols+x;
         };
-        const events = [], field = Array(nodes.length).fill("0");
+        const actions = [], flags = new Set(), field = Array(nodes.length).fill("0");
         let won = true, last = 0;
         for (const {x,y,time,type,touchCells:t} of clicks) {
             if (!Number.isSafeInteger(time) || time<last || !Array.isArray(t) || t.length%5 ||
                 ![0,1,2,3].includes(type)) fail("Invalid replay click.");
             last = time;
-            const opened = [];
+            const cell = index(x,y);
+            if (t.length) {
+                const kind = type===1 ? (flags.has(cell) ? "unflag" : "flag") : type===3 ? "chord" : type===0 ? "open" : "";
+                if (!kind) fail("Unknown replay action.");
+                actions.push({kind,cell});
+                if (kind === "flag") flags.add(cell);
+                if (kind === "unflag") flags.delete(cell);
+            }
             for (let i=0;i<t.length;i+=5) {
-                const cell = index(t[i],t[i+1]), value = t[i+2], open = t[i+3], flag = t[i+4];
+                const touched = index(t[i],t[i+1]), value = t[i+2], open = t[i+3], flag = t[i+4];
                 if (!Number.isInteger(value) || value<0 || value===9 || value>12 ||
                     (open!==0 && open!==1) || (flag!==0 && flag!==1) || (open && flag)) fail("Invalid replay cell.");
-                if (value===10 || value===11) field[cell]="1";
+                if (value===10 || value===11) field[touched]="1";
                 if (value===11) won=false;
-                if (open && value<=8) opened.push(cell);
+                if (open) flags.delete(touched);
             }
-            const action = !t.length ? 4 : type===1 ? 2 : type===3 ? 3 : type===0 ? 1 : 0;
-            if (!action) fail("Unknown replay action.");
-            events.push([action,index(x,y),opened]);
         }
         await waitFor(()=>{
             if (!doc.querySelector("#top_area_face")?.className.includes(won?"face-win":"face-lose")) return false;
@@ -119,12 +99,13 @@ async function capture() {
             return !mismatch;
         });
         if (location.href!==here || !board.isConnected) fail("Replay changed.");
-        return [1,cols,rows,field.join(""),won,"WoM #"+id,events];
+        return {rows,cols,mines:field.filter(v=>v==="1").length,source:{layout:field.join("")},actions,cursor:actions.length};
     } finally {
         observer?.disconnect();
         frame.remove();
     }
 }
+
 async function sendReplay(destination) {
     let tab;
     const pending = () => {
@@ -137,9 +118,12 @@ async function sendReplay(destination) {
             if (!tab) throw new Error("Allow pop-ups to open MSS Reviewer in a new tab.");
             tab.opener = null;
         }
-        const code = await encode(await capture());
+        const code = JSON.stringify(await capture());
         if (tab) {
-            if (pending()) tab.location.replace(destination + "#review=" + code);
+            const stream = new Blob([code]).stream().pipeThrough(new CompressionStream("deflate"));
+            const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+            const packed = btoa(String.fromCharCode(...bytes)).replaceAll("+","-").replaceAll("/","_").replace(/=+$/,"");
+            if (pending()) tab.location.replace(destination + "#review=z" + packed);
             return;
         }
         try {
@@ -149,7 +133,7 @@ async function sendReplay(destination) {
             return;
         }
         alert(navigator.language.startsWith("zh")
-            ? "录像码已复制，回到 MSS 复盘页面按 Ctrl+V 粘贴。"
+            ? "回放数据已复制，回到 MSS 复盘页面按 Ctrl+V 粘贴。"
             : "Replay copied. Paste it in MSS Reviewer (Ctrl+V).");
     } catch (error) {
         if (pending()) tab.close();
@@ -160,37 +144,37 @@ async function sendReplay(destination) {
 export function bookmark() {
     const link = byId("review-bookmark");
     const base = location.protocol === "file:" ? "" : location.href.split("#")[0];
-    const script = "(async()=>{" + encode.toString() + ";" + capture.toString() + ";await (" + sendReplay.toString() + ")(" +
+    const script = "(async()=>{" + capture.toString() + ";await (" + sendReplay.toString() + ")(" +
         JSON.stringify(base) + ")})()";
     link.href = "javascript:" + encodeURIComponent(script.replace(/\n\s*/g," "));
     link.onclick = event => event.preventDefault();
     byId("review-hint").dataset.i18n = base ? "reviewWeb" : "reviewLocal";
 }
 
-function legacy(record) {
-    const [version,cols,rows,layout,,,events] = record;
-    if (version !== 1) throw new Error("version");
-    const flags = new Set(), actions = [];
-    for (const [type,cell,opened] of events) {
-        const kind = ["playUntilNoSafe","open",flags.has(cell) ? "unflag" : "flag","chord","idle"][type];
-        if (!kind) throw new Error("action");
-        actions.push({kind,cell});
-        if (kind === "flag") flags.add(cell);
-        if (kind === "unflag") flags.delete(cell);
-        for (const id of opened) flags.delete(id);
-    }
-    return {rows,cols,mines:layout.split("1").length-1,source:{layout},actions,legacy:true};
-}
-
 export async function parseReplay(input) {
     const text = (typeof input === "string" ? input : await input.text()).trim();
-    if (text.startsWith("{") || text.startsWith("[")) {
-        const data = JSON.parse(text);
-        return Array.isArray(data) ? legacy(data) : data;
-    }
+    if (text.startsWith("{")) return JSON.parse(text);
     const code = text.split("#review=").pop();
-    if (code.startsWith("MSS1.")) return legacy(await decode(code.slice(5)));
+    if (/^z[\w-]+$/.test(code)) {
+        if (code.length > 12000000) throw new Error("Replay too large");
+        const binary = atob(code.slice(1).replaceAll("-","+").replaceAll("_","/"));
+        const bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
+        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"));
+        const reader = stream.getReader(), chunks = [];
+        let length = 0;
+        for (;;) {
+            const {done, value} = await reader.read();
+            if (done) break;
+            length += value.length;
+            if (length > 24000000) {
+                await reader.cancel();
+                throw new Error("Replay too large");
+            }
+            chunks.push(value);
+        }
+        return JSON.parse(await new Blob(chunks).text());
+    }
     const fragment = code.includes("#p") ? code.slice(code.indexOf("#p")) : "#"+code;
-    if (!fragment.startsWith("#p")) throw new Error("fragment");
+    if (!/^#p[\w-]+$/.test(fragment)) throw new Error("fragment");
     return {fragment};
 }

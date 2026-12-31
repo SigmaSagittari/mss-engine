@@ -1,7 +1,7 @@
-import {isEfficiency} from "./settings.js?t=1798608256";
-import {byId} from "./view.js?t=1798608256";
-import {neighbors} from "./board.js?t=1798608256";
-import {request} from "./api.js?t=1798608256";
+import {isEfficiency} from "./settings.js?t=1798739852";
+import {byId} from "./view.js?t=1798739852";
+import {neighbors} from "./board.js?t=1798739852";
+import {submit} from "./api.js?t=1798739852";
 
 const show = byId("show-dom");
 const rows = byId("editor-rows");
@@ -23,11 +23,17 @@ function preview(board, result) {
 }
 
 export function initEditor(render, fail) {
-    let board, version = 0;
-    async function inspect(next = board, enabled = show.checked, commit) {
-        const id = ++version;
-        const result = await request("editor/inspect", {board:next, showDom:isEfficiency() && enabled});
-        if (id !== version) return;
+    let board, draft, task;
+    async function inspect(next = draft ?? board, enabled = show.checked, commit) {
+        draft = next;
+        const current = task = submit("editor/inspect", {board:next, showDom:isEfficiency() && enabled});
+        let result;
+        try {
+            result = await current.result;
+        } finally {
+            if (task === current) draft = null;
+        }
+        if (task !== current || result.cancelled) return;
         if (commit) commit();
         board = next;
         rows.value = board.rows;
@@ -52,14 +58,14 @@ export function initEditor(render, fail) {
     show.onchange = () => inspect().catch(fail);
     function toggle(cell, right) {
         if (right) return;
-        const bit = board.layout[cell] === "0" ? "1" : "0";
-        board = {...board, layout: board.layout.slice(0, cell) + bit + board.layout.slice(cell + 1),
-            mines: board.mines + (bit === "1" ? 1 : -1)};
-        inspect().catch(fail);
+        const source = draft ?? board;
+        const bit = source.layout[cell] === "0" ? "1" : "0";
+        const next = {...source, layout:source.layout.slice(0, cell) + bit + source.layout.slice(cell + 1),
+            mines:source.mines + (bit === "1" ? 1 : -1)};
+        inspect(next).catch(fail);
     }
     byId("clear-board").onclick = () => {
-        board = {rows:board.rows, cols:board.cols, mines:0, layout:"0".repeat(board.rows * board.cols)};
-        inspect().catch(fail);
+        inspect({rows:board.rows, cols:board.cols, mines:0, layout:"0".repeat(board.rows * board.cols)}).catch(fail);
     };
-    return {load, toggle, inspect};
+    return {load, toggle, inspect, leave() { task?.cancel(); }};
 }

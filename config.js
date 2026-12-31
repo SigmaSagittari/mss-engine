@@ -1,4 +1,4 @@
-import {byId} from "./view.js?t=1798608256";
+import {byId} from "./view.js?t=1798739852";
 const value = id => byId(id).valueAsNumber;
 
 export function riskSettings() {
