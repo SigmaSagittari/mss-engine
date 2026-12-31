@@ -88,7 +88,7 @@ Position::CheckedResult Position::analyzeChecked(const probability::ObservedBoar
     Workspace &workspace = getWorkspace();
     vector<probability::ShapeSolver::DistributionId> &distributionIds = workspace.distributionIds;
     probability::ShapeSolver::DistributionPool &distributions = probabilityPool.distributions;
-    analyzeDistributions(result, distributions, distributionIds);
+    if (!analyzeDistributions(result, distributions, distributionIds)) return checked;
     checked.totalWays = probability::Probability().countWays(distributionIds, result.board.totalMines - result.basic.mineSum, probabilityPool);
 
     // 分布全都非空却凑不出指定的总雷数时，才报总雷数冲突。
@@ -124,6 +124,7 @@ void Position::update(State &result, const vector<probability::ObservedBoard::De
 
 Position::ProbabilityResult Position::confirmMines(State &result, Pool &pool) {
     const ProbabilityResult probability = analyzeProbability(result, pool);
+    if (Cancellation::Check().cancelled()) return {};
     using Cell = probability::ObservedBoard::CellState;
     Workspace &workspace = getWorkspace();
     vector<probability::ObservedBoard::Delta::Change> &changes = workspace.confirmations;
@@ -196,7 +197,7 @@ void Position::applyDelta(State &result, const Delta &delta, const DeltaPool &de
     }
 }
 
-void Position::analyzeDistributions(const State &result, probability::ShapeSolver::DistributionPool &pool, vector<probability::ShapeSolver::DistributionId> &distributionIds) {
+bool Position::analyzeDistributions(const State &result, probability::ShapeSolver::DistributionPool &pool, vector<probability::ShapeSolver::DistributionId> &distributionIds) {
     const probability::Structure::Result &structure = result.structure;
     const probability::Structure::Pool::Instances &instances = pool.shapes.instances;
     const probability::Basic::Result &basic = result.basic;
@@ -204,16 +205,22 @@ void Position::analyzeDistributions(const State &result, probability::ShapeSolve
     for (int i = 0; i < (int)structure.instanceIds.size; ++i) {
         const probability::Structure::Instance &instance = instances.list[structure.instanceIds[i]];
         distributionIds[i] = probability::ShapeSolver().analyze(instance, pool);
+        if (distributionIds[i] < 0) return false;
     }
     if (basic.unknownSum != 0)
         distributionIds[structure.instanceIds.size] = probability::ShapeSolver().analyzeFreeCells(basic.unknownSum, pool);
+    return true;
 }
 
 Position::ProbabilityResult Position::analyzeProbability(State &result, Pool &pool) {
     if (result.probabilityVersion == 0 || result.probabilityVersion != pool.probabilityVersion) {
+        // 清池时旧切片已经失效。先废弃旧版本，成功后才让局面引用新版本。
+        ++pool.probabilityVersion;
         pool.probabilities.clear();
-        pool.cachedProbability = analyzeProbability(result, pool, pool.probabilities);
-        result.probabilityVersion = ++pool.probabilityVersion;
+        const ProbabilityResult next = analyzeProbability(result, pool, pool.probabilities);
+        if (Cancellation::Check().cancelled()) return {};
+        pool.cachedProbability = next;
+        result.probabilityVersion = pool.probabilityVersion;
     }
     return pool.cachedProbability;
 }
@@ -222,7 +229,7 @@ Position::ProbabilityResult Position::analyzeProbability(State &result, Pool &po
     updateStructure(result, pool);
     Workspace &workspace = getWorkspace();
     vector<probability::ShapeSolver::DistributionId> &distributionIds = workspace.distributionIds;
-    analyzeDistributions(result, probabilities.distributions, distributionIds);
+    if (!analyzeDistributions(result, probabilities.distributions, distributionIds)) return {};
     const probability::Probability::Result probability = probability::Probability().analyze(distributionIds, result.board.totalMines - result.basic.mineSum, probabilities);
     const probability::Probability::BoxResult boxes = probability::Probability().projectBoxes(probability, distributionIds, result.structure, probabilities);
     probabilities.blockProbabilities.pop_back(probability.probabilities);
@@ -233,7 +240,7 @@ Position::ProbabilityResult Position::analyzeProbability(State &result, Pool &po
 long double Position::countWaysUncached(const State &result, Pool &pool) {
     Workspace &workspace = getWorkspace();
     vector<probability::ShapeSolver::DistributionId> &distributionIds = workspace.distributionIds;
-    analyzeDistributions(result, pool.distributions, distributionIds);
+    if (!analyzeDistributions(result, pool.distributions, distributionIds)) return 0;
     return probability::Probability().countWays(distributionIds, result.board.totalMines - result.basic.mineSum, pool.probabilities);
 }
 

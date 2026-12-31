@@ -29,6 +29,7 @@ bool BruteForce::solve(Position::State &position, Position::Pool &positions, con
     result = Result();
     vector<Result::Move> &moves = result.moves;
     const long double ways = Position().countWays(position, positions);
+    if (Cancellation::Check().cancelled()) return false;
     if (!config.accepts(ways)) return false;
 
     const int count = (int)(ways + 0.5L);
@@ -45,6 +46,7 @@ bool BruteForce::solve(Position::State &position, Position::Pool &positions, con
     // 独立调用时，概率必雷可能还没有写回 Basic。-2 表示布局回调省略的固定雷。
     std::fill_n(candidateAt.data, candidateAt.size, -1);
     const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
+    if (Cancellation::Check().cancelled()) return false;
     int minesPerLayout = board.totalMines - basic.mineSum;
     Position().mineCells(position, probability, positions.probabilities, [&](int cell) {
         candidateAt[cell] = -2;

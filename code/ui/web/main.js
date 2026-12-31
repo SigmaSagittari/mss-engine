@@ -1,4 +1,4 @@
-import {request,interrupt} from "./api.js";
+import {request,submit} from "./api.js";
 import {byId, textElement, updateText} from "./view.js";
 import {tr, formatCount} from "./i18n.js";
 import {displayBoard} from "./board.js";
@@ -14,6 +14,7 @@ import {initTrack} from "./track.js";
 const probability = byId("probability-display");
 const track = initTrack(seek);
 const message = byId("board-message");
+let probabilityTask, resultTask, seekTask;
 let mode = "play", play, edited, epoch = 0;
 let startTime = 0, elapsed = 0;
 let actions = Promise.resolve();
@@ -92,7 +93,7 @@ function render() {
     byId("editor-controls").hidden = !editing;
     document.querySelector(".board-scroll").hidden = !state;
     byId("play-stats").hidden = !playing;
-    byId("board-count-row").hidden = !playing || play.finished || !probability.checked || !play.probability;
+    byId("board-count-row").hidden = playing ? play.finished || !probability.checked : !analyzing;
     byId("board-meta").textContent = "";
     byId("mine-counter").textContent = "";
     const items = [];
@@ -101,7 +102,7 @@ function render() {
         byId("mine-counter").textContent = tr("boardDimensions", play.cols, play.rows, play.mines - play.playerFlags.size);
         updateText(byId("play-clicks"), String(play.clicks));
         track(play);
-        if (play.probability) byId("board-count").textContent = formatCount(play.probability.totalWays);
+        if (probability.checked) updateText(byId("board-count"),play.probability ? formatCount(play.probability.totalWays) : "…");
         const seconds = clock();
         if (play.finished) {
             const ratio = n => play.clicks ? (100 * n / play.clicks).toFixed(2) + "%" : "—";
@@ -120,8 +121,7 @@ function render() {
         byId("board-status").textContent = tr(reviewing ? "reviewer" : "analysisDraft");
         byId("board-meta").textContent = tr("boardDimensions",state.cols,state.rows,state.mines);
         if (analyzing) {
-            byId("board-count-row").hidden = false;
-            byId("board-count").textContent = formatCount(state.probability.totalWays);
+            updateText(byId("board-count"),state.probability ? formatCount(state.probability.totalWays) : "…");
             if (!isEfficiency()) items.push(["CLS",state.opens + state.flags.length]);
         } else items.push(["CLS",state.clicks]);
     }
@@ -137,10 +137,11 @@ function render() {
 async function refreshProbability() {
     if (mode !== "play" || !probability.checked || play.finished) return;
     const id = epoch, current = play;
-    const result = await request("play/probability").catch(error => {
+    const currentTask = probabilityTask = submit("play/probability");
+    const result = await currentTask.result.catch(error => {
         if (epoch === id && play === current) fail(error);
     });
-    if (result && epoch === id && play === current && probability.checked) {
+    if (currentTask === probabilityTask && result && !result.cancelled && epoch === id && play === current && probability.checked) {
         play.probability = result;
         render();
     }
@@ -158,14 +159,15 @@ function publish(data, fresh) {
     }
     if (!finished && data.clicks && !startTime) startTime = performance.now();
     const cells = data.layout ? Array.from(data.board.cells, (digit, i) => data.layout[i] === "1" ? "*" : digit) : data.board.cells;
-    const previous = fresh ? null : play?.probability;
+    const previous = !fresh && play?.cells === cells ? play.probability : null;
     play = {...data, ...data.board, cells, playerFlags: new Set(data.board.flags),
         lost: data.state === "Lost", won: data.state === "Won", finished, lostCell:data.exploded,
         effOpening: new Set(data.opening), firstMove: !data.cursor};
     if (!data.probability && probability.checked) play.probability = previous;
     render();
     if (finished) {
-        request("play/result").then(({zini,cancelled}) => {
+        resultTask = submit("play/result");
+        resultTask.result.then(({zini,cancelled}) => {
             if (!cancelled && id === epoch) {
                 play.zini = zini;
                 render();
@@ -178,7 +180,9 @@ async function start(path, body) {
     publish(await request(path, {...body, probability:probability.checked}), true);
 }
 function operate(path, body) {
-    return request(path, {...body, probability:probability.checked}).then(data => publish(data, false));
+    return request(path, {...body, probability:probability.checked}).then(data => {
+        if (!data.cancelled) publish(data, false);
+    });
 }
 function activate(cell, flag) {
     sequence(() => {
@@ -191,16 +195,29 @@ function activate(cell, flag) {
 }
 
 function seek(index, delta = 0) {
-    sequence(() => {
-        const next = delta ? play.cursor + delta : index;
-        if (mode === "play" && next >= 0 && next <= play.length) return operate("play/seek", {cursor: next});
+    if (delta) {
+        sequence(async () => {
+            const next = play.cursor + delta;
+            if (mode === "play" && next >= 0 && next <= play.length) await operate("play/seek", {cursor:next});
+        });
+        return;
+    }
+    const current = seekTask = submit("play/seek", {cursor:index,probability:probability.checked});
+    sequence(async () => {
+        const data = await current.result;
+        if (current === seekTask && !data.cancelled && mode === "play") publish(data,false);
     });
 }
 
 byId("play-until-no-safe").onclick = () => sequence(() => operate("play/action", {kind:"playUntilNoSafe"}));
 
 function enter(next) {
-    interrupt();
+    if (mode === "play" && next !== mode) {
+        probabilityTask?.cancel();
+        resultTask?.cancel();
+        seekTask?.cancel();
+    }
+    if (mode === "editor") editor.leave();
     ++epoch;
     notify("");
     analysis.leave();
@@ -216,11 +233,13 @@ async function change(next) {
         return importState({mode:next,source:{rows:9,cols:9,mines:10,cells:"?".repeat(81),flags:[],opens:0}});
     enter(next);
     if (next === "review") return review.enter();
+    if (next === "analysis") analysis.refresh().catch(fail);
     render();
     if (next === "play") {
-        if (!play.finished) await refreshProbability();
+        if (!play.finished) refreshProbability().catch(fail);
         else if (play.zini == null) {
-            const result = await request("play/result");
+            resultTask = submit("play/result");
+            const result = await resultTask.result;
             if (result.cancelled) return;
             play.zini = result.zini;
             render();
@@ -248,7 +267,6 @@ async function send(target) {
 for (const radio of document.querySelectorAll('[name="workspace"]')) {
     const target = radio.id.split("-")[0];
     radio.onchange = () => {
-        interrupt();
         sequence(() => change(target));
     };
     const button = byId("send-"+target);
@@ -309,11 +327,14 @@ async function init() {
             analysis.settings(changed);
             if (edited && changed === "environment") await editor.inspect();
             if (mode === "review" && reset) return review.enter();
-            if (changed === "environment" || changed === "probability-display") await refreshProbability();
+            if (changed === "probability-display" && !probability.checked) probabilityTask?.cancel();
+            else if (changed === "environment" || changed === "probability-display") refreshProbability().catch(fail);
         });
     });
     await start("play/new", {rows:16, cols:30, mines:99});
-    window.onhashchange = () => sequence(restore);
+    window.onhashchange = () => {
+        sequence(restore);
+    };
     setInterval(() => { if (mode === "play" && startTime) clock(); }, 100);
     await restore();
 }

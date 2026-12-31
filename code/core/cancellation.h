@@ -8,19 +8,6 @@ namespace mss {
 
 // 同步调用期间借用回调。并行搜索共享停止位，所有线程在调用返回前汇合。
 struct Cancellation {
-  private:
-    struct Workspace {
-        Cancellation *active;
-    };
-
-    struct Context {
-        MSS_NOINLINE Workspace &getWorkspace() const {
-            static thread_local Workspace workspace{};
-            return workspace;
-        }
-    };
-
-  public:
     struct Check {
         Check() {
             Workspace &workspace = Context().getWorkspace();
@@ -38,6 +25,24 @@ struct Cancellation {
 
       private:
         Cancellation *task;
+    };
+
+    // 仅用于必须一次完成的写入。离开作用域时恢复外层任务及其停止状态。
+    struct Pause {
+        Pause() {
+            Workspace &workspace = Context().getWorkspace();
+            saved = workspace.active;
+            workspace.active = nullptr;
+        }
+        ~Pause() {
+            Workspace &workspace = Context().getWorkspace();
+            workspace.active = saved;
+        }
+        Pause(const Pause &) = delete;
+        Pause &operator=(const Pause &) = delete;
+
+      private:
+        Cancellation *saved;
     };
 
     template <class KeepRunning>
@@ -62,6 +67,17 @@ struct Cancellation {
     }
 
   private:
+    struct Workspace {
+        Cancellation *active;
+    };
+
+    struct Context {
+        MSS_NOINLINE Workspace &getWorkspace() const {
+            static thread_local Workspace workspace{};
+            return workspace;
+        }
+    };
+
     std::function<bool()> callback;
     std::atomic<bool> stopped;
     Cancellation *previous;

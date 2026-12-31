@@ -44,7 +44,7 @@ struct ShapeSolverDfs {
     // 汇总合法赋值，权重和 Box 条件期望追加到 values，返回切片。
     ShapeSolverType::Distribution analyze(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes, ShapeSolverType::Boxes boxes, vectorPool<long double> &values);
     // adjacentBoxCells[b] 是第 b 个 Box 中与点击格相邻的格数；xBox 是点击格所在 Box 或 -1。
-    // 结果完整覆写，values 由结果自己持有。
+    // 未取消时完整覆写结果，values 由结果自己持有。
     void observe(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes, ShapeSolverType::Boxes boxes, const vector<int> &adjacentBoxCells, Structure::BoxId xBox, ShapeSolverType::Observed &result);
     // 枚举全部合法赋值；回调借用当前线程的枚举缓冲，回调内再次调用本后端会覆盖该缓冲。
     void forEachAssignment(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes, ShapeSolverType::Boxes boxes, const std::function<void(const vector<char> &assignment, long double ways)> &callback);
@@ -55,7 +55,7 @@ struct ShapeSolverDfs {
     struct Workspace;
     Workspace &getWorkspace();
     // 枚举循环只在 .cpp 内定义，回调借用 workspace.assignment。
-    template <bool interruptible, typename Callback> void enumerateAssignments(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes, ShapeSolverType::Boxes boxes, Callback &&callback);
+    template <typename Callback> void enumerateAssignments(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes, ShapeSolverType::Boxes boxes, Callback &&callback);
 };
 
 } // 命名空间 mss::probability

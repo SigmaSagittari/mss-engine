@@ -532,6 +532,7 @@ bool EndgameFilter::build(Cancellation *task, Position::State &position, Positio
     // 排序前先合并全局雷数推导出的确定格。只在根筛摆法上限的整数范围内使用概率端点。
     if (position.basic.marks.rows()) {
         const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
+        if (Cancellation::Check().cancelled()) return false;
         if (probability.totalWays > 0 && probability.totalWays <= std::numeric_limits<int>::max()) {
             Position().safeCells(position, probability, positions.probabilities, [&](int c) { state[c] = (int)Cell::ForcedSafe; });
             Position().mineCells(position, probability, positions.probabilities, [&](int c) { state[c] = (int)Cell::ForcedMine; });

@@ -82,26 +82,30 @@ struct Review {
     // 评分后 frame.move.apply(game) 与执行原操作流至 frame.decision 等价，下一帧从 frame.decision + 1 开始。
     bool next(Game &game, const vector<Action> &actions, int first, Frame &frame);
 
-    // 每次仅评估当前局面的一手合法操作，保留对局和历史，仅允许分析缓存更新。
-    // 结果自持，下一手可复用同一输出。效率模式使用网络后备时须传入已加载权重的模型。
-    void analyze(Game &game, const zini::Move &move, const ThrP::Config &config, const thrp::NetworkType::Model *model,
-                 EfficiencyResult &result);
-    template <class KeepRunning>
-    bool analyze(Game &game, const zini::Move &move, const ThrP::Config &config, const thrp::NetworkType::Model *model,
-                 EfficiencyResult &result, KeepRunning &&keepRunning) {
-        if (!keepRunning()) return false;
-        Cancellation task(keepRunning);
-        analyze(game, move, config, model, result);
-        return !task.cancelled();
-    }
-    void analyze(Game &game, const zini::Move &move, const WinRate::Config &config, WinRateResult &result);
-    template <class KeepRunning>
-    bool analyze(Game &game, const zini::Move &move, const WinRate::Config &config, WinRateResult &result, KeepRunning &&keepRunning) {
-        if (!keepRunning()) return false;
-        Cancellation task(keepRunning);
-        analyze(game, move, config, result);
-        return !task.cancelled();
-    }
+    // 每手只构造一次。先评推荐招，必要时再评实战招。让位时保留局面、搜索池和已算出的分数。
+    struct State {
+        enum class Step { Start, Best, Played };
+        Step step;
+        Position::Pool positions;
+        Position::State position;
+        vector<int> requested;
+        winrate::AnytimeSearch::Pool search;
+        WinRate::Result winResult;
+        long long remaining; // 胜率搜索本轮剩余节点，0 表示无需继续展开。
+        thrp::BruteForce::Pool exact;
+        ThrP::Result thrResult;
+        thrp::BruteForce::Result played;
+
+        // advance 完成后只读本手评分模式对应的结果。
+        EfficiencyResult efficiency;
+        WinRateResult win;
+
+        State(const Position::State &source) : step(Step::Start), position(source.board), remaining(0) {}
+    };
+
+    // 返回 false 时在下一个批次继续同一手，取消时整手丢弃。
+    bool advance(Game &game, const zini::Move &move, const ThrP::Config &config, const thrp::NetworkType::Model *model, State &rating);
+    bool advance(Game &game, const zini::Move &move, const WinRate::Config &config, State &rating);
 
   private:
     struct Workspace;

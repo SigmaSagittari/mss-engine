@@ -94,6 +94,7 @@ long double LongTermRisk::count(Position::State &position, Position::Pool &posit
         changes.push_back({force.cell, board.cells[row][col], force.value == 1 ? Cell::ForcedMine : Cell::ForcedSafe});
     }
     const long double ways = Position().countWays(position, changes, positions);
+    if (Cancellation::Check().cancelled()) return 0;
     vectorPool<int>::vector key = pool.keys.push_back();
     for (int i = 0; i < (int)signature.size; ++i) pool.keys.push_back(key, signature[i]);
     pool.countIndex[hash] = pool.counts.size;
@@ -365,6 +366,7 @@ long double LongTermRisk::influence(Position::State &position, Position::Pool &p
         details->restrictions.resize(1);
         details->restrictions[0] = 1.0L;
     }
+    const Cancellation::Check check;
     const long double mine = pool.mine[cell];
     if (mine == 0.0L || mine == 1.0L || pool.matches.size == 0) return 0.0L;
     if constexpr (!Details)
@@ -392,11 +394,17 @@ long double LongTermRisk::influence(Position::State &position, Position::Pool &p
         auto include = [&](probability::ObservedBoard::CellId id) {
             if (id != cell && std::abs(pool.mine[id] - mine) <= tolerance) group.push_back(id);
         };
-        position.basic.safeCells(include);
-        Position().safeCells(position, safe, probabilities, include);
-        safe.release(probabilities);
+        if (!check.cancelled()) {
+            position.basic.safeCells(include);
+            Position().safeCells(position, safe, probabilities, include);
+            safe.release(probabilities);
+        }
         Position().applyDelta(position, delta, positions, true);
         positions.popDelta(delta);
+        if (check.cancelled()) {
+            group.clear();
+            return 0;
+        }
         if (free) for (int i = 1; i < (int)group.size; ++i)
             if (position.basic.marks[0][group[i]] == Mark::T) { pool.allT = true; break; }
     }
@@ -435,7 +443,10 @@ long double LongTermRisk::influence(Position::State &position, Position::Pool &p
     fixed.resize(pool.mine.size);
     std::fill_n(fixed.data, fixed.size, 0);
     vector<int> &signature = data.signature;
-    auto countWays = [&] { return count(position, positions, pool, assigned, signature, changes); };
+    auto countWays = [&] {
+        if (!check.running()) return 0.0L;
+        return count(position, positions, pool, assigned, signature, changes);
+    };
     for (int i = 0; i < (int)eventMasks.size; ++i) for (int direction = 0; direction < 4; ++direction) {
         if (!(eventMasks[i] & (1 << direction))) continue;
         Event event;
@@ -448,6 +459,7 @@ long double LongTermRisk::influence(Position::State &position, Position::Pool &p
         const long double mass = countWays();
         values.data.resize(1);
         evaluate(data, countWays, -1, mass, {0, 1}, event.blockers);
+        if (check.cancelled()) return 0;
         for (int j = 0; j < (int)assigned.size; ++j) fixed[assigned[j].cell] = 0;
         assigned.clear();
         const long double ways = values.data[0];
@@ -484,6 +496,7 @@ long double LongTermRisk::influence(Position::State &position, Position::Pool &p
     output.count = bins;
     values.data.resize(bins);
     evaluate(data, countWays, (int)events.size - 1, rootWays, output, {0, 0});
+    if (check.cancelled()) return 0;
     long double loss = values.span(output)[0];
     if constexpr (Details) {
         details->restrictions.resize(bins);
@@ -510,6 +523,7 @@ void LongTermRisk::score(Position::State &position, Position::Pool &positions, c
     result.resize(position.board.cells.rows(), position.board.cells.cols(), 0.0L);
     if (requested.size == 0) return;
     const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
+    if (Cancellation::Check().cancelled()) return;
     const TemplateData::Prefix &rules = match(position, probability, positions.probabilities, config.prefix, pool);
     if (pool.eventLimit != config.eventLimit) {
         pool.eventLimit = config.eventLimit;
@@ -518,9 +532,11 @@ void LongTermRisk::score(Position::State &position, Position::Pool &positions, c
     }
     Workspace &workspace = getWorkspace();
     Workspace::Events &events = workspace.events;
+    const Cancellation::Check check;
     for (int i = 0; i < (int)requested.size; ++i) {
         const probability::ObservedBoard::CellId cell = requested[i];
         result[0][cell] = influence<false>(position, positions, probability.totalWays, cell, rules, config.eventLimit, pool, events);
+        if (check.cancelled()) return;
     }
 }
 
@@ -528,7 +544,9 @@ void LongTermRisk::analyze(Position::State &position, Position::Pool &positions,
                            const Config &config, Pool &pool, Result &result) {
     Workspace &workspace = getWorkspace();
     Workspace::Events &events = workspace.events;
+    const Cancellation::Check check;
     const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
+    if (check.cancelled()) return;
     const TemplateData::Prefix &rules = match(position, probability, positions.probabilities, config.prefix, pool);
     result.compensation = influence<true>(position, positions, probability.totalWays, cell, rules, config.eventLimit, pool, events, &result);
 }

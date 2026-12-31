@@ -1,7 +1,6 @@
 #ifndef __EMSCRIPTEN__
 
 #include "ui/internal/http_server.h"
-#include "ui/internal/json.h"
 
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
@@ -12,36 +11,19 @@
 #include <shellapi.h>
 
 #include <algorithm>
-#include <condition_variable>
-#include <deque>
-#include <mutex>
-#include <thread>
 #include <charconv>
-#include <climits>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
 #include <random>
 
 #include "core/assert.h"
-#include "core/compiler.h"
 
 namespace mss::ui {
 
 struct HttpServer::Connection {
     SOCKET socket;
     HttpServer &server;
-
-    // 普通请求由同一线程串行执行，以保留算法工作区。控制请求不进队列。
-    struct Job {
-        SOCKET client;
-        std::string path, body;
-    };
-    struct Queue {
-        std::mutex mutex;
-        std::condition_variable ready;
-        std::deque<Job> pending;
-    };
 
     bool sendAll(const std::string &data) {
         std::string::size_type offset = 0;
@@ -58,6 +40,19 @@ struct HttpServer::Connection {
                              "\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n";
         if (expose) header += "X-Mss-Token: " + server.token + "\r\n";
         if (sendAll(header + "\r\n")) sendAll(body);
+    }
+
+    bool stream(bool progress) {
+        const std::string type = progress ? "application/x-ndjson" : "application/json";
+        return sendAll("HTTP/1.1 200 OK\r\nContent-Type: " + type + "; charset=utf-8\r\n"
+                       "Transfer-Encoding: chunked\r\nConnection: close\r\nCache-Control: no-store\r\n"
+                       "X-Content-Type-Options: nosniff\r\n\r\n");
+    }
+
+    bool chunk(const std::string &line, bool final) {
+        char length[32];
+        const std::to_chars_result end = std::to_chars(length, length + sizeof(length), line.size() + 1, 16);
+        return sendAll(std::string(length, end.ptr) + "\r\n" + line + (final ? "\n\r\n0\r\n\r\n" : "\n\r\n"));
     }
 
     void reject(const char *status) { reply(status, "text/plain", status, false); }
@@ -103,7 +98,7 @@ struct HttpServer::Connection {
         return true;
     }
 
-    void serve(Queue &queue) {
+    void serve() {
         std::string request;
         while (request.find("\r\n\r\n") == std::string::npos) {
             if (request.size() > 65536) {
@@ -124,6 +119,7 @@ struct HttpServer::Connection {
         const std::string::size_type query = path.find('?');
         if (query != std::string::npos) path.resize(query);
         std::string host, origin, token;
+        bool progress = false;
         int length = -1;
         for (std::string::size_type i = line.size() + 2; i < body - 2;) {
             const std::string::size_type end = request.find("\r\n", i), colon = request.find(':', i);
@@ -141,6 +137,7 @@ struct HttpServer::Connection {
             if (key == "host") host = value;
             else if (key == "origin") origin = value;
             else if (key == "x-mss-token") token = value;
+            else if (key == "accept") progress = value == "application/x-ndjson";
             else if (key == "content-length") {
                 const auto [p, error] = std::from_chars(value.data(), value.data() + value.size(), length);
                 if (error != std::errc() || p != value.data() + value.size() || length < 0) {
@@ -176,43 +173,16 @@ struct HttpServer::Connection {
         }
         while (request.size() - body < (unsigned)length)
             if (!receive(request)) return;
-        if (path == "/api/task/stop" || path == "/api/task/progress") {
-            long long task = 0;
-            int detail = -1;
-            if (path.ends_with("/progress")) {
-                JsonValue input;
-                if (!parseJson(request.substr(body, length), input)) {
-                    reject("400 Bad Request");
-                    return;
-                }
-                const bool object = input[0].kind == JsonValue::Kind::Object;
-                const int id = object ? input.find(0, "task") : 0;
-                const int index = object ? input.find(0, "detail") : -1;
-                long long selected = -1;
-                if (id < 0 || !input.integer(id, task) || task <= 0 ||
-                    (index >= 0 && (!input.integer(index, selected) || selected < -1 || selected > INT_MAX))) {
-                    reject("400 Bad Request");
-                    return;
-                }
-                detail = selected;
-            } else {
-                const char *first = request.data() + body;
-                const auto [end, error] = std::from_chars(first, first + length, task);
-                if (error != std::errc() || end != first + length || task <= 0) {
-                    reject("400 Bad Request");
-                    return;
-                }
-            }
-            if (path.ends_with("/stop")) server.session.stop(task);
-            reply("200 OK", "application/json", path.ends_with("/stop") ? "true" : server.session.progress(task, detail), false);
-            return;
-        }
-        {
-            std::lock_guard<std::mutex> lock(queue.mutex);
-            queue.pending.push_back({socket, path, request.substr(body, length)});
-            socket = INVALID_SOCKET;
-        }
-        queue.ready.notify_one();
+        const std::string content = request.substr(body, length);
+        // 响应头确认接收顺序。普通响应只写一次终态，流式响应逐行写入。
+        if (!stream(progress)) return;
+        const Session::Send send = [client = *this](const std::string &message, bool final) mutable {
+            const bool sent = client.chunk(message, final);
+            if (final) closesocket(client.socket);
+            return sent;
+        };
+        if (!server.session.handle(path, content, send, progress)) send(R"({"ok":false,"error":"InvalidRequest"})", true);
+        socket = INVALID_SOCKET;
     }
 };
 
@@ -250,37 +220,17 @@ void HttpServer::run(bool openBrowser) {
     std::puts(url.c_str());
     std::fflush(stdout);
     if (openBrowser) ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-    Connection::Queue queue;
-    std::thread worker([&] {
-        FloatingPoint().initializeThread();
-        for (;;) {
-            Connection::Job job;
-            {
-                std::unique_lock<std::mutex> lock(queue.mutex);
-                queue.ready.wait(lock, [&] { return !queue.pending.empty(); });
-                job = queue.pending.front();
-                queue.pending.pop_front();
-            }
-            if (job.client == INVALID_SOCKET) return;
-            Connection{job.client, *this}.reply("200 OK", "application/json; charset=utf-8", session.handle(job.path, job.body), false);
-            closesocket(job.client);
-        }
-    });
     for (;;) {
         const SOCKET client = accept(listener, nullptr, nullptr);
         if (client == INVALID_SOCKET) break;
         const DWORD timeout = 10000;
         setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof(timeout));
+        setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, (const char *)&timeout, sizeof(timeout));
         Connection connection{client, *this};
-        connection.serve(queue);
+        connection.serve();
         if (connection.socket != INVALID_SOCKET) closesocket(client);
     }
-    {
-        std::lock_guard<std::mutex> lock(queue.mutex);
-        queue.pending.push_back({INVALID_SOCKET, {}, {}});
-    }
-    queue.ready.notify_one();
-    worker.join();
+    session.close();
     closesocket(listener);
     WSACleanup();
 }

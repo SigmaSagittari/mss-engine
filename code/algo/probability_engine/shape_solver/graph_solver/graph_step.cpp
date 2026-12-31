@@ -315,7 +315,8 @@ ShapeSolverGraphStep::Sequence &ShapeSolverGraphStep::prepareSteps(const Structu
     return sequence;
 }
 
-int ShapeSolverGraphStep::makeStep(Sequence &sequence, Structure::BoxId box, int boxSize, int maxMines, vector<Edge> &edges) {
+template <bool Cancellable>
+int ShapeSolverGraphStep::makeStep(Sequence &sequence, Structure::BoxId box, int boxSize, int maxMines, vector<Edge> &edges, Cancellation *task) {
     Sequence::Transition &transition = sequence.transition;
     vector<Sequence::Mask> &masks = transition.masks;
     vector<Sequence::Check> &checks = transition.checks;
@@ -358,6 +359,9 @@ int ShapeSolverGraphStep::makeStep(Sequence &sequence, Structure::BoxId box, int
     if (width >= 2) transition.wide.clear();
     int states = 0;
     for (int from = 0; from < sequence.states; ++from) {
+        // 一个状态至多枚举九种雷数。按状态检查，单步即使有大量分支也能及时停止。
+        if constexpr (Cancellable)
+            if (!(from & 1023) && !task->running()) return 0;
         const mss::size_t base = (mss::size_t)from * oldWidth;
         int lo = minMines, hi = maxMines;
         for (int i = 0; i < (int)checks.size; ++i) {
@@ -423,5 +427,8 @@ int ShapeSolverGraphStep::makeStep(Sequence &sequence, Structure::BoxId box, int
     sequence.current.swap(transition.next);
     return states;
 }
+
+template int ShapeSolverGraphStep::makeStep<true>(Sequence &, Structure::BoxId, int, int, vector<Edge> &, Cancellation *);
+template int ShapeSolverGraphStep::makeStep<false>(Sequence &, Structure::BoxId, int, int, vector<Edge> &, Cancellation *);
 
 } // 命名空间 mss::probability

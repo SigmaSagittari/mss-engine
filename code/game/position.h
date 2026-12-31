@@ -122,7 +122,7 @@ struct Position {
     State analyze(const probability::ObservedBoard::Result &board, Pool &pool);
     // 用 result.board 重建可信局面，复用容器容量。原局面的池切片与缓存全部失效。
     void rebuild(State &result, Pool &pool);
-    // 从人工盘面构建局面并返回合法摆法数。分布存入 probabilityPool.distributions，它须绑定 pool.structure。
+    // 从人工盘面构建局面并返回合法摆法数。取消时丢弃本次结果。分布存入 probabilityPool.distributions，它须绑定 pool.structure。
     CheckedResult analyzeChecked(const probability::ObservedBoard::Result &board, Pool &pool, probability::Probability::Pool &probabilityPool);
 
     // 更新盘面和 Basic，暂存变更供下次查询合并更新 Structure。
@@ -142,6 +142,7 @@ struct Position {
 
     // 重放独立增量池中的分支。实例编号仍来自建立该分支的结构池。
     void applyDelta(State &result, const Delta &delta, const DeltaPool &deltas, const probability::Structure::Pool &structure, bool reverse = false);
+    // 取消后调用方须丢弃本次结果，临时增量仍由各自的创建者撤回。
     // 同一盘面复用概率。局面改动后下次调用重算，返回的切片借用 pool.probabilities。
     ProbabilityResult analyzeProbability(State &result, Pool &pool);
     // 先同步 Structure，再向指定的概率池追加本次结果。probabilities.distributions 绑定 pool.structure。
@@ -195,7 +196,7 @@ struct Position {
     Workspace &getWorkspace();
     probability::ObservedBoard::Delta updateBoard(State &state, const probability::ObservedBoard::Delta::Change *changes, int count, probability::ObservedBoard::Pool &pool);
     Delta updateWithDelta(State &result, const probability::ObservedBoard::Delta::Change *changes, int count, Pool &pool, DeltaPool &deltas);
-    void analyzeDistributions(const State &result, probability::ShapeSolver::DistributionPool &pool, vector<probability::ShapeSolver::DistributionId> &distributionIds);
+    bool analyzeDistributions(const State &result, probability::ShapeSolver::DistributionPool &pool, vector<probability::ShapeSolver::DistributionId> &distributionIds);
     long double countWaysUncached(const State &result, Pool &pool);
     bool validBasicDelta(const probability::ObservedBoard::Result &board, const probability::Basic::Result &basic, const probability::Basic::Delta &delta, const probability::Basic::Pool &pool);
 };
@@ -203,10 +204,11 @@ struct Position {
 template <typename Callback>
 bool Position::enumerate(State &state, Pool &pool, int limit, Callback &&callback) {
     const long double ways = countWays(state, pool);
-    if (ways > limit) return false;
+    const Cancellation::Check check;
+    if (check.cancelled() || ways > limit) return false;
     if (ways == 0.0L) return true;
     const ProbabilityResult probability = analyzeProbability(state, pool);
-    const Cancellation::Check check;
+    if (check.cancelled()) return false;
     Enumeration &data = prepareEnumeration(state, pool, probability);
     if (!check.running()) return false;
     const probability::Structure::Pool::Instances &instances = pool.structure.instances;

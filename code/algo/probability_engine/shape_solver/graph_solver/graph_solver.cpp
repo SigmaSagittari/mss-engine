@@ -64,8 +64,8 @@ MSS_NOINLINE ShapeSolverGraph::Workspace &ShapeSolverGraph::getWorkspace() {
     return workspace;
 }
 
-template <typename Graph>
-void ShapeSolverGraph::propagatePrefixes(Graph &graph, int step, int boxSize, int states) {
+template <bool Cancellable, typename Graph>
+bool ShapeSolverGraph::propagatePrefixes(Graph &graph, int step, int boxSize, int states, Cancellation *task) {
     Workspace::Polynomials &prefix = graph.prefix;
     const Workspace::Graph::Layer layer = graph.layers[step];
     const mss::size_t begin = prefix.rows.size;
@@ -73,11 +73,15 @@ void ShapeSolverGraph::propagatePrefixes(Graph &graph, int step, int boxSize, in
     const Workspace::Row *source = prefix.rows.data + layer.firstRow;
     Workspace::Row *target = prefix.rows.data + begin;
     for (mss::size_t i = layer.firstEdge; i < graph.edges.size; ++i) {
+        if constexpr (Cancellable)
+            if (!(i & 1023) && !task->running()) return false;
         const ShapeSolverGraphStep::Edge &edge = graph.edges[i];
         target[edge.to].include(source[edge.from], edge.mines);
     }
     prefix.allocate(begin);
     for (mss::size_t i = layer.firstEdge; i < graph.edges.size; ++i) {
+        if constexpr (Cancellable)
+            if (!(i & 1023) && !task->running()) return false;
         const ShapeSolverGraphStep::Edge &edge = graph.edges[i];
         const Workspace::Row &from = source[edge.from];
         const Workspace::Row &to = target[edge.to];
@@ -87,10 +91,11 @@ void ShapeSolverGraph::propagatePrefixes(Graph &graph, int step, int boxSize, in
             dest[j] += prefix.ways[from.offset + j] * weight;
     }
     graph.layers.push_back({begin, graph.edges.size});
+    return true;
 }
 
-template <typename Graph>
-void ShapeSolverGraph::accumulateExpectations(Graph &graph, ShapeSolverType::Boxes boxes, const vector<Structure::BoxId> &order, long double *moments) {
+template <bool Cancellable, typename Graph>
+bool ShapeSolverGraph::accumulateExpectations(Graph &graph, ShapeSolverType::Boxes boxes, const vector<Structure::BoxId> &order, long double *moments, Cancellation *task) {
     const Workspace::Polynomials &prefix = graph.prefix;
     const Workspace::Row &total = prefix.rows[graph.layers[boxes.size].firstRow];
     Workspace::Polynomials &end = graph.rolling[boxes.size & 1];
@@ -109,12 +114,16 @@ void ShapeSolverGraph::accumulateExpectations(Graph &graph, ShapeSolverType::Box
         left.clear();
         left.append((int)(next.firstRow - layer.firstRow));
         for (mss::size_t i = layer.firstEdge; i < next.firstEdge; ++i) {
+            if constexpr (Cancellable)
+                if (!(i & 1023) && !task->running()) return false;
             const ShapeSolverGraphStep::Edge &edge = graph.edges[i];
             const Workspace::Row &tail = right.rows[edge.to];
             if (tail.last >= 0) left.rows[edge.from].include(tail, edge.mines);
         }
         left.allocate(0);
         for (mss::size_t i = layer.firstEdge; i < next.firstEdge; ++i) {
+            if constexpr (Cancellable)
+                if (!(i & 1023) && !task->running()) return false;
             const ShapeSolverGraphStep::Edge &edge = graph.edges[i];
             const Workspace::Row &tail = right.rows[edge.to];
             if (tail.last < 0) continue;
@@ -151,6 +160,7 @@ void ShapeSolverGraph::accumulateExpectations(Graph &graph, ShapeSolverType::Box
         long double *row = moments + (mss::size_t)i * boxes.size;
         for (int box = 0; box < boxes.size; ++box) row[box] /= ways;
     }
+    return true;
 }
 
 ShapeSolverType::Distribution ShapeSolverGraph::analyze(const Structure::Instance &instance, const Structure::Pool &pool, vectorPool<long double> &values) {
@@ -167,25 +177,30 @@ ShapeSolverType::Distribution ShapeSolverGraph::analyze(const Structure::Instanc
     graph.prefix.clear();
     graph.prefix.rows.push_back({0, 0, 0});
     graph.prefix.ways.push_back(1.0L);
-    for (int step = 0; step < boxes.size; ++step) {
-        const Structure::BoxId box = order[step];
-        const int size = (int)boxes[box].count;
-        states = steps.makeStep(sequence, box, size, size, graph.edges);
-        if (!states) return {{0, 0}, {0, 0}, 0, boxes.size, 0};
-        propagatePrefixes(graph, step, size, states);
-    }
-    assert_(states == 1, "图求解结束时仍有未合并的状态");
-    const Workspace::Row &total = graph.prefix.rows[graph.layers[boxes.size].firstRow];
-    const int count = total.last - total.first + 1;
-    vectorPool<long double>::vector ways = values.push_back();
-    for (int i = 0; i < count; ++i) values.push_back(ways, graph.prefix.ways[total.offset + i]);
-    vectorPool<long double>::vector expectations = values.push_back();
-    expectations.count = (mss::size_t)count * boxes.size;
-    values.data.resize(values.data.size + expectations.count);
-    long double *moments = values.span(expectations).begin();
-    std::fill(moments, moments + expectations.count, 0.0L);
-    accumulateExpectations(graph, boxes, order, moments);
-    return {ways, expectations, total.first, boxes.size, 0};
+    return Cancellation::Check().dispatch([&]<bool Cancellable>(Cancellation *task) -> ShapeSolverType::Distribution {
+        for (int step = 0; step < boxes.size; ++step) {
+            const Structure::BoxId box = order[step];
+            const int size = (int)boxes[box].count;
+            states = steps.makeStep<Cancellable>(sequence, box, size, size, graph.edges, task);
+            if (!states || !propagatePrefixes<Cancellable>(graph, step, size, states, task))
+                return {{0, 0}, {0, 0}, 0, boxes.size, 0};
+        }
+        assert_(states == 1, "图求解结束时仍有未合并的状态");
+        const Workspace::Row &total = graph.prefix.rows[graph.layers[boxes.size].firstRow];
+        const int count = total.last - total.first + 1;
+        vectorPool<long double>::vector ways = values.push_back();
+        for (int i = 0; i < count; ++i) values.push_back(ways, graph.prefix.ways[total.offset + i]);
+        vectorPool<long double>::vector expectations = values.push_back();
+        expectations.count = (mss::size_t)count * boxes.size;
+        values.data.resize(values.data.size + expectations.count);
+        long double *moments = values.span(expectations).begin();
+        std::fill(moments, moments + expectations.count, 0.0L);
+        if (!accumulateExpectations<Cancellable>(graph, boxes, order, moments, task)) {
+            values.pop_back(ways);
+            return {};
+        }
+        return {ways, expectations, total.first, boxes.size, 0};
+    });
 }
 
 void ShapeSolverGraph::observe(const Structure::Instance &instance, const Structure::Pool &pool, const vector<int> &adjacentBoxCells, Structure::BoxId xBox, ShapeSolverType::Observed &result) {
@@ -203,103 +218,113 @@ void ShapeSolverGraph::observe(const Structure::Instance &instance, const Struct
     arrays[0].clear();
     arrays[0].rows.push_back({0, 0, 0});
     arrays[0].ways.push_back(1.0L);
-    for (int step = 0; step < boxes.size; ++step) {
-        const Structure::BoxId box = order[step];
-        const int size = (int)boxes[box].count;
-        const int adjacent = adjacentBoxCells[box];
-        const int maxMines = size - (box == xBox);
-        const int other = maxMines - adjacent;
-        edges.clear();
-        states = steps.makeStep(sequence, box, size, maxMines, edges);
-        if (!states) {
-            result.values.data.clear();
-            for (int i = 0; i < 9; ++i) {
-                result.start[i] = 0;
-                result.ways[i] = result.values.push_back();
+    Cancellation::Check().dispatch([&]<bool Cancellable>(Cancellation *task) {
+        for (int step = 0; step < boxes.size; ++step) {
+            const Structure::BoxId box = order[step];
+            const int size = (int)boxes[box].count;
+            const int adjacent = adjacentBoxCells[box];
+            const int maxMines = size - (box == xBox);
+            const int other = maxMines - adjacent;
+            edges.clear();
+            states = steps.makeStep<Cancellable>(sequence, box, size, maxMines, edges, task);
+            if (!states) {
+                result.values.data.clear();
+                for (int i = 0; i < 9; ++i) {
+                    result.start[i] = 0;
+                    result.ways[i] = result.values.push_back();
+                }
+                return;
             }
-            return;
-        }
-        const Workspace::Polynomials &current = arrays[step & 1];
-        Workspace::Polynomials &next = arrays[(step + 1) & 1];
-        const int newStride = stride + adjacent;
-        next.clear();
-        // 目标状态按首次出现编号。边数等于状态数时，第 i 条边是状态 i 唯一的入边。
-        // 当前 Box 不含邻格时，各行只平移雷数区间，可直接写入整段计数。
-        if (!adjacent && edges.size == states) {
-            // 危险：下方逐行写入区间和偏移，空行也要更新偏移。
-            next.rows.resize((mss::size_t)states * stride);
-            mss::size_t count = 0;
-            for (int i = 0; i < states; ++i) {
+            const Workspace::Polynomials &current = arrays[step & 1];
+            Workspace::Polynomials &next = arrays[(step + 1) & 1];
+            const int newStride = stride + adjacent;
+            next.clear();
+            // 目标状态按首次出现编号。边数等于状态数时，第 i 条边是状态 i 唯一的入边。
+            // 当前 Box 不含邻格时，各行只平移雷数区间，可直接写入整段计数。
+            if (!adjacent && edges.size == states) {
+                // 危险：下方逐行写入区间和偏移，空行也要更新偏移。
+                next.rows.resize((mss::size_t)states * stride);
+                mss::size_t count = 0;
+                for (int i = 0; i < states; ++i) {
+                    if constexpr (Cancellable)
+                        if (!(i & 1023) && !task->running()) return;
+                    const ShapeSolverGraphStep::Edge &edge = edges[i];
+                    const Workspace::Row *src = current.rows.data + (mss::size_t)edge.from * stride;
+                    Workspace::Row *dst = next.rows.data + (mss::size_t)i * stride;
+                    for (int k = 0; k < stride; ++k) {
+                        dst[k] = src[k];
+                        dst[k].offset = count;
+                        if (src[k].last < 0) continue;
+                        dst[k].first += edge.mines;
+                        dst[k].last += edge.mines;
+                        count += src[k].last - src[k].first + 1;
+                    }
+                }
+                // 危险：每个状态独占一段，下面的赋值覆盖全部系数。
+                next.ways.resize(count);
+                for (int i = 0; i < states; ++i) {
+                    if constexpr (Cancellable)
+                        if (!(i & 1023) && !task->running()) return;
+                    const ShapeSolverGraphStep::Edge &edge = edges[i];
+                    const long double weight = Combination().chooseSmall(maxMines, edge.mines);
+                    const mss::size_t from = current.rows[(mss::size_t)edge.from * stride].offset;
+                    const mss::size_t to = next.rows[(mss::size_t)i * stride].offset;
+                    const mss::size_t end = i + 1 < states ? next.rows[(mss::size_t)(i + 1) * stride].offset : count;
+                    for (mss::size_t j = 0; j < end - to; ++j)
+                        next.ways[to + j] = current.ways[from + j] * weight;
+                }
+                continue;
+            }
+            next.append((mss::size_t)states * newStride);
+            for (mss::size_t i = 0; i < edges.size; ++i) {
+                if constexpr (Cancellable)
+                    if (!(i & 1023) && !task->running()) return;
                 const ShapeSolverGraphStep::Edge &edge = edges[i];
+                const int lo = std::max(0, edge.mines - other);
+                const int hi = std::min(adjacent, edge.mines);
                 const Workspace::Row *src = current.rows.data + (mss::size_t)edge.from * stride;
-                Workspace::Row *dst = next.rows.data + (mss::size_t)i * stride;
+                Workspace::Row *dst = next.rows.data + (mss::size_t)edge.to * newStride;
                 for (int k = 0; k < stride; ++k) {
-                    dst[k] = src[k];
-                    dst[k].offset = count;
                     if (src[k].last < 0) continue;
-                    dst[k].first += edge.mines;
-                    dst[k].last += edge.mines;
-                    count += src[k].last - src[k].first + 1;
+                    for (int nb = lo; nb <= hi; ++nb) dst[k + nb].include(src[k], edge.mines);
                 }
             }
-            // 危险：每个状态独占一段，下面的赋值覆盖全部系数。
-            next.ways.resize(count);
-            for (int i = 0; i < states; ++i) {
+            next.allocate(0);
+            for (mss::size_t i = 0; i < edges.size; ++i) {
+                if constexpr (Cancellable)
+                    if (!(i & 1023) && !task->running()) return;
                 const ShapeSolverGraphStep::Edge &edge = edges[i];
-                const long double weight = Combination().chooseSmall(maxMines, edge.mines);
-                const mss::size_t from = current.rows[(mss::size_t)edge.from * stride].offset;
-                const mss::size_t to = next.rows[(mss::size_t)i * stride].offset;
-                const mss::size_t end = i + 1 < states ? next.rows[(mss::size_t)(i + 1) * stride].offset : count;
-                for (mss::size_t j = 0; j < end - to; ++j)
-                    next.ways[to + j] = current.ways[from + j] * weight;
-            }
-            continue;
-        }
-        next.append((mss::size_t)states * newStride);
-        for (mss::size_t i = 0; i < edges.size; ++i) {
-            const ShapeSolverGraphStep::Edge &edge = edges[i];
-            const int lo = std::max(0, edge.mines - other);
-            const int hi = std::min(adjacent, edge.mines);
-            const Workspace::Row *src = current.rows.data + (mss::size_t)edge.from * stride;
-            Workspace::Row *dst = next.rows.data + (mss::size_t)edge.to * newStride;
-            for (int k = 0; k < stride; ++k) {
-                if (src[k].last < 0) continue;
-                for (int nb = lo; nb <= hi; ++nb) dst[k + nb].include(src[k], edge.mines);
-            }
-        }
-        next.allocate(0);
-        for (mss::size_t i = 0; i < edges.size; ++i) {
-            const ShapeSolverGraphStep::Edge &edge = edges[i];
-            const int lo = std::max(0, edge.mines - other);
-            const int hi = std::min(adjacent, edge.mines);
-            const Workspace::Row *src = current.rows.data + (mss::size_t)edge.from * stride;
-            const Workspace::Row *dst = next.rows.data + (mss::size_t)edge.to * newStride;
-            for (int nb = lo; nb <= hi; ++nb) {
-                const long double weight = Combination().chooseSmall(adjacent, nb) * Combination().chooseSmall(other, edge.mines - nb);
-                for (int k = 0; k < stride; ++k) {
-                    const Workspace::Row &from = src[k];
-                    if (from.last < 0) continue;
-                    const Workspace::Row &to = dst[k + nb];
-                    long double *target = next.ways.data + to.offset + (from.first + edge.mines - to.first);
-                    for (int j = 0; j <= from.last - from.first; ++j)
-                        target[j] += current.ways[from.offset + j] * weight;
+                const int lo = std::max(0, edge.mines - other);
+                const int hi = std::min(adjacent, edge.mines);
+                const Workspace::Row *src = current.rows.data + (mss::size_t)edge.from * stride;
+                const Workspace::Row *dst = next.rows.data + (mss::size_t)edge.to * newStride;
+                for (int nb = lo; nb <= hi; ++nb) {
+                    const long double weight = Combination().chooseSmall(adjacent, nb) * Combination().chooseSmall(other, edge.mines - nb);
+                    for (int k = 0; k < stride; ++k) {
+                        const Workspace::Row &from = src[k];
+                        if (from.last < 0) continue;
+                        const Workspace::Row &to = dst[k + nb];
+                        long double *target = next.ways.data + to.offset + (from.first + edge.mines - to.first);
+                        for (int j = 0; j <= from.last - from.first; ++j)
+                            target[j] += current.ways[from.offset + j] * weight;
+                    }
                 }
             }
+            stride = newStride;
         }
-        stride = newStride;
-    }
-    assert_(states == 1, "图观测结束时仍有未合并的状态");
-    result.values.data.clear();
-    const Workspace::Polynomials &last = arrays[boxes.size & 1];
-    for (int i = 0; i < 9; ++i) {
-        result.start[i] = 0;
-        result.ways[i] = result.values.push_back();
-        if (i >= stride || last.rows[i].last < 0) continue;
-        const Workspace::Row &row = last.rows[i];
-        result.start[i] = row.first;
-        for (int j = 0; j <= row.last - row.first; ++j)
-            result.values.push_back(result.ways[i], last.ways[row.offset + j]);
-    }
+        assert_(states == 1, "图观测结束时仍有未合并的状态");
+        result.values.data.clear();
+        const Workspace::Polynomials &last = arrays[boxes.size & 1];
+        for (int i = 0; i < 9; ++i) {
+            result.start[i] = 0;
+            result.ways[i] = result.values.push_back();
+            if (i >= stride || last.rows[i].last < 0) continue;
+            const Workspace::Row &row = last.rows[i];
+            result.start[i] = row.first;
+            for (int j = 0; j <= row.last - row.first; ++j)
+                result.values.push_back(result.ways[i], last.ways[row.offset + j]);
+        }
+    });
 }
 
 } // 命名空间 mss::probability

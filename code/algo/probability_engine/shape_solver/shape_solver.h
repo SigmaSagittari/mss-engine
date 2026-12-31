@@ -8,6 +8,7 @@
 #include "core/datastructure/flat_hashtable.h"
 #include "core/datastructure/hash.h"
 #include "core/datastructure/span.h"
+#include "core/cancellation.h"
 #include "core/datastructure/vector.h"
 #include "core/datastructure/vector_pool.h"
 
@@ -52,6 +53,7 @@ struct ShapeSolver {
     };
 
     // instance 来自 pool.shapes.instances。坐标只影响选序，同一 ShapeId 共用分布。
+    // 取消时返回 -1，不登记本次分布，也不保留其系数。
     DistributionId analyze(const Structure::Instance &instance, DistributionPool &pool);
 
     // tCount 非负。相同数量的自由格共用分布。
@@ -59,7 +61,7 @@ struct ShapeSolver {
 
     // adjacentBoxCells 是点击格在本组件各 Box 中的相邻格数，长度必须等于 Box 数。
     // xBox 只在点击格属于本组件时非负：该 Box 的容量按点击格已知安全减 1；否则传 -1。
-    // 多个组件各调一次，邻居雷数由调用方卷积；result 完整覆写。
+    // 多个组件各调一次，邻居雷数由调用方卷积。取消时丢弃 result。
     void observe(const Structure::Instance &instance, const Structure::Pool &structure, const vector<int> &adjacentBoxCells, Structure::BoxId xBox, Observed &result);
 
     // 按 ShapeId 缓存 DFS 枚举的全部赋值；返回的引用在添加赋值或清池后失效。

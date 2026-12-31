@@ -32,9 +32,14 @@ ShapeSolver::DistributionId ShapeSolver::analyze(const Structure::Instance &inst
     if (const DistributionId *cached = pool.byShape.find(instance.shape))
         return *cached;
     const Structure::Pool &structure = pool.shapes;
+    const mss::size_t begin = pool.values.data.size;
     const Distribution distribution = instance.boxes.count < graphThreshold
         ? ShapeSolverDfs().analyze(structure.shapes.list[instance.shape], structure.shapes, structure.instances.boxesOf(instance), pool.values)
         : ShapeSolverGraph().analyze(instance, structure, pool.values);
+    if (Cancellation::Check().cancelled()) {
+        pool.values.data.resize(begin);
+        return -1;
+    }
     const DistributionId id = (DistributionId)pool.list.size;
     pool.list.push_back(distribution);
     pool.byShape.emplace(instance.shape, id);

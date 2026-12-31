@@ -1,6 +1,6 @@
 import {byId, updateText} from "./view.js";
 import {tr, formatCount} from "./i18n.js";
-import {request,interrupt,interruptible} from "./api.js";
+import {request,submit} from "./api.js";
 import {riskSettings, winConfig, thrConfig} from "./config.js";
 import {isEfficiency} from "./settings.js";
 import {cellButton, hoveredCell, drawViewport} from "./board.js";
@@ -13,23 +13,23 @@ const keys = [...document.querySelectorAll(".edit-keys button")];
 const conflicts = {BasicConflict:"conflictBasic",MineCountConflict:"conflictMine",ComponentConflict:"conflictComponent"};
 
 export function initAnalysis(host) {
+    let cellTask, probabilityTask;
     let state, brush, detail, job, revision = 0;
     const searches = {play:{}, analysis:{}};
     const type = () => isEfficiency() ? "thrp" : "winrate";
-    function cancel(all = true) {
+    function invalidate(all) {
         const tasks = searches.analysis;
-        if (job && (all || job.path === "thrp")) {
-            interrupt();
-            job = null;
-        }
+        if (job && (all || job === tasks.thrp)) job = null;
         delete tasks.thrp;
         if (all) delete tasks.winrate;
         resetSelection();
     }
     function leave() {
         ++revision;
+        cellTask?.cancel();
+        probabilityTask?.cancel();
         if (job) {
-            interrupt();
+            job.handle?.cancel();
             job.more = true;
             job = null;
         }
@@ -42,15 +42,15 @@ export function initAnalysis(host) {
         const check = state?.probability?.checkError;
         const editing = host.mode === "analysis";
         const active = editing || host.mode === "play" && !board?.finished;
-        button.disabled = !active || !!(editing && check);
-        button.textContent = tr(job ? "pauseSearch" : current?.more ? "resumeSearch" : "startAnalysis");
+        button.disabled = !active || (editing && (!state.probability || !!check));
+        updateText(button,tr(job ? "pauseSearch" : current?.more ? "resumeSearch" : "startAnalysis"));
         byId("analysis-summary").hidden = !result || result.engine === "None";
         byId("thrp-result").hidden = !result || result.engine === "None" || current.path === "winrate";
         byId("thrp-calculate-details").hidden = result?.engine !== "MoveProof";
         const message = byId("analysis-message");
-        message.textContent = editing && check ? tr(conflicts[check]) : result?.eligibleLayouts != null && !Number(result.eligibleLayouts) ?
+        updateText(message,editing && check ? tr(conflicts[check]) : result?.eligibleLayouts != null && !Number(result.eligibleLayouts) ?
             tr("unreachable") : result?.outOfRange ? tr("thrpOutOfRange") :
-            result?.engine === "None" ? tr("thrpNoMove") : job && !result ? tr("startingSearch") : "";
+            result?.engine === "None" ? tr("thrpNoMove") : job && !result ? tr("startingSearch") : "");
         message.hidden = !message.textContent;
         if (result) {
             const {engine,kind,nodes,queries,completedDepth,totalLayouts,eligibleLayouts} = result;
@@ -62,66 +62,67 @@ export function initAnalysis(host) {
             updateText(byId("search-depth"),completedDepth != null ? tr("completedDepth",completedDepth) :
                 totalLayouts != null ? tr("eligibleLayouts",eligibleLayouts,totalLayouts) : "");
         }
-        candidates(board,result,current?.path === "winrate");
+        candidates(board,result,current?.path === "winrate",current?.handle);
         renderDetail(board,editing ? detail : null,tasks.winrate?.result);
     }
 
-    async function advance(task) {
-        if (task.running) return;
-        task.running = true;
-        try {
-            await run(task);
-        } finally {
-            task.running = false;
-        }
+    function advance(task) {
+        task.running = run(task);
+        return task.running;
     }
     async function run(task) {
         const current = () => searches[task.mode][task.path] === task;
         const win = task.path === "winrate";
-        const selected = () => host.mode === "analysis" ? state?.selected ?? -1 : -1;
-        while (job === task) {
-            const start = performance.now();
-            const amount = Math.min(interruptible ? Number.MAX_SAFE_INTEGER : win ? 500 : 256,task.left);
-            const previous = task.result;
-            const elapsed = task.ms;
-            const publish = (data, sampled = performance.now()) => {
-                if (!current()) return;
-                task.ms = elapsed + sampled-start;
-                task.result = data;
-                if (host.mode === task.mode) draw(host.current());
-            };
-            const next = task.result ? await request("analysis/"+task.path+"/advance",
-                {play:task.input.play, [win ? "nodeBudget" : "queryBudget"]:amount},publish,
-                win ? selected : activeMove) :
-                await request("analysis/"+task.path+"/start",task.input);
+        const start = performance.now(), elapsed = task.ms;
+        const publish = data => {
             if (!current()) return;
-            if (next.cancelled) {
-                task.more = true;
-                if (job !== task && host.mode === task.mode) draw(host.current());
-                continue;
-            }
-            if (previous) {
-                const counter = win ? "nodes" : "queries";
-                task.left -= Number(next[counter]) - Number(previous[counter]);
-            }
-            task.more = next.searching && task.left > 0;
-            if (!task.more && job === task) job = null;
-            publish(next);
-            if (!task.more || job !== task) return;
+            task.ms = elapsed + performance.now()-start;
+            task.result = data;
+            if (host.mode === task.mode) draw(host.current());
+        };
+        const path = "analysis/"+task.path;
+        if (!task.result) {
+            task.handle = submit(path+"/start",task.input);
+            const first = await task.handle.result;
+            if (!current()) return;
+            task.more = first.cancelled || (first.searching && task.left > 0);
+            if ((!task.more || first.cancelled) && job === task) job = null;
+            if (!first.cancelled) publish(first);
+            else if (host.mode === task.mode) draw(host.current());
+            if (job !== task) return;
         }
+        const budget = Math.min(Number.MAX_SAFE_INTEGER,task.left);
+        const counter = win ? "nodes" : "queries";
+        const previous = Number(task.result[counter]);
+        const detail = win ? (host.mode === "analysis" ? state.selected : -1) : activeMove();
+        task.handle = submit(path+"/advance",{play:task.input.play,[win ? "nodeBudget" : "queryBudget"]:budget},publish,detail);
+        const next = await task.handle.result;
+        if (!current()) return;
+        if (job === task) job = null;
+        if (next.cancelled && !next.engine) {
+            task.more = true;
+            if (host.mode === task.mode) draw(host.current());
+            return;
+        }
+        task.left -= Number(next[counter])-previous;
+        task.more = next.searching && task.left > 0;
+        publish(next);
     }
     async function search(proof) {
         const tasks = searches[host.mode];
         const path = type();
         if (job) {
-            interrupt();
+            job.handle.cancel();
             job.more = true;
             job = null;
             draw(host.current());
             return;
         }
         if (!proof && tasks[path]?.more) {
-            job = tasks[path];
+            const previous = tasks[path];
+            await previous.running;
+            if (job || !previous.more || host.mode !== previous.mode || searches[host.mode][type()] !== previous) return;
+            job = previous;
             draw(host.current());
             return advance(job);
         }
@@ -146,35 +147,51 @@ export function initAnalysis(host) {
 
     async function select(cell) {
         state.selected = cell;
+        searches.analysis.winrate?.handle?.selectDetail(cell);
         drawViewport(true);
-        if (cell < 0 || /[0-8]/.test(state.cells[cell]) || state.probability?.checkError) {
+        if (cell < 0 || /[0-8]/.test(state.cells[cell]) || !state.probability || state.probability.checkError) {
+            cellTask?.cancel();
             detail = null;
             renderDetail(state,null);
             return;
         }
         const id = revision;
-        const response = await request("analysis/cell",{cell,risk:riskSettings()});
-        if (revision !== id || state.selected !== cell) return;
+        const current = cellTask = submit("analysis/cell",{cell,risk:riskSettings()});
+        const response = await current.result;
+        if (current !== cellTask || response.cancelled || revision !== id || state.selected !== cell) return;
         detail = response;
         renderDetail(state,detail,searches.analysis.winrate?.result);
     }
-    async function load(board, keep = false, selected = -1) {
-        const id = ++revision;
-        cancel(!keep);
+    async function refresh() {
+        const id = revision;
+        if (!state.probability) {
+            const current = probabilityTask = submit("analysis/probability");
+            const result = await current.result;
+            if (current !== probabilityTask || result.cancelled || id !== revision) return;
+            state.probability = result;
+            host.render();
+        }
+        if (host.mode === "analysis" && state.selected >= 0 && detail?.cell !== state.selected) await select(state.selected);
+    }
+    function load(board, keep = false, selected = -1) {
+        ++revision;
+        invalidate(!keep);
         if (!keep || detail?.cell !== selected) detail = null;
         if (!keep && selected < 0) {
             brush = null;
             for (const key of keys) key.setAttribute("aria-pressed","false");
         }
-        const probability = keep ? state.probability : await request("analysis/probability");
-        if (id !== revision) return;
+        const probability = keep ? state.probability : null;
         state = {...board,board,probability,selected,get brush(){return brush;},playerFlags:new Set(board.flags),
             candidates:new Set(board.candidates)};
         if (!keep || document.activeElement !== clicksUsed || board.flags.length !== Number(clicksUsed.min))
             clicksUsed.value = board.opens + board.flags.length;
         clicksUsed.min = board.flags.length;
-        host.render();
-        if (host.mode === "analysis" && selected >= 0 && !detail) await select(selected);
+        // 连续编辑时保留上一帧，等新盘的概率到齐再一起显示，避免整盘数字先消失再出现。
+        if (probability || selected < 0) host.render();
+        else button.disabled = true;
+        // 不占用编辑操作的队列，下一笔改盘可以立即取消旧概率和查格。
+        refresh().catch(host.fail);
     }
     function edit(cell, value, targets = [cell]) {
         host.sequence(async () => {
@@ -192,10 +209,10 @@ export function initAnalysis(host) {
                 if (!marked) return;
                 patch[flags ? "flags" : "candidates"] = [...marked];
             } else patch.changes = Array.from(targets, cell => ({cell,value}));
-            cancel(!!(patch.changes || patch.candidates));
             try {
                 const next = await request("analysis/edit",patch);
-                await load(next,!patch.changes,value==="opens" ? state.selected : cell);
+                if (patch.candidates) invalidate(true);
+                load(next,!patch.changes,value==="opens" ? state.selected : cell);
             } catch (error) {
                 host.render();
                 throw error;
@@ -239,7 +256,10 @@ export function initAnalysis(host) {
         }
     });
     function settings(changed) {
-        if (changed === "environment" || changed === "solver") leave();
+        if (changed === "environment" || changed === "solver") {
+            leave();
+            if (host.mode === "analysis") refresh().catch(host.fail);
+        }
         if (changed === "solver") {
             searches.play = {};
             searches.analysis = {};
@@ -250,5 +270,5 @@ export function initAnalysis(host) {
         }
         host.render();
     }
-    return {load,draw,leave,activate,settings,get state(){return state;},resetPlay(){ searches.play = {}; }};
+    return {load,refresh,draw,leave,activate,settings,get state(){return state;},resetPlay(){ searches.play = {}; }};
 }

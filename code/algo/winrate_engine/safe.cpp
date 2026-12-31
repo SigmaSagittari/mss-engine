@@ -10,6 +10,7 @@ bool Safe::recommend(Position::State &position, Position::Pool &positions, vecto
     position.basic.safeCells(collect);
     if (cells.size) return true;
     const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
+    if (Cancellation::Check().cancelled()) return false;
     Position().safeCells(position, probability, positions.probabilities, collect);
     return cells.size != 0;
 }
@@ -20,6 +21,7 @@ bool Safe::analyze(Position::State &position, Position::Pool &positions, Result 
     auto collect = [&](probability::ObservedBoard::CellId cell) { cells.push_back(cell); };
     position.basic.safeCells(collect);
     const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
+    if (Cancellation::Check().cancelled()) return false;
     Position().safeCells(position, probability, positions.probabilities, collect);
     if (!cells.size) return false;
     std::sort(cells.data, cells.data + cells.size);

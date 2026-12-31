@@ -104,6 +104,11 @@ int Candidate::condition(Position::State &position, Position::Pool &positions, c
     probability::Probability::Pool &children = positions.probabilities;
     const Position::Delta delta = Position().updateWithDelta(position, {candidate.cell, CellState::Hidden, CellState::ForcedMine}, positions);
     const Position::ProbabilityResult forced = Position().analyzeProbability(position, positions, children);
+    if (Cancellation::Check().cancelled()) {
+        Position().applyDelta(position, delta, positions, true);
+        positions.popDelta(delta);
+        return 0;
+    }
     auto mineIfCandidateMine = [&](probability::ObservedBoard::CellId cell) {
         return probability::Probability().mineProbability(forced.boxes, children, cell, position.basic, position.structure);
     };
@@ -228,11 +233,13 @@ void Candidate::collect(Position::State &position, Position::Pool &positions, co
         if (root && lowestBoardMine > 0.0L && (hasOffEdge || cells.size)) {
             list.observationIndex.resize(board.cells.rows() * board.cells.cols());
             std::fill_n(list.observationIndex.data, list.observationIndex.size, -1);
+            const Cancellation::Check check;
             bool foundLive = false;
             auto observe = [&](probability::ObservedBoard::CellId cell) {
-                if (foundLive) return;
+                if (foundLive || check.cancelled()) return;
                 probability::Observe::Result observation;
                 Position().observe(position, probability, probabilities, cell, observation);
+                if (check.cancelled()) return;
                 ++nodes;
                 list.observationIndex[cell] = list.observations.size;
                 list.observations.push_back(observation);
@@ -255,6 +262,7 @@ void Candidate::collect(Position::State &position, Position::Pool &positions, co
                 if (!tFirst && hasOffEdge && !foundLive) basic.tCells(observe);
                 for (; next < cells.size && !foundLive; ++next) observe(cells[next].cell);
             }
+            if (check.cancelled()) return;
         }
         if (hasOffEdge) {
             const long double safetyGap = (1.0L - lowestBoardMine) * 0.95L - (1.0L - offEdgeMine);
@@ -271,6 +279,7 @@ void Candidate::collect(Position::State &position, Position::Pool &positions, co
                 needed.clear();
                 basic.tCells([&](CellId cell) { needed.push_back(cell); });
                 LongTermRisk().score(position, positions, {coarsePrefix, 1}, needed, *riskPool, coarse);
+                if (Cancellation::Check().cancelled()) return;
                 for (int i = 0; i < needed.size; ++i) {
                     const CellId cell = needed[i];
                     if (coarse[0][cell] > safetyGap) cells.push_back({cell, offEdgeMine, preferred(cell), Range::First, false});
@@ -297,6 +306,7 @@ void Candidate::collect(Position::State &position, Position::Pool &positions, co
                 if (!direct(cells[i])) needed.push_back(cells[i].cell);
             if (needed.size) {
                 LongTermRisk().score(position, positions, {coarsePrefix, 1}, needed, *riskPool, scores);
+                if (Cancellation::Check().cancelled()) return;
                 coarse = &scores;
             }
         }

@@ -27,6 +27,7 @@ void Selection::filter(const Position::State &position, const Position::Probabil
     vector<Candidate::Cell> &cells = list.cells;
     accepted.clear();
     const int end = cells.size;
+    const Cancellation::Check check;
     int dead = end, rangeEnd = 0;
     probability::Observe::Result deadObservation;
     for (int i = 0; i < end; ++i) {
@@ -52,6 +53,7 @@ void Selection::filter(const Position::State &position, const Position::Probabil
         if (index >= 0) candidate.observation = list.observations[index];
         else {
             Position().observe(position, probability, probabilities, cell.cell, candidate.observation);
+            if (check.cancelled()) return;
             ++nodes;
         }
         if (!detected && cell.mine != 0.0L && Candidate().isDead(candidate.observation)) {
@@ -68,6 +70,7 @@ void Selection::filter(const Position::State &position, const Position::Probabil
             const int stop = fallback ? i + 1 : accepted.size >= 2 ? rangeEnd : end;
             accept(candidate, span<Candidate::Cell>(cells.data + i + 1, stop - i - 1));
         }
+        if (check.cancelled()) return;
         if (fallback && (!Root || accepted.size >= 2)) break;
     }
     if (!accepted.size && dead != end) {
@@ -86,6 +89,7 @@ void Selection::root(Position::State &position, Position::Pool &positions, const
     result.cells.clear();
     result.nodes = 0;
     Candidate().collect(position, positions, probability, positions.probabilities, detected, coarsePrefix, &riskPool, result.frontier, list, result.nodes);
+    if (Cancellation::Check().cancelled()) return;
     filter<true>(position, probability, positions.probabilities, list, accepted, detected.size != 0, result.nodes,
                  [&](Candidate::Move &candidate, span<Candidate::Cell> later) {
         result.nodes += Candidate().condition(position, positions, result.frontier, candidate, later, false);
@@ -98,6 +102,7 @@ void Selection::requested(const Position::State &position, const Position::Pool 
                           Candidates &result) {
     result.cells.clear();
     result.nodes = 0;
+    const Cancellation::Check check;
     bool needFrontier = false;
     for (int i = 0; i < (int)cells.size; ++i) {
         const probability::ObservedBoard::CellId cell = cells[i];
@@ -106,6 +111,7 @@ void Selection::requested(const Position::State &position, const Position::Pool 
             observation.probability[9] = 1.0L;
         } else {
             Position().observe(position, probability, positions.probabilities, cell, observation);
+            if (check.cancelled()) return;
             ++result.nodes;
             const long double mine = observation.probability[9];
             needFrontier |= mine != 0.0L && mine != 1.0L;
@@ -133,6 +139,7 @@ void Selection::evaluate(Position::State &position, Position::Pool &positions, c
         if (LiteEval().belowBound(candidate, bound)) return;
     }
     result.nodes += Candidate().condition(position, positions, frontier, candidate, later, !LiteEval().terminal(position));
+    if (Cancellation::Check().cancelled()) return;
     if (LiteEval().evaluate(position, positions, probability, candidate, bound, branches, result) && width)
         LiteEval().rank(result, width, risk, branches);
 }
@@ -140,9 +147,11 @@ void Selection::evaluate(Position::State &position, Position::Pool &positions, c
 void Selection::evaluateRoot(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
                              const Candidates &candidates, AnytimeTree *branches, int width, const Grid<long double> &risk, LiteEval::Result &result) {
     result.clear();
+    const Cancellation::Check check;
     for (int i = 0; i < candidates.cells.size; ++i) {
         Candidate::Move candidate = candidates.cells[i];
         evaluate(position, positions, probability, candidate, candidates.frontier, {}, branches, width, risk, result);
+        if (check.cancelled()) return;
     }
 }
 

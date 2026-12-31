@@ -265,6 +265,12 @@
     <ClCompile Include="..\code\ui\internal\session.cpp">
       <Filter>ui\internal</Filter>
     </ClCompile>
+    <ClCompile Include="..\code\ui\internal\session_data.cpp">
+      <Filter>ui\internal</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\ui\internal\task_manager.cpp">
+      <Filter>ui\internal</Filter>
+    </ClCompile>
     <ClCompile Include="..\code\ui\ui.cpp">
       <Filter>ui</Filter>
     </ClCompile>
@@ -500,6 +506,12 @@
       <Filter>ui\internal</Filter>
     </ClInclude>
     <ClInclude Include="..\code\ui\internal\session.h">
+      <Filter>ui\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\ui\internal\session_data.h">
+      <Filter>ui\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\ui\internal\task_manager.h">
       <Filter>ui\internal</Filter>
     </ClInclude>
     <ClInclude Include="..\code\ui\ui.h">

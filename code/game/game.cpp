@@ -317,6 +317,7 @@ void Game::playUntilNoSafe() {
         if (safe.size == 0) {
             const probability::Probability::Pool &probabilities = positions_.probabilities;
             const Position::ProbabilityResult probability = Position().analyzeProbability(position_, positions_);
+            if (Cancellation::Check().cancelled()) return;
             Position().safeCells(position_, probability, probabilities, collect);
             if (safe.size == 0) return;
         }

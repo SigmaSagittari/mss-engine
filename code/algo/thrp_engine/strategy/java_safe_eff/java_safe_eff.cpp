@@ -36,7 +36,7 @@ bool JavaSafeEff::analyze(Position::State &position, Position::Pool &positions, 
     auto add = [&](int cell) { clears.push_back(cell); };
     position.basic.safeCells(add);
     Position().safeCells(position, probability, positions.probabilities, add);
-    if (!clears.size) {
+    if (Cancellation::Check().cancelled() || !clears.size) {
         WinRate().recommend(position, positions, config.winRate, clears);
         if (!clears.size) return false;
         result = {Result::Source::WinRate, zini::ClickPlans().open(clears[0]).move};
@@ -152,6 +152,7 @@ bool JavaSafeEff::analyze(Position::State &position, Position::Pool &positions, 
         if (reward <= firstGain) continue;
         probability::Observe::Result reading;
         Position().observe(position, probability, positions.probabilities, cell, reading);
+        if (Cancellation::Check().cancelled()) return false;
         if (!digit) {
             // 先按十位小数四舍五入再与 0.375 比较。
             if (reading.probability[0] < 0.37499999995L) continue;

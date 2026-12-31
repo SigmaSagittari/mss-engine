@@ -116,6 +116,7 @@ void Observe::observe(const ObservedBoard::Result &board, const Basic::Result &b
     // 只遍历已合并区域可能占用的行列，尚未加入的邻格和组件对应整片零值。
     int neighborLimit = 0;
     int capturedLimit = 0;
+    const Cancellation::Check check;
     for (int index = 0; index < (int)components.captured.size; ++index) {
         const Structure::Instance &instance = pool.instances.list.data[structure.instanceIds.data[components.captured.data[index]]];
         const int boxCount = (int)instance.boxes.count;
@@ -138,6 +139,7 @@ void Observe::observe(const ObservedBoard::Result &board, const Basic::Result &b
         for (int box = 0; box < boxCount; ++box) addedLimit += components.adjacentBoxCells.data[box];
         const Structure::BoxId xBox = components.captured.data[index] == clickedComponent ? clickedBox : -1;
         ShapeSolver().observe(instance, pool, components.adjacentBoxCells, xBox, components.observed);
+        if (check.cancelled()) return;
         next->resize(neighborLimit + addedLimit + 1, stride, 0.0L);
         for (int currentNeighborMines = 0; currentNeighborMines <= neighborLimit; ++currentNeighborMines)
             for (int addedNeighborMines = 0; addedNeighborMines <= addedLimit; ++addedNeighborMines) {

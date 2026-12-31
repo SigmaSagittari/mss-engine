@@ -44,10 +44,12 @@ void WinRate::start(Position::State &position, Position::Pool &positions, const 
         if (winrate::Safe().analyze(position, positions, result.safe.emplace())) {
             result.engine = Result::Engine::Safe;
         } else {
+            if (Cancellation::Check().cancelled()) return;
             result.safe.clear();
             result.engine = selectGuess(position, positions, config);
         }
     }
+    if (Cancellation::Check().cancelled()) return;
     if (result.engine == Result::Engine::Anytime) {
         winrate::AnytimeSearch().start(position, positions, *config.anytime, requested, search, result.anytime.emplace());
         return;
@@ -75,7 +77,9 @@ void WinRate::recommend(Position::State &position, Position::Pool &positions, co
         return;
     }
     if (winrate::Safe().recommend(position, positions, recommendations)) return;
+    if (Cancellation::Check().cancelled()) return;
     const Result::Engine engine = selectGuess(position, positions, config);
+    if (Cancellation::Check().cancelled()) return;
     U128 key;
     if (cache) {
         const probability::ObservedBoard::Result &board = position.board;
@@ -95,12 +99,17 @@ void WinRate::recommend(Position::State &position, Position::Pool &positions, co
         winrate::BruteForce::Config solver = *config.exact;
         solver.rootMode = winrate::BruteForce::Config::RootMode::Best;
         const bool solved = winrate::BruteForce().solve(position, positions, {}, solver, exact);
+        if (Cancellation::Check().cancelled()) return;
         assert_(solved, "已接管的精确搜索未能完成布局枚举");
         if (exact.recommended >= 0) recommendations.push_back(exact.moves[exact.recommended].cell);
     } else if (engine == Result::Engine::Anytime) {
         winrate::AnytimeSearch().recommend(position, positions, *config.anytime, recommendations);
     } else {
         winrate::LowRisk().recommend(position, Position().analyzeProbability(position, positions), positions.probabilities, recommendations);
+    }
+    if (Cancellation::Check().cancelled()) {
+        recommendations.clear();
+        return;
     }
     if (cache && recommendations.size) cache->emplace(key, recommendations[0]);
 }

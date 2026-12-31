@@ -5,81 +5,152 @@ if (!native && !crossOriginIsolated && navigator.serviceWorker && !navigator.ser
     navigator.serviceWorker.register("./coi-serviceworker.js").catch(() => {});
 }
 const worker = native ? null : new Worker("./solver_worker.js");
-export const interruptible = native || crossOriginIsolated;
-// 刷新页面仍沿用原生会话。以本页开始的微秒时间为起点，防止重用旧任务编号。
 let serial = Math.floor(performance.timeOrigin * 1000);
-let tail = Promise.resolve(), active;
+const pending = new Map();
+let headers = Promise.resolve();
 
-function post(path, body) {
-    return fetch("/api/" + path, {
-        method:"POST", keepalive:path === "task/stop", headers:{"Content-Type":"application/json","X-Mss-Token":token}, body
-    }).then(response => response.json());
-}
-
-export function interrupt() {
-    if (!active || active.cancelled) return;
-    active.cancelled = true;
-    if (active.control) Atomics.or(active.control, 0, 1);
-    if (native && active.sent) post("task/stop",String(active.id)).catch(() => {});
-}
-window.addEventListener("pagehide", interrupt);
-
-async function monitor(task) {
-    const valid = () => active === task && !task.cancelled;
-    let requested;
-    while (valid()) {
-        await new Promise(resolve => setTimeout(resolve,100));
-        if (!valid()) return;
-        const detail = task.detail?.() ?? -1;
-        const a = task.control;
-        const now = performance.now();
-        if (native) {
-            const data = await post("task/progress",JSON.stringify({task:task.id,detail})).catch(() => null);
-            // 原生请求取回上一拍的快照，速度按发起该次采样的时间计算。
-            if (valid() && data) task.update(data,task.find ? now : requested);
-        } else {
-            if (task.find && requested && !(Atomics.load(a,0) & 2)) {
-                task.update({attempts:(Atomics.load(a,2) >>> 0) + 4294967296*(Atomics.load(a,3) >>> 0),
-                             domCalls:(Atomics.load(a,4) >>> 0) + 4294967296*(Atomics.load(a,5) >>> 0)});
-            }
-            Atomics.store(a,1,detail);
-            Atomics.or(a,0,2);
-        }
-        requested = now;
-    }
-}
-
-async function send(path, data, task) {
-    if (task?.cancelled) return {cancelled:true};
-    if (task) {
-        task.sent = true;
-        if (task.update && (native || task.control)) monitor(task);
-    }
-    const body = JSON.stringify(task ? {...data,task:task.id} : data);
-    const reply = native ? await post(path,body) : await new Promise((resolve,reject) => {
-        worker.onmessage = event => {
-            if (!event.data.snapshot) resolve(event.data);
-            else if (active === task && !task.cancelled) task.update(event.data.snapshot);
-        };
-        worker.onerror = reject;
-        worker.postMessage({path:"/api/"+path, body, control:task?.control});
-    });
-    if (!reply.ok) throw new Error(reply.error);
-    return reply.data;
-}
-
-// 会话变更串行提交。停止与进度走独立通道，不排在正在执行的计算后面。
-export function request(path, data = {}, update, detail) {
-    const long = path === "reviewer/next" || path === "play/eff/advance" || path === "play/result" ||
-        path === "editor/inspect" && data.showDom ||
-        path.startsWith("analysis/") && (path.endsWith("/start") || path.endsWith("/advance"));
-    if (active && path !== "url/encode") interrupt();
-    const task = long ? {id:++serial, update, detail, find:path === "play/eff/advance",
-        control:!native && interruptible ? new Int32Array(new SharedArrayBuffer(24)) : null} : null;
-    if (task) active = task;
-    const response = tail.then(() => send(path,data,task)).finally(() => {
-        if (active === task) active = null;
-    });
-    tail = response.catch(() => {});
+// 同一会话的请求按发出顺序交付。只等响应头，不等计算结束。
+function post(path, body, progress, keepalive) {
+    const response = headers.then(() => fetch(path, {
+        method:"POST", keepalive, body,
+        headers:{"Content-Type":"application/json","X-Mss-Token":token,
+                 Accept:progress ? "application/x-ndjson" : "application/json"}
+    }));
+    headers = response.then(() => {}, () => {});
     return response;
 }
+
+// 单个信号占 80 字节。序号最后写入，Worker 确认读完才复用。正文只走 postMessage。
+// 无共享内存时在批次间处理停止消息，单次不可拆分的调用须等其返回。
+const signals = worker && crossOriginIsolated ? new Int32Array(new SharedArrayBuffer(80)) : null;
+const outgoing = [];
+let sequence = 0;
+function transmit() {
+    const packet = outgoing[0];
+    const {target = 0, revision = 0, detail = -1, path} = packet;
+    signals[1] = target;
+    signals[2] = Math.floor(target / 4294967296);
+    signals[3] = revision;
+    signals[4] = detail;
+    const bytes = new Uint8Array(signals.buffer,20);
+    const length = !target && /^[\x20-\x7e]{1,48}$/.test(path) ? path.length : 0;
+    for (let i = 0; i < length; ++i) bytes[i] = path.charCodeAt(i);
+    bytes[length] = 0;
+    packet.sequence = ++sequence;
+    Atomics.store(signals,0,sequence);
+    worker.postMessage(packet);
+}
+function send(packet) {
+    if (outgoing.push(packet) !== 1) return;
+    if (signals) transmit();
+    else queueMicrotask(() => worker.postMessage(outgoing.splice(0)));
+}
+function control(path, data, target, revision, detail) {
+    const body = JSON.stringify(data);
+    if (worker) send({path,body,target,revision,detail,id:0});
+    else post(path,body,false,true).then(response => response.json()).catch(console.error);
+}
+
+function progress(task, message) {
+    if (!pending.has(task.id) || task.cancelled || task.revision !== message.revision) return;
+    // 只合并已送达的结果。连接积压时也不能在一帧内连续重绘。
+    const render = () => {
+        task.timer = null;
+        if (!pending.has(task.id) || task.cancelled || task.latest.revision !== task.revision) return;
+        task.last = performance.now();
+        task.update?.(task.latest.progress);
+    };
+    task.latest = message;
+    if (task.timer) return;
+    const delay = task.last + 100 - performance.now();
+    if (delay > 0) task.timer = setTimeout(render,delay);
+    else render();
+}
+
+async function stream(response, task) {
+    if (!response.ok) throw new Error(response.statusText);
+    const reader = response.body.getReader(), decoder = new TextDecoder();
+    let text = "";
+    for (;;) {
+        const {done,value} = await reader.read();
+        if (done) throw new Error("IncompleteResponse");
+        text += decoder.decode(value,{stream:true});
+        for (let end; (end = text.indexOf("\n")) >= 0;) {
+            const message = JSON.parse(text.slice(0,end));
+            text = text.slice(end+1);
+            if (!message.progress) {
+                reader.releaseLock();
+                return message;
+            }
+            progress(task,message);
+        }
+    }
+}
+
+if (worker) {
+    worker.onmessage = ({data:{id,message,ack}}) => {
+        if (ack) {
+            outgoing.shift();
+            if (outgoing.length) transmit();
+            return;
+        }
+        const task = pending.get(id);
+        if (!task) return;
+        if (message.progress) progress(task,message);
+        else task.resolve(message);
+    };
+    worker.onerror = error => {
+        for (const task of pending.values()) task.reject(error);
+        outgoing.length = 0;
+    };
+    if (signals) worker.postMessage({signals});
+}
+
+async function dispatch(task, path, data) {
+    try {
+        const {id,detail,update} = task;
+        const body = JSON.stringify({...data,task:id,detail});
+        let reply;
+        if (worker) {
+            reply = await new Promise((resolve,reject) => {
+                Object.assign(task,{resolve,reject});
+                send({id,path,body,progress:!!update});
+            });
+        } else {
+            const response = await post(path,body,!!update,false);
+            if (!response.ok) throw new Error(response.statusText);
+            reply = update ? await stream(response,task) : await response.json();
+        }
+        if (!reply.ok) throw new Error(reply.error);
+        if (reply.cancelled) reply.data.cancelled = true;
+        return reply.data;
+    } finally {
+        clearTimeout(task.timer);
+        pending.delete(task.id);
+    }
+}
+
+export function submit(path, data = {}, onProgress, initialDetail = -1) {
+    const id = ++serial;
+    const task = {id,update:onProgress,detail:initialDetail,revision:0,last:-100};
+    pending.set(id,task);
+    task.cancel = () => {
+        if (!pending.has(id) || task.cancelled) return;
+        task.cancelled = true;
+        control("/api/task/stop",id,id);
+    };
+    function selectDetail(detail) {
+        if (!pending.has(id) || task.cancelled || task.detail === detail) return;
+        task.detail = detail;
+        const revision = ++task.revision;
+        control("/api/task/detail",{task:id,detail,revision},id,revision,detail);
+    }
+    return {id,cancel:task.cancel,selectDetail,result:dispatch(task,"/api/"+path,data)};
+}
+
+export function request(path, data) {
+    return submit(path,data).result;
+}
+window.addEventListener("pagehide", () => {
+    for (const task of pending.values()) task.cancel();
+});

@@ -134,6 +134,8 @@
     <ClCompile Include="..\code\ui\internal\json.cpp" />
     <ClCompile Include="..\code\ui\internal\review.cpp" />
     <ClCompile Include="..\code\ui\internal\session.cpp" />
+    <ClCompile Include="..\code\ui\internal\session_data.cpp" />
+    <ClCompile Include="..\code\ui\internal\task_manager.cpp" />
     <ClCompile Include="..\code\ui\ui.cpp" />
     <ClCompile Include="..\code\ui\wasm_entry.cpp" />
   </ItemGroup>
@@ -215,6 +217,8 @@
     <ClInclude Include="..\code\ui\internal\json.h" />
     <ClInclude Include="..\code\ui\internal\review.h" />
     <ClInclude Include="..\code\ui\internal\session.h" />
+    <ClInclude Include="..\code\ui\internal\session_data.h" />
+    <ClInclude Include="..\code\ui\internal\task_manager.h" />
     <ClInclude Include="..\code\ui\ui.h" />
   </ItemGroup>
   <ItemGroup>

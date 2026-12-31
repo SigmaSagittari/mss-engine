@@ -1,9 +1,9 @@
-import {byId} from "./view.js";
+import {byId, updateText} from "./view.js";
 import {tr} from "./i18n.js";
 import {isEfficiency} from "./settings.js";
 import {threadCount} from "./config.js";
 import {showZntDistribution} from "./znt.js";
-import {request,interruptible} from "./api.js";
+import {request,submit} from "./api.js";
 
 const dialog = byId("new-dialog");
 const form = byId("new-form");
@@ -81,7 +81,7 @@ export function initNewGame(start, fail) {
     function cancel() {
         if (!active?.searching) return;
         active.searching = false;
-        request("play/eff/stop").catch(fail);
+        active.task?.cancel();
         dialog.close();
     }
     dialog.onclose = () => {
@@ -99,24 +99,13 @@ export function initNewGame(start, fail) {
             if (target) {
                 const update = data => {
                     if (job.searching && dialog.open)
-                        progress.textContent = tr("effProgress", data.attempts, verifyDom ? data.domCalls : null);
+                        updateText(progress,tr("effProgress", data.attempts, verifyDom ? data.domCalls : null));
                 };
                 await request("play/eff/start", {...board, seed: randomSeed(), target, verifyDom, threads: threadCount()});
-                let attemptBudget = 1, nextUpdate = performance.now() + 100;
-                while (job.searching && dialog.open) {
-                    const before = performance.now();
-                    const p = await request("play/eff/advance", interruptible ? {} : {attemptBudget}, update);
-                    if (p.status === "Found") break;
-                    if (interruptible || p.status !== "Searching") return;
-                    // 无共享内存的 Worker 只能在批次间取消。按上一批耗时调节到约 16 ms，每秒最多刷新十次。
-                    const now = performance.now();
-                    attemptBudget = Math.min(2147483647, Math.max(1, Math.round(attemptBudget * 16 / Math.max(1, now - before))));
-                    if (now >= nextUpdate) {
-                        update(p);
-                        nextUpdate = now + 100;
-                    }
-                }
                 if (!job.searching || !dialog.open) return;
+                job.task = submit("play/eff/advance", {}, update);
+                const result = await job.task.result;
+                if (result.cancelled || result.status !== "Found" || !job.searching || !dialog.open) return;
                 job.searching = false;
             }
             await start(target ? "play/eff/accept" : "play/new", target ? {} : board);

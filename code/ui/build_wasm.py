@@ -19,13 +19,13 @@ def build(code, output):
     ui = code / "ui"
     compiler = shutil.which("em++") or "D:/codeenvset/emsdk/upstream/emscripten/em++.exe"
     sources = [p for folder in ("core", "game", "algo") for p in sorted((code / folder).rglob("*.cpp"))]
-    sources.extend(ui / "internal" / name for name in ("json.cpp", "codec.cpp", "review.cpp", "session.cpp"))
+    sources.extend(ui / "internal" / name for name in ("json.cpp", "codec.cpp", "review.cpp", "session.cpp", "session_data.cpp", "task_manager.cpp"))
     sources.append(ui / "wasm_entry.cpp")
     output.mkdir(parents=True, exist_ok=True)
     subprocess.run([
         compiler, "-std=c++20", "-O2", "-I", str(code), *map(str, sources), "--no-entry",
         "-sMODULARIZE=1", "-sEXPORT_NAME=createMss", "-sALLOW_MEMORY_GROWTH=1",
-        "-sEXPORTED_FUNCTIONS=_malloc,_free,_session_handle,_session_load_model",
+        "-sEXPORTED_FUNCTIONS=_malloc,_free,_session_create,_session_handle,_session_resume,_session_load_model",
         "-sEXPORTED_RUNTIME_METHODS=ccall,UTF8ToString,HEAPU8",
         "-o", str(output / "mss.js")
     ], check=True)

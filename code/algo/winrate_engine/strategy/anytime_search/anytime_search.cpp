@@ -88,6 +88,8 @@ int AnytimeSearch::buildRoot(Position::State &position, Position::Pool &position
     LongTermRisk::Pool &riskPool = workspace.riskPool;
     Grid<long double> &risk = workspace.risk;
     const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
+    const Cancellation::Check check;
+    if (check.cancelled()) return -1;
     riskPool.clear();
     Kind kind = Kind::None;
     if (!requested.size) {
@@ -99,6 +101,7 @@ int AnytimeSearch::buildRoot(Position::State &position, Position::Pool &position
     Selection select;
     if (requested.size) select.requested(position, positions, probability, requested, candidates);
     else select.root(position, positions, probability, fiftyFifty.cells, compensate ? config.risk->coarsePrefix : 0, riskPool, candidates);
+    if (check.cancelled()) return -1;
     pool.nodes = candidates.nodes;
     if (!candidates.cells.size || (!requested.size && !position.remainingSafe())) {
         if (result) result->nodes = pool.nodes;
@@ -110,10 +113,12 @@ int AnytimeSearch::buildRoot(Position::State &position, Position::Pool &position
         for (int i = 0; i < candidates.cells.size; ++i)
             if (candidates.cells[i].observation.probability[9] != 1.0L) selected.push_back(candidates.cells[i].cell);
         LongTermRisk().score(position, positions, {config.templatePrefix, config.risk->eventLimit}, selected, riskPool, risk);
+        if (check.cancelled()) return -1;
     } else risk.resize(0, 0, 0.0L);
 
     select.evaluateRoot(position, positions, probability, candidates, keep ? &pool.tree : nullptr,
                         requested.size ? 0 : config.rootWidth, risk, evaluation);
+    if (check.cancelled()) return -1;
     const vector<AnytimeTree::Move> &moves = evaluation.moves;
     pool.nodes += evaluation.nodes;
     pool.rootRisk.resize(moves.size);
@@ -144,6 +149,8 @@ int AnytimeSearch::buildRoot(Position::State &position, Position::Pool &position
 
 void AnytimeSearch::preparePosition(Position::State &position, Position::Pool &positions, int index, int outcome, int level,
                                     Pool &pool, LiteEval::Result &evaluation, long long &budget) {
+    // 子招及各数字的增量共用树槽。完整写入一个节点后才能在下一分支暂停。
+    Cancellation::Pause pause;
     AnytimeTree &tree = pool.tree;
     const AnytimeTree::Move &move = tree.moves.data[index];
     AnytimeTree::Slot &slot = tree.slots[move.slot];

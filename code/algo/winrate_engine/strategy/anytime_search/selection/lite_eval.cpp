@@ -53,10 +53,17 @@ bool LiteEval::evaluate(Position::State &position, Position::Pool &positions, co
     AnytimeTree::Slot *slot = branches ? &branches->begin(move, positions.distributions) : nullptr;
     Position::DeltaPool &deltas = slot ? slot->deltas : positions.deltas;
     probability::Probability::Pool &children = slot ? slot->layer(move.generation).probabilities : positions.probabilities;
+    const Cancellation::Check check;
     for (int i = 0; i < count; ++i) {
         const int digit = order[i];
         const Position::Delta delta = Position().updateWithDelta(position, {candidate.cell, previous, CellState(digit)}, positions, deltas);
         const Position::ProbabilityResult child = Position().analyzeProbability(position, positions, children);
+        if (check.cancelled()) {
+            Position().applyDelta(position, delta, deltas, positions.structure, true);
+            deltas.pop(delta);
+            if (branches) branches->discard(move);
+            return false;
+        }
         ++result.nodes;
         // 两个安全率须来自不同格。只有一个 T 格时，第二格只能从前沿选。
         const int freeCount = position.basic.unknownSum;

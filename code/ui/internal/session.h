@@ -1,36 +1,30 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 
-#include "core/datastructure/span.h"
+#include "ui/internal/session_data.h"
+#include "ui/internal/task_manager.h"
 
 namespace mss::ui {
 
-// 一个本地客户端或一个 Worker 独占一个会话，串行调用。会话持有各模式局面、搜索池、进度及网络模型。
 struct Session {
-    enum class Error {
-        InvalidJson, InvalidRequest, UnknownEndpoint, // 文本、字段、路径
-        InvalidState, IllegalAction, InvalidFragment, // 局面、操作、分享片段
-        NoTask, BudgetExceeded, ModelUnavailable      // 任务不存在、资源超限、网络权重未加载
-    };
-
-    Session();
-    ~Session();
-    Session(const Session &) = delete;
-    Session &operator=(const Session &) = delete;
-
-    // 仅这两个入口可与 handle 并发。只停止指定编号的任务，含尚未出队的任务，互不干扰。
-    void stop(long long task);
-    // task/progress {task,detail?}。找盘返回计数，搜索消费上一份快照并预约下一份。
-    // detail 为胜率格号或效率招法下标，-1 省略胜率明细或取效率推荐招。终态始终完整。
-    std::string progress(long long task, int detail) const;
-
-    // 原生文件与 Worker 共用二进制权重包，校验通过后替换。
+    using Send = std::function<bool(const std::string &, bool)>;
+#ifdef __EMSCRIPTEN__
+    void signal(std::string_view path, long long id, int revision, int detail);
+    bool resume(const std::function<void()> &poll);
+#else
+    void close();
+#endif
     bool loadModel(span<const unsigned char> bytes);
 
-    // 长任务的 task 为会话内递增的正整数。task/stop 与 task/progress 由原生传输层直接处理。
-    // 中止首层或复盘时返回 {cancelled:true}，可原样重试；中止续搜时返回可恢复的当前快照。
+    // task 是本页的正整数任务编号。stop 和 detail 控制当前任务，不经过计算队列。
+    // 胜率详情按格号、效率详情按招法下标选择，revision 随选择递增。终态含完整结果。
+    // 长请求先推送 {progress,revision}，最后只返回一次成功或失败。回调第二个参数表示终态。
+    // 概率查询和查格只让搜索暂时让位。同路径新查询或任一写操作取消旧查询，返回 {cancelled:true}。
+    // 取消首层或复盘时也返回 {cancelled:true}，续搜则保留已发布的结果和搜索池。
     // 找盘 advance 省略 attemptBudget 时持续到命中或停止。
+    // 续搜若被停止，最后一份有效结果随 cancelled 一起返回。
     // HTTP POST 与 Worker 消息共用 path 和 UTF-8 JSON 对象。以下路径统一加 /api/ 前缀。
     // 成功 {ok:true,data:输出}，失败 {ok:false,error:Error 枚举名}。空输入或输出为 {}。
     // 每次 advance 仅推进给定额度，返回后由调用方决定继续或停止。stop 释放任务并保留已发布快照。
@@ -48,7 +42,7 @@ struct Session {
     //
     // 终局附 layout,threeBV,solvedThreeBV，Lost 另附 exploded 格号。
     // session/info {} -> {version,buildTime,templateCount,maxThreads,modelLoaded,modelRows,modelCols,conditional}。
-    // 未加载模型时行列为 0。WASM 线程上限为 1。
+    // 页面启动时调用，终止上一页任务并清空搜索池。未加载模型时行列为 0。Wasm 线程上限为 1。
     // Play
     // play/probability {} 仅用于进行中的对局，返回 {totalWays,mineProbability}，已揭格为 null。
     // play/new、play/action、play/seek、play/eff/accept、editor/play、reviewer/play 可传 probability 布尔值，默认关闭。
@@ -63,7 +57,7 @@ struct Session {
     //   play/reviewer {} -> {length,rows,cols,mines,generated}（须终局，载入复盘并定位到起点）。
     //   play/eff/start {rows,cols,mines,seed,target:Ratio,verifyDom,threads?} -> Progress，seed 仅用作找盘起点，为高位在前的 32 位十六进制串。
     //   threads 省略或为 0 时用 1，原生最多用 maxThreads，Wasm 始终用 1。
-    //   play/eff/advance {attemptBudget?}、play/eff/progress {}、play/eff/stop {} -> Progress。
+    //   play/eff/advance {attemptBudget?}、play/eff/stop {} -> Progress。
     //   Progress = {status:Searching|Found|Stopped,attempts,domCalls}，命中另带 {opening,board:Layout,threeBV,dom}。
     //   命中盘未用精确复核时 dom 为 null。play/eff/accept {} -> Play，采用命中雷图，保留自由首击。
     //
@@ -115,11 +109,14 @@ struct Session {
     //   url/encode {mode:Play|Analysis|Editor|Reviewer} -> {fragment}，取对应当前状态，分别为 #p、#a、#e。
     //   Play 与 Reviewer 均使用 #p，布雷后保存完整雷图，未布雷时仅保存规格和插拔旗记录。
     //   url/decode {fragment} -> {mode,state}，校验成功再恢复对应模式，state 分别为 Play、Board、Layout。
-    std::string handle(const std::string &path, const std::string &jsonBody);
+    bool handle(const std::string &path, const std::string &body, const Send &send, bool progress);
 
   private:
-    struct State;
-    State *state; // 会话独占，随会话构造和销毁。
+    struct Endpoints;
+    struct Writer;
+    struct Execution;
+    SessionData data;
+    TaskManager manager;
 };
 
 } // 命名空间 mss::ui

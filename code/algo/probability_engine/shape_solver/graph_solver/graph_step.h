@@ -2,6 +2,7 @@
 
 #include "algo/probability_engine/shape_solver/shape_solver_type.h"
 #include "algo/probability_engine/structure/structure.h"
+#include "core/cancellation.h"
 #include "core/datastructure/vector.h"
 
 namespace mss::probability {
@@ -17,7 +18,9 @@ struct ShapeSolverGraphStep {
     struct Sequence;
     Sequence &prepareSteps(const Structure::Shape &shape, const Structure::Pool &pool, ShapeSolverType::Boxes boxes, vector<Structure::BoxId> &order);
     // 按 order 依次追加合法边，返回下一步的状态数。假设点击格安全时，对应 Box 的雷数上限减一。
-    int makeStep(Sequence &sequence, Structure::BoxId box, int boxSize, int maxMines, vector<Edge> &edges);
+    // 取消时返回 0，调用方丢弃本次序列和未完成的边。
+    template <bool Cancellable>
+    int makeStep(Sequence &sequence, Structure::BoxId box, int boxSize, int maxMines, vector<Edge> &edges, Cancellation *task);
 
   private:
     struct Workspace;

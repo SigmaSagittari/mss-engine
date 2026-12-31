@@ -153,6 +153,8 @@ void NetworkPrepare::prepare(Position::State &position, Position::Pool &position
                         assumptions.push_back({x, board[0][x], Cell::ForcedMine});
                     }
                     if (Position().countWays(position, assumptions, positions) > 0) possible.set(key);
+                    if constexpr (cancellable)
+                        if (task->cancelled()) return false;
                     checked.set(key);
                 }
                 if (!possible.test(key)) continue;

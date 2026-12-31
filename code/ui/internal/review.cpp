@@ -17,13 +17,10 @@ struct Review::Workspace {
         DynamicBitset safe, mines;
     } board;
     DynamicBitset island, visited, used;
-    vector<int> queue, requested;
+    vector<int> queue;
     vector<unsigned> singles, chords;
     DynamicBitset targets;
     vector<zini::Move> plan;
-    Position::Pool positions;
-    thrp::BruteForce::Pool exact;
-    winrate::AnytimeSearch::Pool search;
 };
 
 MSS_NOINLINE Review::Workspace &Review::getWorkspace() {
@@ -111,6 +108,7 @@ void Review::prepare(const Position::State &source, Position::State &position, P
     board.mines.resize(count);
     board.mines.clear();
     const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
+    if (Cancellation::Check().cancelled()) return;
     auto mark = [&](int cell) { board.safe.set(cell); };
     position.basic.safeCells(mark);
     Position().safeCells(position, probability, positions.probabilities, mark);
@@ -314,67 +312,68 @@ Review::Grade Review::classify(long double loss, long double lead, double tolera
     return Grade::Good;
 }
 
-void Review::analyze(Game &game, const zini::Move &move, const ThrP::Config &config, const thrp::NetworkType::Model *model,
-                     EfficiencyResult &result) {
+bool Review::advance(Game &game, const zini::Move &move, const ThrP::Config &config, const thrp::NetworkType::Model *model, State &rating) {
+    EfficiencyResult &result = rating.efficiency;
     using Engine = ThrP::Result::Engine;
     using Kind = EfficiencyResult::Island::Kind;
     const Cancellation::Check check;
-    result = EfficiencyResult();
     const Position::State &position = game.position();
     const bool beginner = position.board.cells.rows() == 9 && position.board.cells.cols() == 9 && position.board.totalMines == 10;
     const Thresholds points = beginner ? Thresholds{1, 0.2L, 0.5L, 1} : Thresholds{1, 0.5L, 1, 2};
     if (opening(position)) {
         result.grade = Grade::Opening;
-        return;
+        return true;
     }
 
     Workspace &workspace = getWorkspace();
     Workspace::Board &board = workspace.board;
-    Position::Pool &positions = workspace.positions;
-    Position::State state(position.board);
-    prepare(position, state, positions, board);
+    Position::Pool &positions = rating.positions;
+    Position::State &state = rating.position;
+    ThrP::Result &answer = rating.thrResult;
+    thrp::BruteForce::Pool &search = rating.exact;
     DynamicBitset &island = workspace.island;
-    islands(board, island);
     EfficiencyResult::Island &info = result.island;
-    if (island.any()) {
-        info.before = cost(board, position, island);
-        if (!check.running()) return;
-        bool inside = island.test(move.cell);
-        if (move.kind == zini::Move::Kind::Chord) {
-            const span<const int> near = board.neighbors.adjacent(move.cell);
-            for (int i = 0; i < near.size; ++i)
-                if (island.test(near[i]) && (!position.flags.test(near[i]) || (move.removeFlags & (1 << i)))) inside = true;
+    if (rating.step == State::Step::Start) {
+        prepare(position, state, positions, board);
+        if (Cancellation::Check().cancelled()) return false;
+        islands(board, island);
+        if (island.any()) {
+            info.before = cost(board, position, island);
+            if (!check.running()) return false;
+            bool inside = island.test(move.cell);
+            if (move.kind == zini::Move::Kind::Chord) {
+                const span<const int> near = board.neighbors.adjacent(move.cell);
+                for (int i = 0; i < near.size; ++i)
+                    if (island.test(near[i]) && (!position.flags.test(near[i]) || (move.removeFlags & (1 << i)))) inside = true;
+            }
+            if (inside) {
+                info.kind = Kind::Inside;
+                info.spent = move.clicks(position);
+                Game trial(game.mines(), position.board, position.flags, position.usedFlags, position.opens);
+                move.apply(trial);
+                for (int cell = 0; cell < island.size(); ++cell)
+                    if (probability::ObservedBoard().isNumber(trial.position().board.cells[0][cell])) island.reset(cell);
+                info.after = cost(board, trial.position(), island);
+                result.grade = info.spent + info.after > info.before ? Grade::Blunder : Grade::Best;
+                return true;
+            }
+            info.kind = Kind::Skipped;
         }
-        if (inside) {
-            info.kind = Kind::Inside;
-            info.spent = move.clicks(position);
-            Game trial(game.mines(), position.board, position.flags, position.usedFlags, position.opens);
-            move.apply(trial);
-            for (int cell = 0; cell < island.size(); ++cell)
-                if (probability::ObservedBoard().isNumber(trial.position().board.cells[0][cell])) island.reset(cell);
-            info.after = cost(board, trial.position(), island);
-            result.grade = info.spent + info.after > info.before ? Grade::Blunder : Grade::Best;
-            return;
-        }
-        info.kind = Kind::Skipped;
-    }
 
-    if (info.kind == Kind::Skipped) {
-        island.forEachSetBit([&](int cell) {
-            if (board.mines.test(cell)) return;
-            const auto [row, col] = state.board.pos(cell);
-            state.board.cells[row][col] = (probability::ObservedBoard::CellState)game.number(col, row);
-            state.flags.reset(cell);
-        });
-        state.opens += info.before;
-        Position().rebuild(state, positions);
+        if (info.kind == Kind::Skipped) {
+            island.forEachSetBit([&](int cell) {
+                if (board.mines.test(cell)) return;
+                const auto [row, col] = state.board.pos(cell);
+                state.board.cells[row][col] = (probability::ObservedBoard::CellState)game.number(col, row);
+                state.flags.reset(cell);
+            });
+            state.opens += info.before;
+            Position().rebuild(state, positions);
+        }
+        ThrP().start(state, positions, config, model, rating.requested, search, answer);
+        if (!check.running()) return false;
+        rating.step = State::Step::Best;
     }
-    ThrP::Result answer;
-    thrp::BruteForce::Pool &search = workspace.exact;
-    vector<int> &requested = workspace.requested;
-    requested.clear();
-    ThrP().start(state, positions, config, model, requested, search, answer);
-    if (!check.running()) return;
     result.engine = answer.engine;
     result.outOfRange = answer.outOfRange;
     if (answer.engine == Engine::MoveProof) {
@@ -403,27 +402,34 @@ void Review::analyze(Game &game, const zini::Move &move, const ThrP::Config &con
     } else if (answer.engine == Engine::BruteForce) {
         result.scoring = answer.bruteForce->scoring;
         const unsigned long long limit = config.exact->queryLimit;
-        ThrP().advance(limit ? limit : ~0ULL, search, answer);
-        search.clear();
-        thrp::BruteForce::Result &exact = *answer.bruteForce;
-        if (!check.running() || exact.recommended < 0) return;
-        const thrp::BruteForce::Result::Move best = exact.moves[exact.recommended];
-        const bool probability = result.scoring.probability();
-        if (best.move == move) {
-            result.candidates.push_back({move, true, (double)best.score});
-            result.hasLoss = true;
-            result.loss = 0;
-            result.grade = Grade::Best;
-            return;
+        thrp::BruteForce::Result &bestResult = *answer.bruteForce;
+        if (rating.step == State::Step::Best) {
+            ThrP().advance(limit ? std::min(256ULL, limit - bestResult.queries) : 256, search, answer);
+            if (!check.running() || (search.searching() && (!limit || bestResult.queries < limit))) return false;
+            if (bestResult.recommended < 0) return true;
+            const thrp::BruteForce::Result::Move &best = bestResult.moves[bestResult.recommended];
+            if (best.move == move) {
+                result.candidates.push_back({move, true, (double)best.score});
+                result.hasLoss = true;
+                result.loss = 0;
+                result.grade = Grade::Best;
+                return true;
+            }
+            search.clear();
+            if (!thrp::BruteForce().startMoves(state, positions, {&move, 1}, *config.exact, search, rating.played)) return true;
+            rating.step = State::Step::Played;
+            return false;
         }
-        thrp::BruteForce solver;
-        if (!solver.startMoves(state, positions, {&move, 1}, *config.exact, search, exact)) return;
-        solver.advanceTo(limit ? limit : ~0ULL, best.completed, search, exact);
-        search.clear();
-        if (!check.running()) return;
+        const thrp::BruteForce::Result::Move &best = bestResult.moves[bestResult.recommended];
+        thrp::BruteForce::Result &exact = rating.played;
+        const bool probability = result.scoring.probability();
+        thrp::BruteForce().advanceTo(limit ? std::min(256ULL, limit - exact.queries) : 256, best.completed, search, exact);
+        if (!check.running()) return false;
+        if (search.searching() && (!limit || exact.queries < limit) &&
+            (exact.recommended < 0 || exact.moves[exact.recommended].completed < best.completed)) return false;
         if (exact.recommended < 0 || exact.moves[exact.recommended].completed != best.completed) {
             result.candidates.push_back({best.move, true, (double)best.score});
-            return;
+            return true;
         }
         const thrp::BruteForce::Result::Move &played = exact.moves[exact.recommended];
         const long double gap = probability ? (long double)(best.won - played.won) / exact.totalLayouts
@@ -436,61 +442,75 @@ void Review::analyze(Game &game, const zini::Move &move, const ThrP::Config &con
         result.candidates.push_back({played.move, true, (double)played.score});
         if (gap < 0) std::swap(result.candidates[0], result.candidates[1]);
     }
+    return true;
 }
 
-void Review::analyze(Game &game, const zini::Move &move, const WinRate::Config &config, WinRateResult &result) {
+bool Review::advance(Game &game, const zini::Move &move, const WinRate::Config &config, State &rating) {
+    WinRateResult &result = rating.win;
     using Engine = WinRate::Result::Engine;
-    result = WinRateResult();
     const Position::State &position = game.position();
     if (opening(position)) {
         result.grade = Grade::Opening;
-        return;
+        return true;
     }
     Workspace &workspace = getWorkspace();
     Workspace::Board &board = workspace.board;
-    Position::Pool &positions = workspace.positions;
-    Position::State state(position.board);
-    prepare(position, state, positions, board);
-    if (board.safe.any()) {
-        result.engine = Engine::Safe;
-        result.hasSafe = true;
-        board.safe.forEachSetBit([&](int cell) {
-            result.candidates.push_back({zini::ClickPlans().open(cell).move, false, 0});
-        });
-        if (move.kind == zini::Move::Kind::Open) result.playedSafe = board.safe.test(move.cell);
-        else {
-            result.playedSafe = true;
-            const span<const int> near = board.neighbors.adjacent(move.cell);
-            for (int i = 0; i < near.size; ++i) {
-                const int n = near[i];
-                if (!board.frontier.hidden.test(n)) continue;
-                const bool flag = (move.addFlags & (1 << i)) || (position.flags.test(n) && !(move.removeFlags & (1 << i)));
-                if (flag == board.safe.test(n)) result.playedSafe = false;
+    Position::Pool &positions = rating.positions;
+    Position::State &state = rating.position;
+    if (rating.step == State::Step::Start) {
+        prepare(position, state, positions, board);
+        if (Cancellation::Check().cancelled()) return false;
+        if (board.safe.any()) {
+            result.engine = Engine::Safe;
+            result.hasSafe = true;
+            board.safe.forEachSetBit([&](int cell) {
+                result.candidates.push_back({zini::ClickPlans().open(cell).move, false, 0});
+            });
+            if (move.kind == zini::Move::Kind::Open) result.playedSafe = board.safe.test(move.cell);
+            else {
+                result.playedSafe = true;
+                const span<const int> near = board.neighbors.adjacent(move.cell);
+                for (int i = 0; i < near.size; ++i) {
+                    const int n = near[i];
+                    if (!board.frontier.hidden.test(n)) continue;
+                    const bool flag = (move.addFlags & (1 << i)) || (position.flags.test(n) && !(move.removeFlags & (1 << i)));
+                    if (flag == board.safe.test(n)) result.playedSafe = false;
+                }
             }
+            result.grade = result.playedSafe ? Grade::Best : Grade::Blunder;
+            return true;
         }
-        result.grade = result.playedSafe ? Grade::Best : Grade::Blunder;
-        return;
     }
 
-    WinRate::Result answer;
-    winrate::AnytimeSearch::Pool &search = workspace.search;
-    vector<int> &requested = workspace.requested;
-    WinRate::Config eval = config;
-    if (eval.exact.hasValue()) eval.exact->rootMode = winrate::BruteForce::Config::RootMode::All;
+    WinRate::Result &answer = rating.winResult;
+    winrate::AnytimeSearch::Pool &search = rating.search;
+    vector<int> &requested = rating.requested;
     bool found = false;
     auto add = [&](int cell, long double score) {
         if (cell == move.cell) found = true;
         result.candidates.push_back({zini::ClickPlans().open(cell).move, true, (double)score});
     };
-    requested.clear();
     const Cancellation::Check check;
     for (;;) {
-        WinRate().start(state, positions, eval, requested, search, answer);
-        if (!check.running()) return;
-        if (!requested.size) result.engine = answer.engine;
+        if (rating.step == State::Step::Start) {
+            WinRate::Config eval = config;
+            if (eval.exact.hasValue()) eval.exact->rootMode = winrate::BruteForce::Config::RootMode::All;
+            WinRate().start(state, positions, eval, requested, search, answer);
+            if (!check.running()) return false;
+            if (!requested.size) result.engine = answer.engine;
+            if (answer.engine == Engine::Anytime) {
+                const optional<long long> &budget = eval.anytime->recommendationBudget;
+                rating.remaining = budget.hasValue() ? *budget : 0;
+            }
+            rating.step = requested.size ? State::Step::Played : State::Step::Best;
+        }
         if (answer.engine == Engine::Anytime) {
-            const optional<long long> &budget = eval.anytime->recommendationBudget;
-            if (budget.hasValue() && *budget > 0) WinRate().advance(state, positions, *budget, search, answer);
+            if (rating.remaining > 0 && search.searching()) {
+                const long long before = answer.anytime->nodes;
+                WinRate().advance(state, positions, std::min(4096LL, rating.remaining), search, answer);
+                rating.remaining -= answer.anytime->nodes - before;
+                if (!check.running() || (rating.remaining > 0 && search.searching())) return false;
+            }
             search.clear();
             const vector<winrate::AnytimeSearch::Result::Move> &moves = answer.anytime->moves;
             for (int i = 0; i < moves.size; ++i) add(moves[i].cell, moves[i].value);
@@ -507,8 +527,10 @@ void Review::analyze(Game &game, const zini::Move &move, const WinRate::Config &
             break;
         }
         requested.push_back(move.cell);
+        rating.step = State::Step::Start;
     }
     grade(move, result, 1e-9, {0.05, 0.02, 0.07, 0.15});
+    return true;
 }
 
 } // 命名空间 mss

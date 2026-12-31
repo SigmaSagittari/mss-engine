@@ -4,7 +4,7 @@ import {cellCoordinate, neighbors, drawViewport} from "./board.js";
 import {formatPercent, formatWeightedScore, isProbabilityScore, distribution} from "./results.js";
 
 const rows = byId("candidate-rows");
-let chosen, hovered, filter, entries = [], board, result, win;
+let task, chosen, hovered, filter, entries = [], board, result, win;
 
 export function moveLabel(move, state) {
     const cell = cellCoordinate(move.cell, state);
@@ -45,6 +45,7 @@ export function activeMove() {
 function paintPreview() {
     if (!board) return;
     const index = activeMove();
+    if (!win) task?.selectDetail(index);
     const item = entries.find(e => e.index === index) ??
         entries.find(e => e.index === result?.recommended[0]);
     board.preview = item?.preview;
@@ -94,7 +95,8 @@ export function filterAt(cell) {
     paintPreview();
 }
 export function resetSelection() { chosen = hovered = filter = null; }
-export function candidates(state, data, winRate) {
+export function candidates(state, data, winRate, handle) {
+    task = handle;
     win = winRate;
     board = state;
     result = data;

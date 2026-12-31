@@ -1,10 +1,10 @@
 #include "algo/probability_engine/shape_solver/dfs_solver.h"
 
-#include "core/cancellation.h"
 #include <algorithm>
 #include <limits>
 
 #include "core/algorithm/combination.h"
+#include "core/cancellation.h"
 #include "core/compiler.h"
 #include "core/datastructure/grid.h"
 
@@ -54,7 +54,7 @@ MSS_NOINLINE ShapeSolverDfs::Workspace &ShapeSolverDfs::getWorkspace() {
     return workspace;
 }
 
-template <bool interruptible, typename Callback> void ShapeSolverDfs::enumerateAssignments(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes, ShapeSolverType::Boxes boxes, Callback &&callback) {
+template <typename Callback> void ShapeSolverDfs::enumerateAssignments(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes, ShapeSolverType::Boxes boxes, Callback &&callback) {
     Workspace &workspace = getWorkspace();
     vector<char> &assignment = workspace.enumerate.assignment;
     vector<Workspace::Enumerate::Frame> &frames = workspace.enumerate.frames;
@@ -92,54 +92,55 @@ template <bool interruptible, typename Callback> void ShapeSolverDfs::enumerateA
 
     frames.clear();
     frames.push_back({0, 0, -1, 0, 1.0L});
-    const Cancellation::Check check;
-    unsigned visits = 0;
-    while (frames.size > 0) {
-        if constexpr (interruptible) {
-            if (!(++visits & 1023) && !check.running()) return;
-        }
-        Workspace::Enumerate::Frame &frame = frames.data[frames.size - 1];
-        const int index = frame.index;
-        const bool complete = index == boxCount;
-        if (complete || frame.nextMine > boxes[index].count) {
-            if (complete) callback(assignment, frame.ways);
-            const int appliedIndex = frame.appliedIndex;
-            const int appliedMine = frame.appliedMine;
-            frames.size -= 1;
-            if (appliedIndex >= 0) {
-                const int appliedMaxMine = (int)boxes[appliedIndex].count;
-                for (int link = constraints.boxHead.data[appliedIndex]; link >= 0; link = constraints.constraintNext.data[link]) {
-                    const int constraint = constraints.constraintIds.data[link];
-                    constraints.currentSum.data[constraint] -= appliedMine;
-                    constraints.assignedSize.data[constraint] -= appliedMaxMine;
+    Cancellation::Check().dispatch([&]<bool Cancellable>(Cancellation *task) {
+        unsigned visits = 0;
+        while (frames.size > 0) {
+            if constexpr (Cancellable) {
+                if (!(++visits & 1023) && !task->running()) return;
+            }
+            Workspace::Enumerate::Frame &frame = frames.data[frames.size - 1];
+            const int index = frame.index;
+            const bool complete = index == boxCount;
+            if (complete || frame.nextMine > boxes[index].count) {
+                if (complete) callback(assignment, frame.ways);
+                const int appliedIndex = frame.appliedIndex;
+                const int appliedMine = frame.appliedMine;
+                frames.size -= 1;
+                if (appliedIndex >= 0) {
+                    const int appliedMaxMine = (int)boxes[appliedIndex].count;
+                    for (int link = constraints.boxHead.data[appliedIndex]; link >= 0; link = constraints.constraintNext.data[link]) {
+                        const int constraint = constraints.constraintIds.data[link];
+                        constraints.currentSum.data[constraint] -= appliedMine;
+                        constraints.assignedSize.data[constraint] -= appliedMaxMine;
+                    }
+                }
+                continue;
+            }
+
+            const int maxMine = boxes[index].count;
+            const int mine = frame.nextMine++;
+            assignment.data[index] = (char)mine;
+            bool valid = true;
+            for (int link = constraints.boxHead.data[index]; link >= 0; link = constraints.constraintNext.data[link]) {
+                const int constraint = constraints.constraintIds.data[link];
+                const int sum = constraints.currentSum.data[constraint] + mine;
+                const int remaining = constraints.constraintMaxAdd.data[constraint] - (constraints.assignedSize.data[constraint] + maxMine);
+                if (sum > constraints.constraintSum.data[constraint] || sum + remaining < constraints.constraintSum.data[constraint]) {
+                    valid = false;
+                    break;
                 }
             }
-            continue;
-        }
+            if (!valid)
+                continue;
 
-        const int maxMine = boxes[index].count;
-        const int mine = frame.nextMine++;
-        assignment.data[index] = (char)mine;
-        bool valid = true;
-        for (int link = constraints.boxHead.data[index]; link >= 0; link = constraints.constraintNext.data[link]) {
-            const int constraint = constraints.constraintIds.data[link];
-            const int sum = constraints.currentSum.data[constraint] + mine;
-            const int remaining = constraints.constraintMaxAdd.data[constraint] - (constraints.assignedSize.data[constraint] + maxMine);
-            if (sum > constraints.constraintSum.data[constraint] || sum + remaining < constraints.constraintSum.data[constraint]) {
-                valid = false;
-                break;
+            for (int link = constraints.boxHead.data[index]; link >= 0; link = constraints.constraintNext.data[link]) {
+                const int constraint = constraints.constraintIds.data[link];
+                constraints.currentSum.data[constraint] += mine;
+                constraints.assignedSize.data[constraint] += maxMine;
             }
+            frames.push_back({index + 1, 0, index, mine, frame.ways * Combination().chooseSmall(maxMine, mine)});
         }
-        if (!valid)
-            continue;
-
-        for (int link = constraints.boxHead.data[index]; link >= 0; link = constraints.constraintNext.data[link]) {
-            const int constraint = constraints.constraintIds.data[link];
-            constraints.currentSum.data[constraint] += mine;
-            constraints.assignedSize.data[constraint] += maxMine;
-        }
-        frames.push_back({index + 1, 0, index, mine, frame.ways * Combination().chooseSmall(maxMine, mine)});
-    }
+    });
 }
 
 ShapeSolverType::Distribution ShapeSolverDfs::analyze(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes, ShapeSolverType::Boxes boxes, vectorPool<long double> &values) {
@@ -154,7 +155,7 @@ ShapeSolverType::Distribution ShapeSolverDfs::analyze(const Structure::Shape &sh
     ways.resize(maxMineCount + 1);
     std::fill(ways.data, ways.data + ways.size, 0.0L);
     moments.resize(maxMineCount + 1, boxCount, 0.0L);
-    enumerateAssignments<false>(shape, shapes, boxes, [&](const vector<char> &assignment, long double weight) {
+    enumerateAssignments(shape, shapes, boxes, [&](const vector<char> &assignment, long double weight) {
         int mineCount = 0;
         for (int box = 0; box < boxCount; ++box)
             mineCount += assignment.data[box];
@@ -163,6 +164,7 @@ ShapeSolverType::Distribution ShapeSolverDfs::analyze(const Structure::Shape &sh
             moments[mineCount][box] += weight * assignment.data[box];
     });
 
+    if (Cancellation::Check().cancelled()) return {};
     int start = 0;
     while (start <= maxMineCount && ways.data[start] == 0.0L)
         ++start;
@@ -213,7 +215,7 @@ void ShapeSolverDfs::observe(const Structure::Shape &shape, const Structure::Poo
     values.data.resize(accumulated.count + 3 * stride);
     std::fill(values.data.data, values.data.data + accumulated.count, 0.0L);
 
-    enumerateAssignments<false>(shape, shapes, boxes, [&](const vector<char> &assignment, long double weight) {
+    enumerateAssignments(shape, shapes, boxes, [&](const vector<char> &assignment, long double weight) {
         int componentMines = 0;
         int first = 0;
         convolution.count = 1;
@@ -253,6 +255,7 @@ void ShapeSolverDfs::observe(const Structure::Shape &shape, const Structure::Poo
                 values.data.data[accumulated.offset + componentMines * stride + first + neighbor] += weight * values.data.data[convolution.offset + neighbor];
     });
 
+    if (Cancellation::Check().cancelled()) return;
     int starts[9];
     int ends[9];
     for (int neighborMines = 0; neighborMines <= 8; ++neighborMines) {
@@ -274,7 +277,7 @@ void ShapeSolverDfs::observe(const Structure::Shape &shape, const Structure::Poo
 }
 
 void ShapeSolverDfs::forEachAssignment(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes, ShapeSolverType::Boxes boxes, const std::function<void(const vector<char> &assignment, long double ways)> &callback) {
-    enumerateAssignments<true>(shape, shapes, boxes, callback);
+    enumerateAssignments(shape, shapes, boxes, callback);
 }
 
 ShapeSolverDfs::Assignments ShapeSolverDfs::buildAssignments(const Structure::Shape &shape, const Structure::Pool::Shapes &shapes, ShapeSolverType::Boxes boxes, AssignmentStorage &storage) {
@@ -298,7 +301,8 @@ ShapeSolverDfs::Assignments ShapeSolverDfs::buildAssignments(const Structure::Sh
     groupWays.resize(groupCount);
     std::fill(groupWays.data, groupWays.data + groupWays.size, 0.0L);
 
-    enumerateAssignments<false>(shape, shapes, boxes, [&](const vector<char> &assignment, long double weight) {
+    Cancellation::Pause pause;
+    enumerateAssignments(shape, shapes, boxes, [&](const vector<char> &assignment, long double weight) {
         int mineCount = 0;
         for (int box = 0; box < boxCount; ++box)
             mineCount += assignment.data[box];

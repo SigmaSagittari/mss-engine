@@ -259,6 +259,7 @@ bool BruteForce::collect(Pool &pool, Position::State &position, Position::Pool &
         if (!check.running()) return false;
         mines.resize(rows, cols, 0);
         const Position::ProbabilityResult probability = Position().analyzeProbability(position, positions);
+        if (Cancellation::Check().cancelled()) return false;
         for (int i = 0; i < rows * cols; ++i)
             if (position.basic.marks[0][i] == probability::Basic::Mark::F) mines[0][i] = 1;
         Position().mineCells(position, probability, positions.probabilities, [&](int cell) { mines[0][cell] = 1; });
@@ -319,6 +320,7 @@ bool BruteForce::initialize(Position::State &position, Position::Pool &positions
     result.scoring = pool.scoring = config.scoring;
     result.minThrP = pool.minThrP = config.minThrP;
     long double ways = std::round(Position().countWays(position, positions));
+    if (Cancellation::Check().cancelled()) return false;
     assert_(config.minThrP.denominator > 0 && config.jointLimit >= 0, "暴力筛选门槛或上限无效");
     if (!ways) return true;
     if (ways > config.jointLimit) return false;
