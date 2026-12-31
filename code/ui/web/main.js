@@ -1,4 +1,4 @@
-import {request} from "./api.js";
+import {request,interrupt} from "./api.js";
 import {byId, textElement, updateText} from "./view.js";
 import {tr, formatCount} from "./i18n.js";
 import {displayBoard} from "./board.js";
@@ -23,7 +23,8 @@ function notify(text) {
     message.textContent = text;
 }
 function fail(error) {
-    if (error.message !== "IllegalAction") notify(tr("requestFailed") + " " + error.message);
+    if (error.message === "ModelUnavailable") notify(tr("modelUnavailable"));
+    else if (error.message !== "IllegalAction") notify(tr("requestFailed") + " " + error.message);
 }
 function sequence(operation) {
     actions = actions.then(operation).catch(fail);
@@ -164,8 +165,8 @@ function publish(data, fresh) {
     if (!data.probability && probability.checked) play.probability = previous;
     render();
     if (finished) {
-        request("play/result").then(({zini}) => {
-            if (id === epoch) {
+        request("play/result").then(({zini,cancelled}) => {
+            if (!cancelled && id === epoch) {
                 play.zini = zini;
                 render();
             }
@@ -199,6 +200,7 @@ function seek(index, delta = 0) {
 byId("play-until-no-safe").onclick = () => sequence(() => operate("play/action", {kind:"playUntilNoSafe"}));
 
 function enter(next) {
+    interrupt();
     ++epoch;
     notify("");
     analysis.leave();
@@ -218,7 +220,9 @@ async function change(next) {
     if (next === "play") {
         if (!play.finished) await refreshProbability();
         else if (play.zini == null) {
-            play.zini = (await request("play/result")).zini;
+            const result = await request("play/result");
+            if (result.cancelled) return;
+            play.zini = result.zini;
             render();
         }
     }
@@ -243,7 +247,10 @@ async function send(target) {
 
 for (const radio of document.querySelectorAll('[name="workspace"]')) {
     const target = radio.id.split("-")[0];
-    radio.onchange = () => sequence(() => change(target));
+    radio.onchange = () => {
+        interrupt();
+        sequence(() => change(target));
+    };
     const button = byId("send-"+target);
     button.onclick = () => {
         const source = mode;

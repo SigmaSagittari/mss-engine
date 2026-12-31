@@ -129,21 +129,15 @@ struct BruteForce {
     struct Fixed;
     struct Workspace;
     Workspace &getWorkspace();
-    void startMoves(Pool::Search &search, span<const zini::Move> requested);
     bool initialize(Position::State &position, Position::Pool &positions, const Config &config, Pool &pool, Result &result);
     bool collect(Pool &pool, Position::State &position, Position::Pool &positions, const Config &config, Result &result);
     void retain(Pool::Search &search, const Grid<char> &mines, int threeBV, int minimum, int budget);
-    void reduce(Pool::Search &search);
     bool same(const Pool::Search &search, int cell, int digit);
     template <bool Cancellable>
-    void prepareActions(Cancellation *task, Pool::Search &s);
-    template <bool Cancellable>
-    void generate(Cancellation *task, Pool::Search &search);
+    void generate(Cancellation *task, Pool::Search &search, const vector<int> *requested);
     U128 identity(const Pool::Search &search, int id);
     void buildPlans(Pool::Search &search, int id);
     Fixed score(Pool::Search &search, int id, int clicks);
-    template <class Plan>
-    bool survives(const Pool::Search &search, const Plan &plan, int id);
     template <bool Cancellable>
     void extend(Cancellation *task, Pool::Search &search);
     Fixed discount(Pool::Search &search, mss::size_t first, int count, int &wins);
@@ -151,8 +145,6 @@ struct BruteForce {
     void begin(Cancellation *task, Pool::Search &search, mss::size_t first, int count, Fixed need);
     void reveal(Pool::Search &search, int id);
     void undo(Pool::Search &search);
-    template <bool Cancellable>
-    void group(Cancellation *task, Pool::Search &search);
     void estimate(Pool::Search &search);
     template <bool Cancellable>
     bool tighten(Cancellation *task, Pool::Search &search, Grid<char> &mines, unsigned long long &remaining);

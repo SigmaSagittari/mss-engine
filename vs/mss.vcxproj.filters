@@ -153,6 +153,15 @@
     <ClCompile Include="..\code\algo\thrp_engine\strategy\network\network.cpp">
       <Filter>algo\thrp_engine\strategy\network</Filter>
     </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\strategy\network\network_cpu.cpp">
+      <Filter>algo\thrp_engine\strategy\network</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\strategy\network\network_prepare.cpp">
+      <Filter>algo\thrp_engine\strategy\network</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\algo\thrp_engine\strategy\network\network_type.cpp">
+      <Filter>algo\thrp_engine\strategy\network</Filter>
+    </ClCompile>
     <ClCompile Include="..\code\algo\thrp_engine\thrp.cpp">
       <Filter>algo\thrp_engine</Filter>
     </ClCompile>
@@ -210,9 +219,6 @@
     <ClCompile Include="..\code\algo\zini_engine\base\three_bv.cpp">
       <Filter>algo\zini_engine\base</Filter>
     </ClCompile>
-    <ClCompile Include="..\code\algo\zini_engine\base\topology.cpp">
-      <Filter>algo\zini_engine\base</Filter>
-    </ClCompile>
     <ClCompile Include="..\code\algo\zini_engine\board_gen\astras_zini.cpp">
       <Filter>algo\zini_engine\board_gen</Filter>
     </ClCompile>
@@ -232,6 +238,9 @@
       <Filter>algo\zini_engine\dom</Filter>
     </ClCompile>
     <ClCompile Include="..\code\core\algorithm\combination.cpp">
+      <Filter>core\algorithm</Filter>
+    </ClCompile>
+    <ClCompile Include="..\code\core\algorithm\neighbors.cpp">
       <Filter>core\algorithm</Filter>
     </ClCompile>
     <ClCompile Include="..\code\game\game.cpp">
@@ -313,6 +322,15 @@
     <ClInclude Include="..\code\algo\thrp_engine\strategy\network\network.h">
       <Filter>algo\thrp_engine\strategy\network</Filter>
     </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\strategy\network\network_cpu.h">
+      <Filter>algo\thrp_engine\strategy\network</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\strategy\network\network_prepare.h">
+      <Filter>algo\thrp_engine\strategy\network</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\algo\thrp_engine\strategy\network\network_type.h">
+      <Filter>algo\thrp_engine\strategy\network</Filter>
+    </ClInclude>
     <ClInclude Include="..\code\algo\thrp_engine\thrp.h">
       <Filter>algo\thrp_engine</Filter>
     </ClInclude>
@@ -376,9 +394,6 @@
     <ClInclude Include="..\code\algo\zini_engine\base\three_bv.h">
       <Filter>algo\zini_engine\base</Filter>
     </ClInclude>
-    <ClInclude Include="..\code\algo\zini_engine\base\topology.h">
-      <Filter>algo\zini_engine\base</Filter>
-    </ClInclude>
     <ClInclude Include="..\code\algo\zini_engine\board_gen\astras_zini.h">
       <Filter>algo\zini_engine\board_gen</Filter>
     </ClInclude>
@@ -413,6 +428,9 @@
       <Filter>algo\zini_engine\dom</Filter>
     </ClInclude>
     <ClInclude Include="..\code\core\algorithm\combination.h">
+      <Filter>core\algorithm</Filter>
+    </ClInclude>
+    <ClInclude Include="..\code\core\algorithm\count_bits.h">
       <Filter>core\algorithm</Filter>
     </ClInclude>
     <ClInclude Include="..\code\core\algorithm\neighbors.h">

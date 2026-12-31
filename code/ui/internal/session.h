@@ -11,7 +11,7 @@ struct Session {
     enum class Error {
         InvalidJson, InvalidRequest, UnknownEndpoint, // 文本、字段、路径
         InvalidState, IllegalAction, InvalidFragment, // 局面、操作、分享片段
-        NoTask, BudgetExceeded                        // 任务不存在、资源超限
+        NoTask, BudgetExceeded, ModelUnavailable      // 任务不存在、资源超限、网络权重未加载
     };
 
     Session();
@@ -19,16 +19,16 @@ struct Session {
     Session(const Session &) = delete;
     Session &operator=(const Session &) = delete;
 
-    // 仅这两个入口可与 handle 并发。编号对应调用方的 task，过期信号不会取消新请求。
-    void stop(int task);
+    // 仅这两个入口可与 handle 并发。只停止指定编号的任务，含尚未出队的任务，互不干扰。
+    void stop(long long task);
     // task/progress {task,detail?}。找盘返回计数，搜索消费上一份快照并预约下一份。
     // detail 为胜率格号或效率招法下标，-1 省略胜率明细或取效率推荐招。终态始终完整。
-    std::string progress(int task, int detail) const;
+    std::string progress(long long task, int detail) const;
 
     // 原生文件与 Worker 共用二进制权重包，校验通过后替换。
     bool loadModel(span<const unsigned char> bytes);
 
-    // 长任务可传正整数 task。task/stop 与 task/progress 由原生传输层直接处理。
+    // 长任务的 task 为会话内递增的正整数。task/stop 与 task/progress 由原生传输层直接处理。
     // 中止首层或复盘时返回 {cancelled:true}，可原样重试；中止续搜时返回可恢复的当前快照。
     // 找盘 advance 省略 attemptBudget 时持续到命中或停止。
     // HTTP POST 与 Worker 消息共用 path 和 UTF-8 JSON 对象。以下路径统一加 /api/ 前缀。
@@ -39,7 +39,7 @@ struct Session {
     //   Spec = {rows,cols,mines}，各边 1..100，格号从 0 行优先。
     //   Ratio = {numerator,denominator}。超出 JS 安全范围的计数和预算统一用十进制串。
     //   Action = {kind:open|chord|flag|unflag,cell}；Move = {kind:open|chord,cell,addFlags,removeFlags}，
-    //   掩码位序同 Topology。flags、requested、opening 均为互异格号数组。
+    //   掩码位序同 Neighbors。flags、requested、opening 均为互异格号数组。
     //   Board = {rows,cols,mines,cells,flags,opens,candidates?}，cells 为行优先字符串，字符 ?012345678MS。分析中默认全部旗已使用。
     //   candidates 是独立的 G 标记格号数组，效率分析可指定数字格双击，M/S 为强制雷/安全。Layout = {rows,cols,mines,layout}，layout 为行优先 01 串。
     //   Replay = {rows,cols,mines,source,actions,cursor}，source 为 {layout}。
@@ -53,7 +53,7 @@ struct Session {
     // play/probability {} 仅用于进行中的对局，返回 {totalWays,mineProbability}，已揭格为 null。
     // play/new、play/action、play/seek、play/eff/accept、editor/play、reviewer/play 可传 probability 布尔值，默认关闭。
     // 开启时进行中的至多 1024 格对局随 Play 返回 probability；更大盘面单独请求。
-    // 找盘采纳后 cursor 为零时附 opening 最大零区格号，普通开局和分享码不保存。
+    // 找盘采纳后 cursor 为零且有零区时附 opening 最大零区格号，普通开局和分享码不保存。
     //   play/new {rows,cols,mines} -> Play，标准难度也传 Spec。首次开格时随机布雷，保证该格安全。
     //   play/action Action 或 {kind:playUntilNoSafe} -> Play，自动操作逐次记入原始流。
     //   play/seek {cursor} -> Play，向后逐次 Game::undo，向前重放。保留已生成雷图和失败前历史；
@@ -62,7 +62,7 @@ struct Session {
     //   play/result {} -> {zini}，仅终局可查询。
     //   play/reviewer {} -> {length,rows,cols,mines,generated}（须终局，载入复盘并定位到起点）。
     //   play/eff/start {rows,cols,mines,seed,target:Ratio,verifyDom,threads?} -> Progress，seed 仅用作找盘起点，为高位在前的 32 位十六进制串。
-    //   threads 省略或 WASM 下固定为 1；本机多核下钳制在 [1, maxThreads] 内。
+    //   threads 省略或为 0 时用 1，原生最多用 maxThreads，Wasm 始终用 1。
     //   play/eff/advance {attemptBudget?}、play/eff/progress {}、play/eff/stop {} -> Progress。
     //   Progress = {status:Searching|Found|Stopped,attempts,domCalls}，命中另带 {opening,board:Layout,threeBV,dom}。
     //   命中盘未用精确复核时 dom 为 null。play/eff/accept {} -> Play，采用命中雷图，保留自由首击。
@@ -81,8 +81,8 @@ struct Session {
     //   WinConfig = {exact?:{layoutLimit,threads,rootMode,cacheMemoryLimit},
     //     anytime?:{rootWidth,secondWidth,deeperWidth,templatePrefix,risk?:{coarsePrefix,eventLimit},recommendationBudget?}}。
     //   ThrConfig = {exact?:{scoring:ThrP|Eff|Ceff|ZiniMatch,minThrP:Ratio,jointLimit,jointMemoryBytes,queryLimit},
-    //     fallback:None|JavaSafeEff|Network|PreferNetwork,winRate?:WinConfig}。
-    //   Network（旧名 PreferNetwork）初级按 None 处理，中级自动调节，高级固定低斜率。
+    //     fallback:None|JavaSafeEff|Network,winRate?:WinConfig}。启用后备策略时提供 winRate。
+    //   Network 初级按 None 处理，中级自动调节，高级固定低斜率。需要网络但未加载权重时返回 ModelUnavailable。
     //   两种搜索输出均含 {engine,searching,moves,recommended}，recommended 为 moves 下标数组，无推荐为 []。
     //   WinResult.engine = None|Safe|LowRisk|Anytime|BruteForce，moves 每项含 cell；LowRisk 附 safety，
     //   BruteForce 附 wins 和顶层 layouts,nodes；Anytime 附 value,depth,outcomes:[{digit,value}],
@@ -97,12 +97,11 @@ struct Session {
     //
     // Board Editor
     //   editor/inspect {board:Layout,showDom:bool,budget?} -> {numbers,threeBV}，numbers 行优先，雷为 9。
-    //   showDom 为 false 时跳过 DOM；为 true 时调用 Dom::plan 并附 {clicks,moves:Move[]}。
+    //   showDom 为 false 时跳过 DOM。为 true 时可传 task 取消，完成后附 {clicks,moves:Move[]}。
     //   budget 为总击数上限，省略或 -1 不限，超限 clicks=-1 且 moves=[]。全雷图仅供编辑。
     //   editor/play {} -> Play，从当前自摆雷图开局。
     //
     // Reviewer
-    //   旧回放 legacy:true 可包含 playUntilNoSafe 和 idle，返回 ends 对应每个原始决策结束后的帧下标。
     //   reviewer/load Replay | {fragment} -> {length,rows,cols,mines,generated}，length 为决策手数。reviewer/frame {index} -> {board:Board,clicks,move?}，
     // 0..length 为决策前帧，length 为末帧，浏览独立于评分进度。reviewer/next {mode:Efficiency|WinRate,config}
     //   效率复盘的 BruteForce 结果另含 scoring，取值与 ThrConfig.exact.scoring 一致。

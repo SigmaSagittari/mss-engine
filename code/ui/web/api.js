@@ -6,7 +6,8 @@ if (!native && !crossOriginIsolated && navigator.serviceWorker && !navigator.ser
 }
 const worker = native ? null : new Worker("./solver_worker.js");
 export const interruptible = native || crossOriginIsolated;
-let serial = crypto.getRandomValues(new Uint32Array(1))[0] & 0x3fffffff;
+// 刷新页面仍沿用原生会话。以本页开始的微秒时间为起点，防止重用旧任务编号。
+let serial = Math.floor(performance.timeOrigin * 1000);
 let tail = Promise.resolve(), active;
 
 function post(path, body) {
@@ -69,9 +70,10 @@ async function send(path, data, task) {
 
 // 会话变更串行提交。停止与进度走独立通道，不排在正在执行的计算后面。
 export function request(path, data = {}, update, detail) {
-    const long = path === "reviewer/next" || path === "play/eff/advance" ||
+    const long = path === "reviewer/next" || path === "play/eff/advance" || path === "play/result" ||
+        path === "editor/inspect" && data.showDom ||
         path.startsWith("analysis/") && (path.endsWith("/start") || path.endsWith("/advance"));
-    if (active) interrupt();
+    if (active && path !== "url/encode") interrupt();
     const task = long ? {id:++serial, update, detail, find:path === "play/eff/advance",
         control:!native && interruptible ? new Int32Array(new SharedArrayBuffer(24)) : null} : null;
     if (task) active = task;

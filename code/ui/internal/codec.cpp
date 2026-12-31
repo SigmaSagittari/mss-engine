@@ -4,7 +4,7 @@
 #include <bit>
 #include <limits>
 
-#include "algo/zini_engine/base/topology.h"
+#include "core/algorithm/neighbors.h"
 
 namespace mss::ui {
 
@@ -239,7 +239,7 @@ struct Codec::Stream {
     }
 
     struct Workspace {
-        zini::Topology topology;
+        Neighbors neighbors;
         vector<int> free, centers, flags;
     };
 
@@ -248,11 +248,11 @@ struct Codec::Stream {
     bool replay(Game &game, const PlayState &src, PlayState &dst, int count) {
         using Kind = Review::Action::Kind;
         Workspace &workspace = getWorkspace();
-        zini::Topology &topology = workspace.topology;
+        Neighbors &neighbors = workspace.neighbors;
         vector<int> &freeCells = workspace.free;
         vector<int> &centers = workspace.centers;
         vector<int> &flagged = workspace.flags;
-        topology.reset(dst.rows, dst.cols);
+        neighbors.reset(dst.rows, dst.cols);
         const int size = dst.rows * dst.cols;
         int weights[4] = {1, 1, 1, 1};
         for (int step = 0; step < count; ++step) {
@@ -267,7 +267,7 @@ struct Codec::Stream {
                 else {
                     int flags = 0;
                     bool opens = false;
-                    for (int n : topology.adjacent(i)) {
+                    for (int n : neighbors.adjacent(i)) {
                         if (game.flags().test(n)) ++flags;
                         else if (!probability::ObservedBoard().isNumber(cells[n])) opens = true;
                     }

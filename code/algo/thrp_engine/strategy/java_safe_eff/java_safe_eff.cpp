@@ -13,7 +13,7 @@ struct JavaSafeEff::Workspace {
         zini::Move move;
         int gain, exposed;
     };
-    zini::Topology topology;
+    Neighbors neighbors;
     zini::ClickPlans::Frontier frontier;
     vector<int> clears, exposure, chordAt;
     vector<Chord> chords;
@@ -45,10 +45,10 @@ bool JavaSafeEff::analyze(Position::State &position, Position::Pool &positions, 
 
     const Grid<Cell> &digits = position.board.cells;
     const int rows = digits.rows(), cols = digits.cols(), count = rows * cols;
-    zini::Topology &topology = workspace.topology;
-    topology.reset(rows, cols);
+    Neighbors &neighbors = workspace.neighbors;
+    neighbors.reset(rows, cols);
     zini::ClickPlans::Frontier &frontier = workspace.frontier;
-    zini::ClickPlans().build(topology, position.board, frontier);
+    zini::ClickPlans().build(neighbors, position.board, frontier);
     DynamicBitset &safe = workspace.safe, &mines = workspace.mines;
     safe.resize(count);
     safe.clear();
@@ -78,7 +78,7 @@ bool JavaSafeEff::analyze(Position::State &position, Position::Pool &positions, 
         if (!frontier.centers.test(cell) || digits[0][cell] == Cell::Num0) continue;
         int hidden = 0, known = 0, index = 0;
         std::uint8_t target = 0;
-        span<const int> near = topology.adjacent(cell);
+        span<const int> near = neighbors.adjacent(cell);
         for (int next : near) {
             if (mines.test(next)) {
                 target |= 1U << index;
@@ -88,13 +88,13 @@ bool JavaSafeEff::analyze(Position::State &position, Position::Pool &positions, 
             ++index;
         }
         if (!hidden || known != (int)digits[0][cell]) continue;
-        zini::Move move = zini::ClickPlans().chord(topology, frontier, position.flags, cell, target).move;
+        zini::Move move = zini::ClickPlans().chord(neighbors, frontier, position.flags, cell, target).move;
         int gain = hidden - move.clicks(position);
         if (gain < 0) continue;
         int exposed = 0;
         for (int mine : near)
             if (mines.test(mine)) {
-                for (int next : topology.adjacent(mine)) {
+                for (int next : neighbors.adjacent(mine)) {
                     if (exposure[next] == cell || !covered(next)) continue;
                     exposure[next] = cell;
                     ++exposed;
@@ -108,7 +108,7 @@ bool JavaSafeEff::analyze(Position::State &position, Position::Pool &positions, 
     nonzero.resize(count);
     std::fill_n(nonzero.data, count, 0);
     mines.forEachSetBit([&](int mine) {
-        for (int cell : topology.adjacent(mine)) nonzero[cell] = 1;
+        for (int cell : neighbors.adjacent(mine)) nonzero[cell] = 1;
     });
 
     // 先比较可能为零的明安格，再按格号比较邻接已知雷的明安格。
@@ -132,7 +132,7 @@ bool JavaSafeEff::analyze(Position::State &position, Position::Pool &positions, 
     bool hasNeutral = false;
     for (int i = 0; i < clears.size; ++i) {
         const int cell = clears[i];
-        span<const int> near = topology.adjacent(cell);
+        span<const int> near = neighbors.adjacent(cell);
         int digit = 0, reward = 0;
         bool candidate = !hasNeutral;
         for (int next : near) {

@@ -14,7 +14,7 @@ struct BvCounter {
             int slot;
             bool last;
         };
-        // 危险：仅活动格使用 slot 和前 count 个接触项。
+        // 危险：project 先写 active，再只为活动格填 slot（无后续接触时为 -1）和前 count 项，避免逐格清零。
         int slot, count;
         Contact near[8];
         bool active;

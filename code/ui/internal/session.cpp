@@ -9,11 +9,13 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <random>
 #include <thread>
 
+#include "algo/thrp_engine/strategy/network/network.h"
 #include "algo/zini_engine/base/three_bv.h"
-#include "algo/zini_engine/base/topology.h"
+#include "core/algorithm/neighbors.h"
 #include "algo/zini_engine/board_gen/eff_board_gen.h"
 #include "algo/zini_engine/dom/dom_solver.h"
 #include "algo/winrate_engine/long_term_risk/long_term_risk.h"
@@ -40,7 +42,7 @@ struct Session::State {
     };
 
     struct Analysis {
-        AnalysisState board;
+        Codec::AnalysisState board;
         Search probability, win, thr;
         winrate::LongTermRisk::Pool riskPool;
         Position::CheckError error;
@@ -70,29 +72,37 @@ struct Session::State {
     } draft, playSearch;
 
     struct Finder {
-        enum class Status { Idle, Searching, Found, Stopped };
+        enum class Status { Searching, Found, Stopped };
         Status status;
         int rows, cols, mines, threads;
         U128 nextSeed;
         zini::EffBoardGen::Progress progress;
         zini::EffBoardGen::Config config;
-        zini::EffBoardGen::Result result;
-        Finder() : status(Status::Idle), rows(0), cols(0), mines(0), threads(1), nextSeed{}, progress{}, config{} {}
-    } finder;
+        zini::EffBoardResult result;
+        Finder(int height, int width, int total, int count, U128 seed, const zini::EffBoardGen::Config &options)
+            : status(Status::Searching), rows(height), cols(width), mines(total), threads(count), nextSeed(seed),
+              progress{}, config(options) {}
+    };
+    std::unique_ptr<Finder> finder;
 
     struct Replay {
-        PlayState stream;
+        Codec::PlayState stream;
         std::unique_ptr<Game> scoring, browsing;
         vector<Review::Frame> frames;
         int scored, cursor, viewing;
         Replay() : stream{}, scored(0), cursor(0), viewing(0) {}
     } review;
 
-    int task;
+    long long task; // 当前串行请求的编号，0 表示无需进度与取消。
 #ifndef __EMSCRIPTEN__
-    std::atomic<int> stopped;
-    std::atomic<long long> attempts, domCalls;
-    std::atomic<int> active, snapshotTask, snapshotDetail;
+    std::mutex taskMutex;
+    bool finding;
+    std::atomic<bool> cancelled;
+    long long stoppedIds[16]; // 最近收到的取消编号环形槽，避免跨标签页或过期包互扰。
+    int stoppedPos;
+    zini::EffBoardGen::Progress counters;
+    std::atomic<long long> snapshotTask;
+    std::atomic<int> snapshotDetail;
     std::atomic<std::shared_ptr<const std::string>> snapshot;
 #endif
 
@@ -106,7 +116,7 @@ struct Session::State {
 #ifdef __EMSCRIPTEN__
         return !task || !(flags() & 1);
 #else
-        return !task || stopped.load(std::memory_order_relaxed) != task;
+        return !task || !cancelled.load(std::memory_order_relaxed);
 #endif
     }
 
@@ -125,8 +135,8 @@ struct Session::State {
     }
 #else
     void progress(long long count, long long calls) {
-        attempts.store(count, std::memory_order_relaxed);
-        domCalls.store(calls, std::memory_order_relaxed);
+        std::lock_guard<std::mutex> lock(taskMutex);
+        counters = {count, calls};
     }
 #endif
 
@@ -158,12 +168,12 @@ struct Session::State {
 #endif
     }
 
-    PlayState play;
+    Codec::PlayState play;
     vector<int> opening; // 仅当前找盘对局持有，不写入分享码。
     std::unique_ptr<Game> game;
-    EditorState editor;
-    std::unique_ptr<thrp::Network::Model> model;
-    zini::Topology topology;
+    Codec::EditorState editor;
+    std::unique_ptr<thrp::NetworkType::Model> model;
+    Neighbors neighbors;
     int exploded;
     JsonValue input;
     vector<int> requested, safe;
@@ -171,8 +181,8 @@ struct Session::State {
     DynamicBitset seen;
 
 #ifndef __EMSCRIPTEN__
-    State() : task(0), stopped(0), attempts(0), domCalls(0), active(0), snapshotTask(0), snapshotDetail(-1),
-              play{}, editor{}, exploded(-1) {}
+    State() : task(0), finding(false), cancelled(false), stoppedIds{}, stoppedPos(0), counters{}, snapshotTask(0),
+              snapshotDetail(-1), play{}, editor{}, exploded(-1) {}
 #else
     State() : task(0), play{}, editor{}, exploded(-1) {}
 #endif
@@ -284,7 +294,7 @@ struct Session::State {
         mask.forEachSetBit([&](int i) { out.integer(i); });
         out.end();
     }
-    void writeBoard(JsonWriter &out, const AnalysisState &b) const {
+    void writeBoard(JsonWriter &out, const Codec::AnalysisState &b) const {
         out.object();
         dimensions(out, b.rows, b.cols, b.mines);
         out.key("cells"); out.string(std::string(b.cells[0], b.rows * b.cols));
@@ -293,10 +303,10 @@ struct Session::State {
         out.key("opens"); out.integer(b.opens);
         out.end();
     }
-    AnalysisState visible(const Game &source) const {
+    Codec::AnalysisState visible(const Game &source) const {
         const Position::State &p = source.position();
         const int rows = p.board.cells.rows(), cols = p.board.cells.cols();
-        AnalysisState b{rows, cols, p.board.totalMines, Grid<char>(rows, cols, '?'), p.flags, p.opens, {}};
+        Codec::AnalysisState b{rows, cols, p.board.totalMines, Grid<char>(rows, cols, '?'), p.flags, p.opens, {}};
         for (int i = 0; i < rows * cols; ++i) b.cells[0][i] = "012345678?MS"[(int)p.board.cells[0][i]];
         return b;
     }
@@ -375,7 +385,7 @@ struct Session::State {
         out.end();
     }
 
-    Game *create(const PlayState &s) const {
+    Game *create(const Codec::PlayState &s) const {
         if (s.layout.rows()) return new Game(s.layout);
         return new Game(s.rows, s.cols, s.mines, randomSeed());
     }
@@ -392,8 +402,8 @@ struct Session::State {
         }
         if (!g.chord(a.cell)) return false;
         if (g.state() == Game::State::Lost) {
-            topology.reset(board.cells.rows(), board.cells.cols());
-            for (int n : topology.adjacent(a.cell))
+            neighbors.reset(board.cells.rows(), board.cells.cols());
+            for (int n : neighbors.adjacent(a.cell))
                 if (!g.flags().test(n) && g.mines()[0][n]) {
                     hit = n;
                     break;
@@ -408,7 +418,7 @@ struct Session::State {
         }
         while (play.cursor < cursor) apply(*game, play.actions[play.cursor++], exploded);
     }
-    void begin(const PlayState &s, int cursor) {
+    void begin(const Codec::PlayState &s, int cursor) {
         opening.clear();
         play = s;
         game.reset(create(play));
@@ -428,8 +438,8 @@ struct Session::State {
         ++play.cursor;
         return true;
     }
-    template <typename Callback>
-    void automatic(Game &board, Callback emit) {
+    void automatic() {
+        Game &board = *game;
         // 使用引擎给出的必安格，逐次交由 Game 揭格，以保留每次实际执行的原始操作。
         while (board.state() == Game::State::Running) {
             safe.clear();
@@ -441,7 +451,7 @@ struct Session::State {
                 Position().safeCells(p, probability, board.positions().probabilities, collect);
             }
             if (!safe.size) break;
-            for (int i = 0; i < safe.size && board.state() == Game::State::Running; ++i) emit(safe[i]);
+            for (int i = 0; i < safe.size && board.state() == Game::State::Running; ++i) record({Kind::Open, safe[i]});
         }
     }
 
@@ -478,24 +488,7 @@ struct Session::State {
         }
         return true;
     }
-    bool thrConfig(int id, int rows, int cols, int mines, ThrP::Config &out) const {
-        const std::string fallback = text(field(id, "fallback"));
-        if (fallback == "Network" || fallback == "PreferNetwork") {
-            if (model && thrp::Network().supports(rows, cols, mines)) {
-                out = ThrP::Config(thrp::Network::Config(rows, cols));
-                const int win = field(id, "winRate");
-                if (win >= 0 && !winConfig(win, out.winRate)) return false;
-                if (out.winRate.anytime.hasValue() && !out.winRate.anytime->recommendationBudget.hasValue()) return false;
-            }
-        } else if (fallback == "JavaSafeEff") {
-            thrp::JavaSafeEff::Config java;
-            if (!winConfig(field(id, "winRate"), java.winRate)) return false;
-            if (java.winRate.anytime.hasValue() && !java.winRate.anytime->recommendationBudget.hasValue()) return false;
-            out = ThrP::Config(java);
-        } else if (fallback != "None") return false;
-        const int exact = field(id, "exact");
-        if (exact < 0) return true;
-        thrp::BruteForce::Config &b = out.exact.emplace();
+    bool exactConfig(int exact, thrp::BruteForce::Config &b) const {
         const std::string mode = text(field(exact, "scoring"));
         if (mode == "ThrP") b.scoring.mode = zini::Scoring::Config::Mode::ThrpGoal;
         else if (mode == "Eff") b.scoring.mode = zini::Scoring::Config::Mode::ExpScore;
@@ -506,8 +499,28 @@ struct Session::State {
                count(field(exact, "jointMemoryBytes"), b.jointMemoryBytes) && count(field(exact, "queryLimit"), b.queryLimit);
     }
 
-    void set(Analysis &analysis, const AnalysisState &b) {
-        const AnalysisState &old = analysis.board;
+    optional<ThrP::Config> thrConfig(int rows, int cols, int mines, Error &error) const {
+        const int id = field("config"), exact = field(id, "exact");
+        optional<thrp::BruteForce::Config> brute;
+        if (exact >= 0 && !exactConfig(exact, brute.emplace())) return {};
+        const std::string fallback = text(field(id, "fallback"));
+        const bool network = fallback == "Network";
+        if (fallback == "None" || (network && !thrp::Network().supports(rows, cols, mines)))
+            return ThrP::Config(brute);
+        if (network && !model) {
+            error = Error::ModelUnavailable;
+            return {};
+        }
+        WinRate::Config win;
+        if (!winConfig(field(id, "winRate"), win) || (win.anytime.hasValue() && !win.anytime->recommendationBudget.hasValue()))
+            return {};
+        if (network) return ThrP::Config(brute, ThrP::Config::Network{{0}, win});
+        if (fallback == "JavaSafeEff") return ThrP::Config(brute, thrp::JavaSafeEff::Config{win});
+        return {};
+    }
+
+    void set(Analysis &analysis, const Codec::AnalysisState &b) {
+        const Codec::AnalysisState &old = analysis.board;
         const bool changed = b.rows != old.rows || b.cols != old.cols || b.mines != old.mines ||
                              !std::equal(b.cells[0], b.cells[0] + b.rows * b.cols, old.cells[0]);
         const bool candidatesChanged = !(b.candidates == old.candidates);
@@ -516,7 +529,7 @@ struct Session::State {
         analysis.board = b;
     }
     bool edit(bool replace) {
-        AnalysisState b{};
+        Codec::AnalysisState b{};
         if (replace) {
             if (!spec(0, b.rows, b.cols, b.mines)) return false;
             const std::string cells = text(field("cells"));
@@ -551,7 +564,7 @@ struct Session::State {
     bool check(Analysis &analysis) {
         Search &search = analysis.probability;
         if (!search.position) {
-            const AnalysisState &b = analysis.board;
+            const Codec::AnalysisState &b = analysis.board;
             probability::ObservedBoard::Result board(b.rows, b.cols, b.mines);
             for (int i = 0; i < b.rows * b.cols; ++i) {
                 const char c = b.cells[0][i];
@@ -576,7 +589,7 @@ struct Session::State {
     bool targets(const Analysis &analysis, bool win) {
         const int id = field("requested");
         requested.clear();
-        const AnalysisState &b = analysis.board;
+        const Codec::AnalysisState &b = analysis.board;
         const int size = b.rows * b.cols;
         if (id < 0) {
             b.candidates.forEachSetBit([&](int cell) {
@@ -857,12 +870,11 @@ struct Session::State {
                 WinRate().start(*a.win.position, a.win.pool, cfg, requested, a.anytime, a.winResult);
                 a.hasWin = true;
             } else {
-                ThrP::Config cfg;
-                if (!thrConfig(field("config"), a.board.rows, a.board.cols, a.board.mines, cfg)) return false;
+                const optional<ThrP::Config> cfg = thrConfig(a.board.rows, a.board.cols, a.board.mines, error);
+                if (!cfg.hasValue()) return false;
                 a.exact.clear();
                 start(a, a.thr, playing);
-                if (cfg.fallback() == ThrP::Config::Fallback::Network) ThrP().start(*a.thr.position, a.thr.pool, cfg, *model, requested, a.exact, a.thrResult);
-                else ThrP().start(*a.thr.position, a.thr.pool, cfg, requested, a.exact, a.thrResult);
+                ThrP().start(*a.thr.position, a.thr.pool, *cfg, model.get(), requested, a.exact, a.thrResult);
                 a.hasThr = true;
             }
         } else if (!(win ? a.hasWin : a.hasThr)) {
@@ -909,10 +921,7 @@ struct Session::State {
         return true;
     }
 
-    bool loadReplay(const PlayState &s, JsonWriter &out) {
-        return loadReplay(s, out, {});
-    }
-    bool loadReplay(const PlayState &s, JsonWriter &out, const vector<int> &ends) {
+    bool loadReplay(const Codec::PlayState &s, JsonWriter &out) {
         std::unique_ptr<Game> trial(create(s));
         trial->enableUndo();
         int hit = -1;
@@ -934,11 +943,6 @@ struct Session::State {
             first = frame.decision + 1;
         }
         out.object();
-        if (ends.size) {
-            out.key("ends"); out.array();
-            for (int i = 0; i < ends.size; ++i) out.integer(ends[i]);
-            out.end();
-        }
         out.key("generated"); out.boolean(review.browsing->generated());
         out.key("length"); out.integer(review.frames.size);
         out.key("rows"); out.integer(s.rows);
@@ -948,39 +952,19 @@ struct Session::State {
         return true;
     }
     bool importReplay(JsonWriter &out) {
-        PlayState s{};
+        Codec::PlayState s{};
         if (!spec(0, s.rows, s.cols, s.mines) || s.mines == s.rows * s.cols) return false;
         const int source = field("source"), actions = field("actions");
         if (actions < 0 || input[actions].kind != Json::Array) return false;
         const int size = s.rows * s.cols;
         if (!layout(field(source, "layout"), s.rows, s.cols, s.mines, s.layout)) return false;
-        // 旧回放的自动开格只记录整批结果。沿用 Play 的逐格动作展开，保留原始帧边界。
-        const bool legacy = field("legacy") >= 0;
-        std::unique_ptr<Game> trial;
-        vector<int> ends;
-        int hit = -1, decisions = 0;
-        if (legacy) trial.reset(create(s));
         for (int i = actions + 1; i < input[actions].end; i = input[i].end) {
-            const std::string kind = text(field(i, "kind"));
-            if (legacy && kind == "playUntilNoSafe") {
-                automatic(*trial, [&](int cell) {
-                    Review::Action a{Kind::Open, cell};
-                    if (apply(*trial, a, hit)) {
-                        s.actions.push_back(a);
-                        ++decisions;
-                    }
-                });
-            } else if (!legacy || kind != "idle") {
-                Review::Action a{};
-                if (!action(i, size, a) || (legacy && !apply(*trial, a, hit))) return false;
-                s.actions.push_back(a);
-                if (a.kind == Kind::Open || a.kind == Kind::Chord) ++decisions;
-            }
-            if (legacy && kind != "flag" && kind != "unflag") ends.push_back(decisions);
+            Review::Action a;
+            if (!action(i, size, a)) return false;
+            s.actions.push_back(a);
         }
-        if (legacy) s.cursor = (int)s.actions.size;
-        else if (!number(field("cursor"), s.cursor) || s.cursor > s.actions.size) return false;
-        return loadReplay(s, out, ends);
+        if (!number(field("cursor"), s.cursor) || s.cursor > s.actions.size) return false;
+        return loadReplay(s, out);
     }
     void seekReplay(Game &g, int &cursor, int end) {
         int hit = -1;
@@ -1039,20 +1023,19 @@ struct Session::State {
         }
         out.end();
     }
-    bool next(JsonWriter &out) {
+    bool next(JsonWriter &out, Error &error) {
         const std::string mode = text(field("mode"));
-        const PlayState &s = review.stream;
-        ThrP::Config thr;
+        const Codec::PlayState &s = review.stream;
+        const bool efficiency = mode == "Efficiency";
+        const optional<ThrP::Config> thr = efficiency ? thrConfig(s.rows, s.cols, s.mines, error) : optional<ThrP::Config>{};
         WinRate::Config win;
-        if (mode == "Efficiency") {
-            if (!thrConfig(field("config"), s.rows, s.cols, s.mines, thr)) return false;
-        } else if (mode != "WinRate" || !winConfig(field("config"), win)) return false;
+        if (efficiency ? !thr.hasValue() : mode != "WinRate" || !winConfig(field("config"), win)) return false;
         Game &g = *review.scoring;
         const bool more = review.scored < review.frames.size;
         out.object();
         out.key("done"); out.boolean(!more);
         if (more) {
-            const int index = mode == "Efficiency" ? (int)review.frames.size - 1 - review.scored : review.scored;
+            const int index = efficiency ? (int)review.frames.size - 1 - review.scored : review.scored;
             const Review::Frame &frame = review.frames[index];
             seekReplay(g, review.cursor, frame.first);
             out.key("board"); writeBoard(out, visible(g));
@@ -1060,10 +1043,9 @@ struct Session::State {
             out.key("first"); out.integer(frame.first);
             out.key("decision"); out.integer(frame.decision);
             out.key("move"); writeMove(out, frame.move);
-            if (mode == "Efficiency") {
+            if (efficiency) {
                 Review::EfficiencyResult r;
-                if (thr.fallback() == ThrP::Config::Fallback::Network) Review().analyze(g, frame.move, thr, *model, r);
-                else Review().analyze(g, frame.move, thr, r);
+                Review().analyze(g, frame.move, *thr, model.get(), r);
                 rating(out, r);
                 if (r.outOfRange) {
                     out.key("outOfRange"); out.boolean(true);
@@ -1106,36 +1088,28 @@ struct Session::State {
 
     bool find(const std::string &op, JsonWriter &out, Error &error) {
         using Status = Finder::Status;
-        Finder &f = finder;
-        zini::EffBoardGen::Result &r = f.result;
         if (op == "start") {
-            int rows = 0, cols = 0, mines = 0, threads = 1;
+            int rows, cols, mines, threads = 1;
             U128 initial;
-            zini::EffBoardGen::Config cfg{};
+            zini::Ratio target;
             const int verify = field("verifyDom");
             if (!spec(0, rows, cols, mines) || mines == rows * cols || !seed(field("seed"), initial) ||
-                !ratio(field("target"), cfg.target) || !cfg.target.numerator || verify < 0 || input[verify].kind != Json::Boolean) return false;
-            cfg.verifyDom = input.value(verify) == "true";
-            if (field("threads") >= 0) {
-                if (!number(field("threads"), threads) || !threads) return false;
-            }
+                !ratio(field("target"), target) || !target.numerator || verify < 0 || input[verify].kind != Json::Boolean) return false;
+            if (field("threads") >= 0 && !number(field("threads"), threads)) return false;
 #ifdef __EMSCRIPTEN__
             threads = 1;
 #else
-            threads = std::min(threads, (int)std::max(1u, std::thread::hardware_concurrency()));
+            threads = std::clamp(threads, 1, (int)std::max(1u, std::thread::hardware_concurrency()));
 #endif
-            f.rows = rows;
-            f.cols = cols;
-            f.mines = mines;
-            f.threads = threads;
-            f.config = cfg;
-            f.nextSeed = initial;
-            f.progress = {};
-            f.status = Status::Searching;
-        } else if (f.status == Status::Idle) {
+            finder = std::make_unique<Finder>(rows, cols, mines, threads, initial,
+                                              zini::EffBoardGen::Config{target, input.value(verify) == "true"});
+        } else if (!finder) {
             error = Error::NoTask;
             return false;
-        } else if (op == "advance") {
+        }
+        Finder &f = *finder;
+        zini::EffBoardResult &r = f.result;
+        if (op == "advance") {
             int attempts = 0;
             if (f.status != Status::Searching) return false;
             if (field("attemptBudget") >= 0) {
@@ -1143,10 +1117,9 @@ struct Session::State {
             } else if (!task) return false;
             const long long old = f.progress.attempts, dom = f.progress.domCalls;
             bool found = false;
-            auto onHit = [&](zini::EffBoardGen::Result &hit) {
+            auto onHit = [&](zini::EffBoardResult &hit) {
                 r.mines.swap(hit.mines);
                 r.opening.swap(hit.opening);
-                r.seed = hit.seed;
                 r.threeBV = hit.threeBV;
                 r.dom = hit.dom;
                 found = true;
@@ -1171,7 +1144,7 @@ struct Session::State {
             opening = r.opening;
             writePlay(out);
             return true;
-        } else if (op != "progress") {
+        } else if (op != "progress" && op != "start") {
             error = Error::UnknownEndpoint;
             return false;
         }
@@ -1194,12 +1167,11 @@ struct Session::State {
     }
     bool inspect(JsonWriter &out) {
         const int board = field("board"), show = field("showDom"), limit = field("budget");
-        EditorState b{};
+        Codec::EditorState b{};
         long long max = -1;
         if (!spec(board, b.rows, b.cols, b.mines) || show < 0 || input[show].kind != Json::Boolean ||
             (limit >= 0 && (!input.integer(limit, max) || max < -1 || max > (std::numeric_limits<int>::max)())) ||
             !layout(field(board, "layout"), b.rows, b.cols, b.mines, b.layout)) return false;
-        editor = b;
         Game g(b.layout);
         std::string numbers;
         for (int i = 0; i < b.rows * b.cols; ++i) numbers += (char)('0' + g.number(i % b.cols, i / b.cols));
@@ -1208,11 +1180,13 @@ struct Session::State {
         out.key("threeBV"); out.integer(zini::ThreeBV().threeBV(b.layout));
         if (input.value(show) == "true") {
             const int clicks = zini::Dom().plan(b.layout, (int)max, moves);
+            if (!Cancellation::Check().running()) return false;
             out.key("clicks"); out.integer(clicks);
             out.key("moves"); out.array();
             for (int i = 0; i < moves.size; ++i) writeMove(out, moves[i]);
             out.end();
         }
+        editor = b;
         out.end();
         return true;
     }
@@ -1237,19 +1211,19 @@ struct Session::State {
             const std::string url = text(field("fragment"));
             out.key("mode");
             if (url.starts_with("#p")) {
-                PlayState s{};
+                Codec::PlayState s{};
                 if (!codec.decode(url, s)) return false;
                 begin(s, s.cursor);
                 out.string("Play");
                 out.key("state"); writePlay(out);
             } else if (url.starts_with("#a")) {
-                AnalysisState b{};
+                Codec::AnalysisState b{};
                 if (!codec.decode(url, b)) return false;
                 set(draft, b);
                 out.string("Analysis");
                 out.key("state"); writeBoard(out, b);
             } else {
-                EditorState b{};
+                Codec::EditorState b{};
                 if (!codec.decode(url, b)) return false;
                 editor = b;
                 out.string("Editor");
@@ -1283,7 +1257,7 @@ struct Session::State {
         if (request >= 0 && input[request].kind != Json::Boolean) return false;
         if (path.starts_with("/api/play/eff/")) return find(path.substr(14), out, error);
         if (path == "/api/play/new") {
-            PlayState s{};
+            Codec::PlayState s{};
             if (!spec(0, s.rows, s.cols, s.mines) || s.mines == s.rows * s.cols) return false;
             begin(s, s.cursor);
             writePlay(out);
@@ -1314,8 +1288,7 @@ struct Session::State {
                 return true;
             }
             if (path == "/api/play/action") {
-                if (text(field("kind")) == "playUntilNoSafe")
-                    automatic(*game, [&](int cell) { record({Kind::Open, cell}); });
+                if (text(field("kind")) == "playUntilNoSafe") automatic();
                 else {
                     Review::Action a{};
                     if (!action(0, play.rows * play.cols, a)) return false;
@@ -1383,7 +1356,7 @@ struct Session::State {
         }
         if (path == "/api/reviewer/load") {
             if (field("fragment") < 0) return importReplay(out);
-            PlayState s{};
+            Codec::PlayState s{};
             return Codec().decode(text(field("fragment")), s) && loadReplay(s, out);
         }
         if (path.starts_with("/api/reviewer/")) {
@@ -1391,7 +1364,7 @@ struct Session::State {
                 error = Error::InvalidState;
                 return false;
             }
-            if (path == "/api/reviewer/next") return next(out);
+            if (path == "/api/reviewer/next") return next(out, error);
             if (path == "/api/reviewer/editor") {
                 if (!review.browsing->generated()) {
                     error = Error::InvalidState;
@@ -1412,33 +1385,36 @@ Session::Session() : state(new State()) {}
 Session::~Session() { delete state; }
 
 bool Session::loadModel(span<const unsigned char> bytes) {
-    std::unique_ptr<thrp::Network::Model> model(new thrp::Network::Model(16, 16));
+    std::unique_ptr<thrp::NetworkType::Model> model(new thrp::NetworkType::Model);
     if (!model->loadBundle(bytes)) return false;
     state->model.swap(model);
     return true;
 }
 
-void Session::stop(int task) {
+void Session::stop(long long task) {
 #ifndef __EMSCRIPTEN__
-    state->stopped.store(task);
+    std::lock_guard<std::mutex> lock(state->taskMutex);
+    state->stoppedIds[state->stoppedPos++ & 15] = task;
+    if (state->task == task) state->cancelled.store(true, std::memory_order_relaxed);
 #else
     (void)task;
 #endif
 }
 
-std::string Session::progress(int task, int detail) const {
+std::string Session::progress(long long task, int detail) const {
 #ifndef __EMSCRIPTEN__
-    const int active = state->active.load();
-    if (active == task) {
+    std::lock_guard<std::mutex> lock(state->taskMutex);
+    if (state->task != task) return "null";
+    if (!state->finding) {
         const std::shared_ptr<const std::string> snapshot = state->snapshot.exchange(nullptr);
         state->snapshotDetail.store(detail, std::memory_order_relaxed);
         state->snapshotTask.store(task, std::memory_order_release);
-        if (snapshot && state->active.load() == task) return *snapshot;
-    } else if (active == -task) {
+        if (snapshot) return *snapshot;
+    } else {
         JsonWriter out;
         out.object();
-        out.key("attempts"); state->large(out, state->attempts.load(std::memory_order_relaxed));
-        out.key("domCalls"); state->large(out, state->domCalls.load(std::memory_order_relaxed));
+        out.key("attempts"); state->large(out, state->counters.attempts);
+        out.key("domCalls"); state->large(out, state->counters.domCalls);
         out.end();
         return out.text();
     }
@@ -1457,23 +1433,36 @@ std::string Session::handle(const std::string &path, const std::string &jsonBody
         result.object();
         result.key("ok"); result.boolean(true);
         result.key("data");
-        state->task = 0;
-        state->number(state->field("task"), state->task);
+        long long id = 0;
+        const int field = state->field("task");
+        if (field >= 0 && (!state->input.integer(field, id) || id <= 0)) return R"({"ok":false,"error":"InvalidRequest"})";
 #ifndef __EMSCRIPTEN__
-        state->active.store(0);
-        state->snapshot.store(nullptr);
-        state->progress(0, 0);
-        state->snapshotTask.store(0);
-        // 负号区分找盘计数与搜索快照。
-        state->active.store(path == "/api/play/eff/advance" ? -state->task : state->task);
+        if (id) {
+            std::lock_guard<std::mutex> lock(state->taskMutex);
+            bool stopped = false;
+            for (int i = 0; i < 16; ++i)
+                if (state->stoppedIds[i] == id) stopped = true;
+            state->task = id;
+            state->cancelled.store(stopped, std::memory_order_relaxed);
+            state->finding = path == "/api/play/eff/advance";
+            if (state->finding && state->finder) state->counters = state->finder->progress;
+            state->snapshot.store(nullptr);
+            state->snapshotTask.store(0);
+        }
+#else
+        state->task = id;
 #endif
         auto keepRunning = [&] { return state->running(); };
         Cancellation task(keepRunning);
         const bool ok = state->route(path, result, error);
+        const bool cancelled = task.cancelled() || !state->running();
 #ifndef __EMSCRIPTEN__
-        state->active.store(0);
+        if (id) {
+            std::lock_guard<std::mutex> lock(state->taskMutex);
+            state->task = 0;
+        }
 #endif
-        if ((task.cancelled() || !state->running()) && !path.ends_with("/advance") &&
+        if (cancelled && !path.ends_with("/advance") &&
             !(ok && path == "/api/reviewer/next"))
             return R"({"ok":true,"data":{"cancelled":true}})";
         if (ok) {
@@ -1482,7 +1471,7 @@ std::string Session::handle(const std::string &path, const std::string &jsonBody
         }
     }
     const char *names[] = {"InvalidJson", "InvalidRequest", "UnknownEndpoint", "InvalidState", "IllegalAction",
-                           "InvalidFragment", "NoTask", "BudgetExceeded"};
+                           "InvalidFragment", "NoTask", "BudgetExceeded", "ModelUnavailable"};
     JsonWriter failure;
     failure.object();
     failure.key("ok"); failure.boolean(false);

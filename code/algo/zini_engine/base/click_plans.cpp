@@ -53,10 +53,10 @@ ClickPlans::Plan ClickPlans::makeChord(int center, int target, int hidden, int f
     return {chordMove(center, target, flagged), (std::uint8_t)(hidden & ~target)};
 }
 
-ClickPlans::Plan ClickPlans::plan(const Topology &topology, const DynamicBitset &revealed, const DynamicBitset &flags,
+ClickPlans::Plan ClickPlans::plan(const Neighbors &neighbors, const DynamicBitset &revealed, const DynamicBitset &flags,
                                   const Move &move) {
     if (move.kind == Move::Kind::Open) return open(move.cell);
-    const span<const int> near = topology.adjacent(move.cell);
+    const span<const int> near = neighbors.adjacent(move.cell);
     int visible, flagged;
     masks(near, revealed, flags, visible, flagged);
     const int hidden = ((1 << near.size) - 1) & ~visible;
@@ -64,17 +64,17 @@ ClickPlans::Plan ClickPlans::plan(const Topology &topology, const DynamicBitset 
     return {move, (std::uint8_t)(hidden & ~target)};
 }
 
-void ClickPlans::build(const Topology &topology, const probability::ObservedBoard::Result &board, Frontier &frontier) {
-    frontier.hidden.resize(topology.cellCount());
-    frontier.centers.resize(topology.cellCount());
+void ClickPlans::build(const Neighbors &neighbors, const probability::ObservedBoard::Result &board, Frontier &frontier) {
+    frontier.hidden.resize(neighbors.cellCount());
+    frontier.centers.resize(neighbors.cellCount());
     frontier.hidden.clear();
     frontier.centers.clear();
-    for (int cell = 0; cell < topology.cellCount(); ++cell) {
+    for (int cell = 0; cell < neighbors.cellCount(); ++cell) {
         if (!probability::ObservedBoard().isNumber(board.cells[0][cell])) {
             frontier.hidden.set(cell);
             continue;
         }
-        for (int near : topology.adjacent(cell))
+        for (int near : neighbors.adjacent(cell))
             if (!probability::ObservedBoard().isNumber(board.cells[0][near])) {
                 frontier.centers.set(cell);
                 break;
@@ -84,18 +84,18 @@ void ClickPlans::build(const Topology &topology, const probability::ObservedBoar
 
 ClickPlans::Plan ClickPlans::open(probability::ObservedBoard::CellId cell) { return {{Move::Kind::Open, cell, 0, 0}, 0}; }
 
-ClickPlans::Plan ClickPlans::chord(const Topology &topology, const Frontier &frontier, const DynamicBitset &flags,
+ClickPlans::Plan ClickPlans::chord(const Neighbors &neighbors, const Frontier &frontier, const DynamicBitset &flags,
                                    probability::ObservedBoard::CellId center, std::uint8_t targetFlags) {
     assert_(0 <= center && center < frontier.centers.size() && frontier.centers.test(center), "双击中心不在前沿中");
     int hidden, flagged;
-    masks(topology.adjacent(center), frontier.hidden, flags, hidden, flagged);
+    masks(neighbors.adjacent(center), frontier.hidden, flags, hidden, flagged);
     assert_((targetFlags & ~hidden) == 0 && (hidden & ~targetFlags) != 0, "目标旗必须是未揭邻格的真子集");
     return makeChord(center, targetFlags, hidden, flagged);
 }
 
-ClickPlans::Enumeration::Enumeration(const Topology &topology, const Frontier &frontier,
+ClickPlans::Enumeration::Enumeration(const Neighbors &neighbors, const Frontier &frontier,
                                      const probability::ObservedBoard::Result &board, const DynamicBitset &flags)
-    : topology(topology), frontier(frontier), board(board), flags(flags), cell(0), targetFlags(-1), kind(Move::Kind::Open) {}
+    : neighbors(neighbors), frontier(frontier), board(board), flags(flags), cell(0), targetFlags(-1), kind(Move::Kind::Open) {}
 
 bool ClickPlans::Enumeration::next(Plan &plan) {
     if (kind == Move::Kind::Open) {
@@ -113,7 +113,7 @@ bool ClickPlans::Enumeration::next(Plan &plan) {
             if (cell == frontier.centers.size()) return false;
         }
         int hidden, flagged;
-        ClickPlans().masks(topology.adjacent(cell), frontier.hidden, flags, hidden, flagged);
+        ClickPlans().masks(neighbors.adjacent(cell), frontier.hidden, flags, hidden, flagged);
         if (targetFlags < 0) {
             const int digit = probability::ObservedBoard().numberValue(board.cells[0][cell]);
             if (CountBits()(hidden) <= digit) {

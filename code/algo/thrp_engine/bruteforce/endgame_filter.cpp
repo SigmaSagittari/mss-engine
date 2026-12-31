@@ -9,7 +9,7 @@
 #include <limits>
 
 #include "algo/zini_engine/base/scoring.h"
-#include "algo/zini_engine/base/topology.h"
+#include "core/algorithm/neighbors.h"
 #include "algo/zini_engine/dom/frontier_rule.h"
 #include "algo/thrp_engine/bruteforce/bv_counter.h"
 #include "core/compiler.h"
@@ -30,13 +30,6 @@ struct EndgameFilter::Workspace {
             unsigned int node; // 决策图节点下标。0 无可行雷图，1 后缀取常数。
             int value;         // 一份雷位分配的结果等于沿路径累加的边权。
             bool operator==(const Edge &) const = default;
-            Edge branch(const vector<Node> &nodes, int variable, bool mine) const {
-                const Node &current = nodes[node];
-                if (current.variable != variable) return *this;
-                Edge next = current.branches[mine];
-                if (next.node) next.value += value;
-                return next;
-            }
         };
 
         struct Node {
@@ -92,27 +85,6 @@ struct EndgameFilter::Workspace {
             nodes[1] = {{{1, 0}, {1, 0}}, std::numeric_limits<int>::max(), 0};
             return true;
         }
-        bool choice(int variable, Edge safe, Edge mine, Edge &result, std::uint64_t &memoryLeft) {
-            if (safe == mine) {
-                result = safe;
-                return true;
-            }
-            const int common = !safe.node ? mine.value : !mine.node ? safe.value : std::min(safe.value, mine.value);
-            if (safe.node) safe.value -= common;
-            if (mine.node) mine.value -= common;
-            const Key key{safe, mine, variable};
-            unsigned *known = tables.index.getOrInsert(key, memoryLeft);
-            if (!known) return false;
-            if (!*known) {
-                if (nodes.size > std::numeric_limits<unsigned>::max()) return false;
-                *known = nodes.size;
-                const int maximum = std::max(safe.value + nodes[safe.node].maximum, mine.value + nodes[mine.node].maximum);
-                if (!nodes.push_back({{safe, mine}, variable, maximum}, memoryLeft)) return false;
-            }
-            result = {*known, common};
-            return true;
-        }
-
     };
 
     struct Graph {
@@ -121,7 +93,7 @@ struct EndgameFilter::Workspace {
         struct Variable {
             int cell, first, last, slot, lastFree;
         };
-        // 危险：扫描顺序选定后，order 只写格号和零区覆盖标记。schedule 写其余字段，邻位只读前 count 项。
+        // 危险：为免清零整张表，order 先写格号和覆盖标记，build 写 equation，schedule 补齐其余字段。邻位只读前 count 项。
         struct Step {
             int cell, end, digit, hidden, fixedNear, own, start, equation;
             bool mine, paid, covered;
@@ -140,14 +112,14 @@ struct EndgameFilter::Workspace {
         vector<Placement> effects;
         vector<unsigned char> needs;
         int remaining;
-        zini::Topology topology;
+        Neighbors neighbors;
         vector<int> rank, fixed, expires, groups;
         vector<Variable> variables;
         vector<Step> steps;
         int width, knownBV;
 
         struct Ordering {
-            // 危险：每步重填未来邻格，只有 ids 的前 count 项有效。
+            // 危险：order 和 schedule 复用邻格数组，每步重新填前 count 项。只有 schedule 使用并重置 grouped。
             struct Uses {
                 int ids[8], count;
                 bool grouped;
@@ -169,24 +141,12 @@ struct EndgameFilter::Workspace {
             }
         } ordering;
 
-        int digit(const Step &s, const unsigned long long *p) const {
-            if (s.mine || (s.own >= 0 && ((p[s.own / 64] >> (s.own % 64)) & 1))) return -1;
-            if (s.digit <= 8) return s.digit;
-            int n = s.fixedNear;
-            for (int j = 0; j < s.count; ++j) {
-                int k = s.neighbors[j];
-                n += (p[k / 64] >> (k % 64)) & 1;
-            }
-            return n;
-        }
-
         using Edge = DecisionDiagram::Edge;
         struct Frame {
             Edge value, clicks;
             int at, mineCount;
         };
         vector<Frame> stack;
-
     };
 
     struct Window {
@@ -347,7 +307,7 @@ bool EndgameFilter::order(Graph &g, int mines, int minimum, zini::Ratio minThrP,
     using Variable = Workspace::Graph::Variable;
     Ordering &o = g.ordering;
     const vector<int> &state = o.state;
-    const int n = (int)state.size, rows = g.topology.rows(), cols = g.topology.cols();
+    const int n = (int)state.size, rows = g.neighbors.rows(), cols = g.neighbors.cols();
     vector<Ordering::Mark> &marks = o.marks;
     vector<int> &queue = o.queue, &cells = o.cells, &delta = o.delta;
     if (!marks.resize(n, memoryLeft) || !delta.resize(n + 1, memoryLeft)) return false;
@@ -359,7 +319,7 @@ bool EndgameFilter::order(Graph &g, int mines, int minimum, zini::Ratio minThrP,
             if (!g.fixed.push_back(i, memoryLeft)) return false;
         if (o.hidden(i)) {
             marks[i].keep = true;
-            for (int j : g.topology.adjacent(i))
+            for (int j : g.neighbors.adjacent(i))
                 marks[j].keep = true;
         }
     }
@@ -373,7 +333,7 @@ bool EndgameFilter::order(Graph &g, int mines, int minimum, zini::Ratio minThrP,
             for (int k = 0; k < queue.size; ++k) {
                 touches |= marks[queue[k]].keep;
                 marks[queue[k]].covered = true;
-                for (int j : g.topology.adjacent(queue[k])) {
+                for (int j : g.neighbors.adjacent(queue[k])) {
                     marks[j].covered = true;
                     if (!state[j] && !marks[j].seen) {
                         marks[j].seen = true;
@@ -399,10 +359,10 @@ bool EndgameFilter::order(Graph &g, int mines, int minimum, zini::Ratio minThrP,
                 g.knownBV += !marks[i].covered;
             else {
                 int count = 0;
-                for (int j : g.topology.adjacent(i))
+                for (int j : g.neighbors.adjacent(i))
                     count += state[j] > 8;
                 if (count - state[i] >= 2)
-                    for (int j : g.topology.adjacent(i))
+                    for (int j : g.neighbors.adjacent(i))
                         if (state[j] == (int)Cell::ForcedMine) marks[j].keep = true;
             }
         }
@@ -419,7 +379,7 @@ bool EndgameFilter::order(Graph &g, int mines, int minimum, zini::Ratio minThrP,
         int c = cells[i];
         Ordering::Uses &near = neighbors[c];
         near.count = 0;
-        for (int j : g.topology.adjacent(c))
+        for (int j : g.neighbors.adjacent(c))
             if (marks[j].keep && (o.hidden(c) || o.hidden(j))) near.ids[near.count++] = j;
         if (state[c] == (int)Cell::Hidden && !vars.push_back({c, -1, -1, -1, -1}, memoryLeft)) return false;
     }
@@ -561,7 +521,7 @@ bool EndgameFilter::build(Cancellation *task, Position::State &position, Positio
     vector<int> &state = ordering.state;
     const probability::ObservedBoard::Result &board = position.board;
     int rows = board.cells.rows(), cols = board.cells.cols(), n = rows * cols;
-    if (!g.topology.reset(rows, cols, memoryLeft) || !g.rank.resize(n, memoryLeft) || !state.resize(n, memoryLeft)) return false;
+    if (!g.neighbors.reset(rows, cols, memoryLeft) || !g.rank.resize(n, memoryLeft) || !state.resize(n, memoryLeft)) return false;
     for (int i = 0; i < n; ++i) {
         state[i] = (int)board.cells[0][i];
         if (state[i] != (int)Cell::Hidden || !position.basic.marks.rows()) continue;
@@ -594,7 +554,7 @@ bool EndgameFilter::build(Cancellation *task, Position::State &position, Positio
         s.equation = -1;
         if (state[s.cell] > 8) continue;
         int need = state[s.cell], ids[8], count = 0;
-        for (int k : g.topology.adjacent(s.cell)) {
+        for (int k : g.neighbors.adjacent(s.cell)) {
             if (state[k] == (int)Cell::Hidden) ids[count++] = variableId[k];
             if (state[k] == (int)Cell::ForcedMine) --need;
         }
@@ -629,7 +589,6 @@ bool EndgameFilter::build(Cancellation *task, Position::State &position, Positio
         Workspace::Graph::Ordering &o = ordering;
         const int width = g.width;
         using Uses = Workspace::Graph::Ordering::Uses;
-        const vector<int> &state = o.state;
         vector<int> &live = o.live, &slot = o.slot;
         if (!live.resize(width, memoryLeft) || !slot.resize(state.size, memoryLeft)) return false;
         std::fill_n(live.data, live.size, -1);
@@ -653,7 +612,7 @@ bool EndgameFilter::build(Cancellation *task, Position::State &position, Positio
                     continue;
                 }
                 if (g.rank[a.cell] >= i) continue;
-                for (int k : g.topology.adjacent(a.cell))
+                for (int k : g.neighbors.adjacent(a.cell))
                     if (o.hidden(k) && g.rank[k] >= i)
                         u.ids[u.count++] = k;
             }
@@ -687,7 +646,7 @@ bool EndgameFilter::build(Cancellation *task, Position::State &position, Positio
             s.own = slot[c];
             s.start = s.own >= 0 ? g.variables[live[s.own]].first : -1;
             s.hidden = s.fixedNear = s.count = 0;
-            for (int j : g.topology.adjacent(c)) {
+            for (int j : g.neighbors.adjacent(c)) {
                 s.hidden += state[j] > 8;
                 s.fixedNear += state[j] == (int)Cell::ForcedMine;
                 if (o.hidden(c) && state[j] == (int)Cell::Hidden)
@@ -714,7 +673,7 @@ bool EndgameFilter::project(const Graph &g, Window &window, Zeros &zeros, std::u
         if (!s.active) continue;
         int last = i;
         s.count = 0;
-        for (int cell : g.topology.adjacent(g.steps[i].cell)) {
+        for (int cell : g.neighbors.adjacent(g.steps[i].cell)) {
             int k = g.rank[cell];
             if (k < 0 || !zeros.steps[k].active) continue;
             if (k < i) {
@@ -742,14 +701,14 @@ bool EndgameFilter::project(const Graph &g, Window &window, Zeros &zeros, std::u
     int count = 0, width = 0;
     for (int i = 0; i < (int)layers.size; ++i) {
         const Workspace::Graph::Step &s = g.steps[i];
-        bool shown = s.digit <= 8;
+        bool revealed = s.digit <= 8;
         Workspace::Window::Layer &l = layers[i];
-        l.active = shown ? s.hidden - s.digit >= 2 : !s.mine && (!s.fixedNear || s.hidden - s.fixedNear >= 2);
-        if (shown ? !l.active : s.mine && s.paid) continue;
+        l.active = revealed ? s.hidden - s.digit >= 2 : !s.mine && (!s.fixedNear || s.hidden - s.fixedNear >= 2);
+        if (revealed ? !l.active : s.mine && s.paid) continue;
         l.rank = count++;
     }
     auto future = [&]<class Visit>(int i, Visit visit) {
-        for (int j : g.topology.adjacent(g.steps[i].cell)) {
+        for (int j : g.neighbors.adjacent(g.steps[i].cell)) {
             int k = g.rank[j];
             if (k > i && layers[k].rank >= 0) visit(k, layers[k].rank - layers[i].rank);
         }
@@ -953,6 +912,137 @@ bool EndgameFilter::transition(Window &window, unsigned id, Cell cell, const Lay
     return ok;
 }
 
+// 决策图的分支读取、合并与裁剪共用同一套边权约定。只有 apply 需要区分两种运算及取消检查。
+struct EndgameFilter::Merge {
+    using Diagram = Workspace::DecisionDiagram;
+    using Edge = Diagram::Edge;
+    using Node = Diagram::Node;
+
+    Edge branch(Edge edge, const vector<Node> &nodes, int variable, bool mine) {
+        const Node &current = nodes[edge.node];
+        if (current.variable != variable) return edge;
+        Edge next = current.branches[mine];
+        if (next.node) next.value += edge.value;
+        return next;
+    }
+
+    bool choice(Diagram &diagram, int variable, Edge safe, Edge mine, Edge &result, std::uint64_t &memoryLeft) {
+        if (safe == mine) {
+            result = safe;
+            return true;
+        }
+        const int common = !safe.node ? mine.value : !mine.node ? safe.value : std::min(safe.value, mine.value);
+        if (safe.node) safe.value -= common;
+        if (mine.node) mine.value -= common;
+        const Diagram::Key key{safe, mine, variable};
+        unsigned *known = diagram.tables.index.getOrInsert(key, memoryLeft);
+        if (!known) return false;
+        if (!*known) {
+            vector<Node> &nodes = diagram.nodes;
+            if (nodes.size > std::numeric_limits<unsigned>::max()) return false;
+            *known = nodes.size;
+            const int maximum = std::max(safe.value + nodes[safe.node].maximum, mine.value + nodes[mine.node].maximum);
+            if (!nodes.push_back({{safe, mine}, variable, maximum}, memoryLeft)) return false;
+        }
+        result = {*known, common};
+        return true;
+    }
+
+    // 按雷图取两条策略的较小击数，或按 3BV 后缀和当前余额裁剪。
+    template <bool filtering, bool Cancellable>
+    bool apply(Cancellation *task, Diagram &output, const Diagram &other, Edge &answer, Edge b,
+               long long balance, Diagram::Weights weights, std::uint64_t &memoryLeft) {
+        Edge a = answer;
+        const vector<Node> &nodes = output.nodes;
+        Diagram::Tables &tables = output.tables;
+        const vector<Node> &right = other.nodes;
+        vector<Diagram::Frame> &stack = tables.stack;
+        vector<Diagram::Cached> &cache = filtering ? tables.limits : tables.minima;
+        auto indexOf = [&](U128 key) {
+            return splitmix64(key.lo ^ key.hi * 0x9e3779b97f4a7c15ULL) & (cache.size - 1);
+        };
+        auto descend = [&](Edge &valueOut) -> bool {
+            int offset;
+            if constexpr (filtering) {
+                const Node &clicks = nodes[a.node], &bv = right[b.node];
+                balance += weights.bv * b.value - weights.click * a.value;
+                if (!a.node || !b.node || balance + weights.bv * bv.maximum < 0) {
+                    valueOut = {0, 0};
+                    return true;
+                }
+                if (balance >= weights.click * clicks.maximum) {
+                    valueOut = a;
+                    return true;
+                }
+                offset = a.value;
+                a.value = b.value = 0;
+            } else {
+                if (!a.node || !b.node || a.node == b.node) {
+                    valueOut = !a.node || (b.node && b.value < a.value) ? b : a;
+                    return true;
+                }
+                if (a.node > b.node) std::swap(a, b);
+                offset = std::min(a.value, b.value);
+                a.value -= offset;
+                b.value -= offset;
+            }
+
+            unsigned long long delta = filtering ? (unsigned long long)(balance) : (unsigned long long)(a.value - b.value);
+            const U128 key{((unsigned long long)a.node << 32) | b.node, delta};
+            if (cache.size) {
+                const Diagram::Cached &entry = cache[indexOf(key)];
+                if (entry.key == key) {
+                    valueOut = entry.value;
+                    if (valueOut.node) valueOut.value += offset;
+                    return true;
+                }
+            }
+            int variable = std::min(nodes[a.node].variable, right[b.node].variable);
+            if (!stack.push_back({a, b, {}, balance, key, variable, offset, false}, memoryLeft)) return false;
+            a = branch(a, nodes, variable, false);
+            b = branch(b, right, variable, false);
+            return true;
+        };
+        // 每次未命中时先下行安全边，收齐两支结果才写缓存。
+        unsigned visits = 0;
+        for (;;) {
+            if constexpr (Cancellable)
+                if (!(++visits & 4095) && !task->running()) return false;
+            mss::size_t depth = stack.size;
+            Edge result;
+            if (!descend(result)) return false;
+            if (stack.size != depth) continue;
+            for (;;) {
+                if (!stack.size) {
+                    answer = result;
+                    return true;
+                }
+                Diagram::Frame &f = stack[stack.size - 1];
+                if (!f.second) {
+                    f.safe = result;
+                    f.second = true;
+                    a = branch(f.a, nodes, f.variable, true);
+                    b = branch(f.b, right, f.variable, true);
+                    balance = f.balance;
+                    break;
+                }
+                if (!choice(output, f.variable, f.safe, result, result, memoryLeft)) return false;
+                // 运算结果允许覆盖，冲突时重新计算。节点唯一表仍保留全部节点。
+                if (cache.size < nodes.size * 2) {
+                    mss::size_t oldSize = cache.size;
+                    mss::size_t n = std::bit_ceil((unsigned long long)nodes.size * 2);
+                    if (!cache.resize(n, memoryLeft)) return false;
+                    for (mss::size_t i = oldSize; i < n; ++i)
+                        cache[i] = {};
+                }
+                cache[indexOf(f.key)] = {f.key, result};
+                if (result.node) result.value += f.offset;
+                --stack.size;
+            }
+        }
+    }
+};
+
 template <bool Cancellable, class Graph, class Diagram, class Plan>
 bool EndgameFilter::prepare(Cancellation *task, const Graph &g, Diagram &bv, Plan &plan, std::uint64_t &memoryLeft) {
     using Cell = Workspace::Window::Cell;
@@ -997,21 +1087,31 @@ bool EndgameFilter::prepare(Cancellation *task, const Graph &g, Diagram &bv, Pla
             }
         }
     };
-    auto place = [&](int v, int bit, unsigned long long *row, unsigned char *needs) {
-        if (v < 0) return true;
-        const Workspace::Graph::Placement &effect = g.effects[v];
+    auto place = [&](int variable, int bit, unsigned long long *row, unsigned char *needs) {
+        if (variable < 0) return true;
+        const Workspace::Graph::Placement &effect = g.effects[variable];
         if (!effect.reserved) {
             row[budget] -= bit;
-            if (row[budget] > (unsigned)g.variables[v].lastFree) return false;
+            if (row[budget] > (unsigned)g.variables[variable].lastFree) return false;
         }
         for (int k = 0; k < effect.count; ++k) {
             const Workspace::Graph::Rule &rule = effect.rules[k];
             needs[rule.index] -= bit;
             if (needs[rule.index] > rule.capacity) return false;
         }
-        const int slot = g.variables[v].slot;
+        const int slot = g.variables[variable].slot;
         row[slot / 64] |= (unsigned long long)bit << (slot % 64);
         return true;
+    };
+    auto readDigit = [](const Workspace::Graph::Step &s, const unsigned long long *p) {
+        if (s.mine || (s.own >= 0 && ((p[s.own / 64] >> (s.own % 64)) & 1))) return -1;
+        if (s.digit <= 8) return s.digit;
+        int n = s.fixedNear;
+        for (int j = 0; j < s.count; ++j) {
+            int k = s.neighbors[j];
+            n += (p[k / 64] >> (k % 64)) & 1;
+        }
+        return n;
     };
     auto placeLayer = [&](int parity, const Workspace::Action &action, vector<Workspace::Group> &groups, vector<Workspace::Group> &successors) {
         vector<unsigned long long> &bits = links.pools[parity ^ 1];
@@ -1039,7 +1139,7 @@ bool EndgameFilter::prepare(Cancellation *task, const Graph &g, Diagram &bv, Pla
                     continue;
                 }
                 if (action.variable < 0 || action.variable + 1 == s.end) {
-                    const int d = g.digit(s, mines);
+                    const int d = readDigit(s, mines);
                     if (zeros.steps[action.at].active)
                         move.gain = BvCounter().advance(zeros.steps[action.at], d, mines + mineWords, zeros.width, zeros.labels);
                     if (action.resolve) {
@@ -1134,7 +1234,7 @@ bool EndgameFilter::prepare(Cancellation *task, const Graph &g, Diagram &bv, Pla
                 const int variable = scan[depth].variable;
                 if (variable < 0)
                     value = edges[0];
-                else if (!bv.choice(variable, edges[0], edges[1], value, memoryLeft))
+                else if (!Merge().choice(bv, variable, edges[0], edges[1], value, memoryLeft))
                     return false;
                 for (Workspace::Move &move : row.moves)
                     if (move.destination) move.gain -= value.value;
@@ -1168,101 +1268,6 @@ bool EndgameFilter::prepare(Cancellation *task, const Graph &g, Diagram &bv, Pla
     bv.tables.release(memoryLeft);
     links.release(memoryLeft);
     return true;
-}
-
-// 按雷图取两条策略的较小击数，或按 3BV 后缀和当前余额裁剪。
-template <bool filtering, bool Cancellable, class Diagram, class Edge>
-bool EndgameFilter::apply(Cancellation *task, Diagram &output, const Diagram &other, Edge &answer, Edge b,
-                          long long balance, typename Diagram::Weights weights, std::uint64_t &memoryLeft) {
-    using DiagramNode = typename Diagram::Node;
-    Edge a = answer;
-    const vector<DiagramNode> &nodes = output.nodes;
-    typename Diagram::Tables &tables = output.tables;
-    const vector<DiagramNode> &right = other.nodes;
-    vector<typename Diagram::Frame> &stack = tables.stack;
-    vector<typename Diagram::Cached> &cache = filtering ? tables.limits : tables.minima;
-    auto indexOf = [&](U128 key) {
-        return splitmix64(key.lo ^ key.hi * 0x9e3779b97f4a7c15ULL) & (cache.size - 1);
-    };
-    auto descend = [&](Edge &answer) -> bool {
-        int offset;
-        if constexpr (filtering) {
-            const DiagramNode &clicks = nodes[a.node], &bv = right[b.node];
-            balance += weights.bv * b.value - weights.click * a.value;
-            if (!a.node || !b.node || balance + weights.bv * bv.maximum < 0) {
-                answer = {0, 0};
-                return true;
-            }
-            if (balance >= weights.click * clicks.maximum) {
-                answer = a;
-                return true;
-            }
-            offset = a.value;
-            a.value = b.value = 0;
-        } else {
-            if (!a.node || !b.node || a.node == b.node) {
-                answer = !a.node || (b.node && b.value < a.value) ? b : a;
-                return true;
-            }
-            if (a.node > b.node) std::swap(a, b);
-            offset = std::min(a.value, b.value);
-            a.value -= offset;
-            b.value -= offset;
-        }
-
-        unsigned long long delta = filtering ? (unsigned long long)(balance) : (unsigned long long)(a.value - b.value);
-        const U128 key{((unsigned long long)a.node << 32) | b.node, delta};
-        if (cache.size) {
-            const typename Diagram::Cached &entry = cache[indexOf(key)];
-            if (entry.key == key) {
-                answer = entry.value;
-                if (answer.node) answer.value += offset;
-                return true;
-            }
-        }
-        int variable = std::min(nodes[a.node].variable, right[b.node].variable);
-        if (!stack.push_back({a, b, {}, balance, key, variable, offset, false}, memoryLeft)) return false;
-        a = a.branch(nodes, variable, false);
-        b = b.branch(right, variable, false);
-        return true;
-    };
-    // 每次未命中时先下行安全边，收齐两支结果才写缓存。
-    unsigned visits = 0;
-    for (;;) {
-        if constexpr (Cancellable)
-            if (!(++visits & 4095) && !task->running()) return false;
-        mss::size_t depth = stack.size;
-        Edge result;
-        if (!descend(result)) return false;
-        if (stack.size != depth) continue;
-        for (;;) {
-            if (!stack.size) {
-                answer = result;
-                return true;
-            }
-            typename Diagram::Frame &f = stack[stack.size - 1];
-            if (!f.second) {
-                f.safe = result;
-                f.second = true;
-                a = f.a.branch(nodes, f.variable, true);
-                b = f.b.branch(right, f.variable, true);
-                balance = f.balance;
-                break;
-            }
-            if (!output.choice(f.variable, f.safe, result, result, memoryLeft)) return false;
-            // 运算结果允许覆盖，冲突时重新计算。节点唯一表仍保留全部节点。
-            if (cache.size < nodes.size * 2) {
-                mss::size_t oldSize = cache.size;
-                mss::size_t n = std::bit_ceil((unsigned long long)nodes.size * 2);
-                if (!cache.resize(n, memoryLeft)) return false;
-                for (mss::size_t i = oldSize; i < n; ++i)
-                    cache[i] = {};
-            }
-            cache[indexOf(f.key)] = {f.key, result};
-            if (result.node) result.value += f.offset;
-            --stack.size;
-        }
-    }
 }
 
 template <bool Cancellable, class Plan, class Diagram>
@@ -1365,14 +1370,14 @@ bool EndgameFilter::solve(Cancellation *task, Plan &plan, const Diagram &bv, Dia
                         Edge edge = tails[id - 1];
                         // 合流后只传播最大余额，回到每条入边时按实际余额筛选。
                         if (!filterAtRoot && remain < to.visits[id - 1].balance) {
-                            if (!apply<true, Cancellable>(task, output, bv, edge, {target.bv, 0}, remain, weights, memoryLeft))
+                            if (!Merge().apply<true, Cancellable>(task, output, bv, edge, {target.bv, 0}, remain, weights, memoryLeft))
                                 return false;
                             if (!edge.node) return true;
                         }
                         edge.value += next.cost;
                         Edge &best = heads[choices * at + bit];
                         if (!best.node) best = edge;
-                        else if (!apply<false, Cancellable>(task, output, output, best, edge, 0, weights, memoryLeft))
+                        else if (!Merge().apply<false, Cancellable>(task, output, output, best, edge, 0, weights, memoryLeft))
                             return false;
                         return true;
                     };
@@ -1391,7 +1396,7 @@ bool EndgameFilter::solve(Cancellation *task, Plan &plan, const Diagram &bv, Dia
                 group.begin = kept;
                 for (mss::size_t k = begin; k < group.end; ++k) {
                     Edge head = heads[k * choices];
-                    if (choices == 2 && !output.choice(action.variable, head, heads[2 * k + 1], head, memoryLeft)) return false;
+                    if (choices == 2 && !Merge().choice(output, action.variable, head, heads[2 * k + 1], head, memoryLeft)) return false;
                     if (!head.node) continue;
                     heads[kept] = head;
                     from.visits[kept++] = from.visits[k];
@@ -1417,7 +1422,7 @@ bool EndgameFilter::solve(Cancellation *task, Plan &plan, const Diagram &bv, Dia
     }
     output.root = (*tails)[0];
     if (filterAtRoot)
-        return apply<true, Cancellable>(task, output, bv, output.root, bv.root, -weights.click * spent, weights, memoryLeft);
+        return Merge().apply<true, Cancellable>(task, output, bv, output.root, bv.root, -weights.click * spent, weights, memoryLeft);
     return true;
 }
 
@@ -1444,12 +1449,12 @@ bool EndgameFilter::collect(Cancellation *task, Graph &g, const Diagram &bv, con
                 return false;
             if (part.count) std::copy_n(mines.data, mines.size, result.mines.data.data + part.offset);
         } else {
-            const Workspace::DecisionDiagram::Edge mine = current.clicks.branch(nodes, i, 1);
+            const Workspace::DecisionDiagram::Edge mine = Merge().branch(current.clicks, nodes, i, 1);
             if (mine.node)
-                stack[pending++] = {current.value.branch(bv.nodes, i, 1), mine, i + 1, (int)mines.size};
-            const Workspace::DecisionDiagram::Edge safe = current.clicks.branch(nodes, i, 0);
+                stack[pending++] = {Merge().branch(current.value, bv.nodes, i, 1), mine, i + 1, (int)mines.size};
+            const Workspace::DecisionDiagram::Edge safe = Merge().branch(current.clicks, nodes, i, 0);
             if (safe.node) {
-                current = {current.value.branch(bv.nodes, i, 0), safe, i + 1, 0};
+                current = {Merge().branch(current.value, bv.nodes, i, 0), safe, i + 1, 0};
                 continue;
             }
         }
@@ -1485,7 +1490,7 @@ EndgameFilter::Status EndgameFilter::filter(Position::State &position, Position:
             return prepare<Cancellable>(task, graph, bv, plan, left) &&
                    solve<Cancellable>(task, plan, bv, output, spent, minThrP, left);
         };
-        const int maximum = graph.topology.cellCount();
+        const int maximum = graph.neighbors.cellCount();
         // 正余额至多为全盘 3BV 的权重。每格至多贡献一次激活和一次结算，负端还要计入已花击数。
         const long long maxClicks = spent + 2LL * graph.steps.size;
         const bool compact = 1LL * maximum * minThrP.denominator <= std::numeric_limits<int>::max() &&

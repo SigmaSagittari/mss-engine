@@ -15,7 +15,7 @@ struct Move {
     // 仅双击使用，两掩码互斥，位号按 forEachAdjacent 的实际访问顺序。单开时均为零。
     std::uint8_t addFlags, removeFlags;
 
-    // 空招只用于尚未写入的计划槽，cell 为 -1。
+    // cell 为 -1 表示尚未选出招法，不能拿来回放。
     Move() : kind(Kind::Open), cell(-1), addFlags(0), removeFlags(0) {}
     Move(Kind kind, int cell, std::uint8_t add, std::uint8_t remove) : kind(kind), cell(cell), addFlags(add), removeFlags(remove) {}
 

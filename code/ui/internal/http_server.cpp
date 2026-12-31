@@ -177,7 +177,8 @@ struct HttpServer::Connection {
         while (request.size() - body < (unsigned)length)
             if (!receive(request)) return;
         if (path == "/api/task/stop" || path == "/api/task/progress") {
-            int task = 0, detail = -1;
+            long long task = 0;
+            int detail = -1;
             if (path.ends_with("/progress")) {
                 JsonValue input;
                 if (!parseJson(request.substr(body, length), input)) {
@@ -187,13 +188,12 @@ struct HttpServer::Connection {
                 const bool object = input[0].kind == JsonValue::Kind::Object;
                 const int id = object ? input.find(0, "task") : 0;
                 const int index = object ? input.find(0, "detail") : -1;
-                long long value = 0, selected = -1;
-                if (id < 0 || !input.integer(id, value) || value <= 0 || value > INT_MAX ||
+                long long selected = -1;
+                if (id < 0 || !input.integer(id, task) || task <= 0 ||
                     (index >= 0 && (!input.integer(index, selected) || selected < -1 || selected > INT_MAX))) {
                     reject("400 Bad Request");
                     return;
                 }
-                task = value;
                 detail = selected;
             } else {
                 const char *first = request.data() + body;

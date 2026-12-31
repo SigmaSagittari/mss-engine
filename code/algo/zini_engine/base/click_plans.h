@@ -3,13 +3,13 @@
 #include <cstdint>
 
 #include "algo/zini_engine/base/move.h"
-#include "algo/zini_engine/base/topology.h"
+#include "core/algorithm/neighbors.h"
 #include "core/datastructure/dynamic_bitset.h"
 #include "game/position.h"
 
 namespace mss::zini {
 
-// 单开和双击共用的点击前沿。所有邻格掩码按 Topology::adjacent 的顺序编码。
+// 单开和双击共用的点击前沿。所有邻格掩码按 Neighbors::adjacent 的顺序编码。
 struct ClickPlans {
     struct Frontier {
         DynamicBitset hidden;  // 尚未揭开的格，含实旗所在格。
@@ -23,14 +23,14 @@ struct ClickPlans {
 
     // 借用同一局面的邻接表、前沿、观测和实旗，枚举期间须保持不变。
     struct Enumeration {
-        Enumeration(const Topology &topology, const Frontier &frontier, const probability::ObservedBoard::Result &board,
+        Enumeration(const Neighbors &neighbors, const Frontier &frontier, const probability::ObservedBoard::Result &board,
                     const DynamicBitset &flags);
         // 逐一交付未揭格的单开和各中心所有符合数字且有格可开的双击计划。耗尽返回 false。
         // 只判操作合法性，安全性与剪枝由调用方判定。
         bool next(Plan &plan);
 
       private:
-        const Topology &topology;
+        const Neighbors &neighbors;
         const Frontier &frontier;
         const probability::ObservedBoard::Result &board;
         const DynamicBitset &flags;
@@ -40,12 +40,12 @@ struct ClickPlans {
     };
 
     // 按当前观测覆写前沿。玩家旗不改变可见数字。
-    void build(const Topology &topology, const probability::ObservedBoard::Result &board, Frontier &frontier);
+    void build(const Neighbors &neighbors, const probability::ObservedBoard::Result &board, Frontier &frontier);
     Plan open(probability::ObservedBoard::CellId cell);
     Move chordMove(int center, int target, int flagged);
-    Plan plan(const Topology &topology, const DynamicBitset &revealed, const DynamicBitset &flags, const Move &move);
+    Plan plan(const Neighbors &neighbors, const DynamicBitset &revealed, const DynamicBitset &flags, const Move &move);
     // center 须在前沿中。目标旗均为未揭邻格，数量与中心数字一致，且至少留一格可开。
-    Plan chord(const Topology &topology, const Frontier &frontier, const DynamicBitset &flags,
+    Plan chord(const Neighbors &neighbors, const Frontier &frontier, const DynamicBitset &flags,
                probability::ObservedBoard::CellId center, std::uint8_t targetFlags);
 
   private:

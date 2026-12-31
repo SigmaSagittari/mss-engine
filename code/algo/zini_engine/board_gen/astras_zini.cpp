@@ -9,6 +9,7 @@
 #endif
 
 #include "algo/zini_engine/base/scoring.h"
+#include "core/algorithm/count_bits.h"
 #include "core/assert.h"
 #include "core/compiler.h"
 #include "core/datastructure/vector.h"
@@ -243,8 +244,11 @@ Astras_zini::Result Astras_zini::search(int rows, int cols, const Layout &layout
         auto score = [&](unsigned centre, unsigned cover) {
             unsigned s = fixed | centre, up = s | (s >> 5);
             unsigned hole = ~s & (s << 1) & (s >> 1) & (s << 5) & (s >> 5) & 0x739c0;
-            return std::popcount(cover & safe) - std::popcount(cover & due) + std::popcount(~s & (s >> 1))
-                 - std::popcount(~up & (up >> 1)) - std::popcount(hole);
+            // 覆盖占 25 位，横向间隙占 24 位，内圈孔洞只占原位 6..18。
+            // 分别拼起加项和减项，标量评分每个候选只数两次置位。
+            const Word gain = (cover & safe) | ((Word)(~s & (s >> 1)) << 25);
+            const Word cost = (cover & due) | ((Word)(~up & (up >> 1)) << 25) | ((Word)hole << 43);
+            return CountBits()(gain) - CountBits()(cost);
         };
         int base = score(0, 0), current = base + need;
         if (prev) {

@@ -30,7 +30,7 @@ function david({rows,cols,mines,cells,flags}) {
 }
 
 function fragment(text) {
-    return text.match(/^(?:https?:\/\/[^#\s]+)?(#(?:[pae][\w-]+|review=[\w.-]+))$/)?.[1];
+    return text.match(/^(?:https?:\/\/[^#\s]+)?(#(?:[pae][\w-]+|review=[pz][\w-]+))$/)?.[1];
 }
 
 async function openms(text, signal) {
@@ -70,7 +70,7 @@ async function openms(text, signal) {
 
 async function parse(text, review, signal) {
     const hash = fragment(text);
-    if (review || hash?.startsWith("#review=") || text.startsWith("MSS1.") || text.startsWith("["))
+    if (review || hash?.startsWith("#review="))
         return {mode:"review",source:hash ?? text};
     if (hash) return {hash};
     const board = await openms(text,signal);

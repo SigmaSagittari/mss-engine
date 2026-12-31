@@ -1,4 +1,4 @@
-"""导出桌面与 Wasm 共用的小端权重（code/ui/web/network.bin）。保留离线 W64 FP32 输出。"""
+"""导出桌面与 Wasm 共用的小端权重（code/ui/web/network.bin）。"""
 import argparse
 import io
 import json
@@ -25,7 +25,7 @@ def state(source):
     return saved.get("model", saved)
 
 
-def encode(params, width, blocks, *, physics=False, conditional=False):
+def encode(params, width, blocks, *, physics=False):
     # 卷积折叠 BN，按核行、核列、输入通道、输出通道排列。
     tensors = []
 
@@ -66,35 +66,25 @@ def encode(params, width, blocks, *, physics=False, conditional=False):
         for head, inputs in (("open_head", 3*width+5), ("chord_head", 7*width+8)):
             dense(head+".0", inputs, width)
             dense(head+".2", width, 1)
-        if conditional:
-            for name in ("cond_context", "cond_open", "cond_chord"):
-                dense(name, 3, 2*width, False)
+        for name in ("cond_context", "cond_open", "cond_chord"):
+            dense(name, 3, 2*width, False)
     return np.concatenate([x.numpy().ravel() for x in tensors])
 
 
-def export(checkpoint, destination):
-    """仅供离线单网工具读取独立的 .f32 文件。"""
-    params = state(checkpoint)
-    if infer_shape(params) != (64, 2) or "cond_context.weight" in params:
-        raise ValueError("expected unconditional W64-B2")
-    data = encode(params, 64, 2)
-    if len(data) != 357314 or not np.isfinite(data).all():
-        raise ValueError("invalid W64 weights")
-    destination.write_bytes(data.astype("<f4").tobytes())
-
-
 def bundle(checkpoint, archive, destination, *, objective="ceff", a0=0.10):
+    if objective == "exp" and not 0 <= a0 <= 1:
+        raise ValueError("a0 must be in [0, 1]")
     saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
     params = saved["model"]
     width, blocks = infer_shape(params)
     if (width, blocks) not in ((64, 2), (96, 4)) or saved["lambda_bounds"] != {"low": .15, "high": 1.20}:
         raise ValueError("expected conditional W64-B2 or W96-B4 with bounds 0.15..1.20")
-    main = encode(params, width, blocks, conditional=True)
+    main = encode(params, width, blocks)
     with zipfile.ZipFile(archive) as z:
         helper = encode(state(io.BytesIO(z.read("physics.pt"))), 32, 2, physics=True)
         cal = json.loads(z.read("calib.json"))["slopes"]
     scale = np.array([(r["lam"], r["c"]) for r in cal], dtype="<f4")
-    if (len(scale) < 2 or not np.isfinite(scale).all() or not (scale[:, 1] > 0).all()
+    if (not 2 <= len(scale) <= 65535 or not np.isfinite(scale).all() or not (scale[:, 1] > 0).all()
             or not (np.diff(scale[:, 0]) > 0).all() or not np.array_equal(scale[[0,-1], 0], np.float32([.15, 1.20]))):
         raise ValueError("invalid slope calibration")
     # 固化训练所用的右端点与对数斜率。最后一段也适用于超出表格的输入。
@@ -118,14 +108,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkpoint", type=Path)
     parser.add_argument("destination", type=Path)
-    parser.add_argument("--archive", type=Path, help="含 physics.pt 和 calib.json 的训练结果包")
+    parser.add_argument("--archive", type=Path, required=True, help="含 physics.pt 和 calib.json 的训练结果包")
     parser.add_argument("--objective", choices=["ceff", "exp"], default="ceff")
     parser.add_argument("--a0", type=float, default=0.10)
     args = parser.parse_args()
     torch.set_num_threads(1)
-    if args.archive:
-        bundle(args.checkpoint, args.archive, args.destination, objective=args.objective, a0=args.a0)
-    elif args.destination.suffix == ".bin":
-        parser.error("network.bin requires --archive")
-    else:
-        export(args.checkpoint, args.destination)
+    bundle(args.checkpoint, args.archive, args.destination, objective=args.objective, a0=args.a0)

@@ -27,7 +27,7 @@ export function initEditor(render, fail) {
     async function inspect(next = board, enabled = show.checked, commit) {
         const id = ++version;
         const result = await request("editor/inspect", {board:next, showDom:isEfficiency() && enabled});
-        if (id !== version) return;
+        if (id !== version || result.cancelled) return;
         if (commit) commit();
         board = next;
         rows.value = board.rows;

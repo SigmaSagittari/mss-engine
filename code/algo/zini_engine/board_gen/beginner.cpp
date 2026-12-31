@@ -9,32 +9,8 @@
 
 namespace mss::zini {
 
-struct Beginner::Workspace {
-    using Bits = BoardBits::Bits9;
-
-    // 预计算每个格子的单格位图和 3×3 邻域位图，供双向贪心快速查表。
-    struct Table {
-        Bits cell[81], area[81];
-
-        constexpr Table() {
-            for (int i = 0; i < 81; ++i) {
-                cell[i].set(i);
-                area[i] = BoardBits().expand(cell[i]);
-            }
-        }
-    };
-
-    // 鸽笼原理：9×9 棋盘可划分成 ceil(9/2)^2 = 25 个互不重叠的 2×2 小块，
-    // 同一 2×2 块内的任意两格必然八连通，因此全盘最多只有 25 个独立零区。
-    Bits areas[25], largest;
-    int groups;
-
-    Workspace() : groups(0) {}
-};
-
 bool Beginner::tryBoard(BoardDraw &draw, Ratio target, bool verifyDom, EffBoardResult &result, long long &domCalls) {
-    using Bits = Workspace::Bits;
-    using namespace board_weights::beginner;
+    using Bits = BoardBits::Bits9;
     constexpr Bits kAll = BoardBits().makeMask<9, 9>([](int, int) { return true; });
     constexpr Bits kBorder = BoardBits().makeMask<9, 9>([](int r, int c) { return r == 0 || r == 8 || c == 0 || c == 8; });
     BoardBits bits;
@@ -47,15 +23,17 @@ bool Beginner::tryBoard(BoardDraw &draw, Ratio target, bool verifyDom, EffBoardR
     // 全枚举证明：300% 的全部 2,216 张盘均恰好只有一个零区，且孤立数字数只可能是 17 或 26。
     if (target >= Ratio(3, 1) && isolatedCount != 17 && isolatedCount != 26) return false;
 
-    Workspace work;
-    Bits left = zeros;
+    // 每个 2×2 小块内的零格必然八连通，9×9 盘最多有 25 个零区。
+    Bits areas[25];
+    int groups = 0;
+    Bits left = zeros, largest;
     while (left.any()) {
-        const Bits region = bits.floodOne(left, work.areas[work.groups++]);
-        if (region.popcount() > work.largest.popcount()) work.largest = region;
+        const Bits region = bits.floodOne(left, areas[groups++]);
+        if (region.popcount() > largest.popcount()) largest = region;
     }
-    const int bv = work.groups + isolatedCount;
+    const int bv = groups + isolatedCount;
     const int budget = Scoring().budget(bv, target);
-    if (budget < kMinDomBy3BV[bv]) return false;
+    if (budget < EffBoardWeights::Beginner::kMinDomBy3BV[bv]) return false;
 
     // 200% 起启用线性筛选，230% 起换用高档余量。两档都按实际预算算差距。
     const bool screen = target >= Ratio(2, 1);
@@ -63,8 +41,8 @@ bool Beginner::tryBoard(BoardDraw &draw, Ratio target, bool verifyDom, EffBoardR
     const Bits digits = kAll.without(mines | zeros);
 
     // 使用离线线性回归权重（eff_board_weights.h）估计最小总击数（单位：千分之一击）。
+    const EffBoardWeights::Beginner::LinearParams &w = EffBoardWeights::Beginner::kLinear;
     auto estimateClicksMilli = [&] {
-        const LinearParams &w = kLinear;
         const BoardBits::Count3x3<Bits> mineCount = bits.count3x3(mines);
         const BoardBits::Count3x3<Bits> isoCount = bits.count3x3(isolated);
         const Bits small = digits.without(mineCount.atLeast3());
@@ -76,7 +54,7 @@ bool Beginner::tryBoard(BoardDraw &draw, Ratio target, bool verifyDom, EffBoardR
 
         int cost = w.intercept + w.bv * bv
                  + w.zeroCount * zeros.popcount()
-                 + w.zeroRegions * work.groups
+                 + w.zeroRegions * groups
                  + w.borderMines * (mines & kBorder).popcount()
                  + w.borderIsolated * (isolated & kBorder).popcount()
                  + w.isolatedAdjPairs * adjPairs
@@ -100,7 +78,19 @@ bool Beginner::tryBoard(BoardDraw &draw, Ratio target, bool verifyDom, EffBoardR
         return cost;
     };
     const int estGap = screen ? estimateClicksMilli() - 1000 * budget : 0;
-    if (estGap > (high ? kLinear.preCutHigh : kLinear.preCutLow)) return false;
+    if (estGap > (high ? w.preCutHigh : w.preCutLow)) return false;
+
+    // 预计算每个格子的单格位图和 3×3 邻域位图，供双向贪心快速查表。
+    struct Table {
+        Bits cell[81], area[81];
+
+        constexpr Table() {
+            for (int i = 0; i < 81; ++i) {
+                cell[i].set(i);
+                area[i] = BoardBits().expand(cell[i]);
+            }
+        }
+    };
 
     // 实时合并双击链的合法击数上界贪心：
     // 任选双击中心集合 S，总击数合法上界 = |S| + |M∩D(S)| + |I\D(S)| + K(Z∪S)，
@@ -108,17 +98,19 @@ bool Beginner::tryBoard(BoardDraw &draw, Ratio target, bool verifyDom, EffBoardR
     // 每新选一个中心 c，净省击数 = 新覆盖孤立格数 - 新插旗数 - 2 + 接触到的已有连通块数：
     //   - 减 2：自身双击 1 击 + 假设独自新开一个连通块 1 击；
     //   - 加接触到的已有块数：若能连上 k 个已有块（含零区或旧双击链），则把它们合并为一整条链，省回 k 次启动击。
-    auto greedyClicks = [&](Bits isolated, Bits unpaidMines, Bits digits, int clicks, int budget, bool reverse) {
-        static constexpr Workspace::Table table;
+    auto greedyClicks = [&](bool reverse) {
+        static constexpr Table table;
         Bits chains[25];
-        int chainCount = work.groups;
-        std::copy_n(work.areas, chainCount, chains);
+        Bits uncovered = isolated, unpaidMines = mines, candidates = digits;
+        int clicks = bv;
+        int chainCount = groups;
+        std::copy_n(areas, chainCount, chains);
 
         while (clicks > budget) {
             int bestGain = -1, bestCell = -1;
-            digits.forEachSetBit([&](int cell) {
+            candidates.forEachSetBit([&](int cell) {
                 const Bits area = table.area[cell];
-                int gain = (area & isolated).popcount() - (area & unpaidMines).popcount() - 2;
+                int gain = (area & uncovered).popcount() - (area & unpaidMines).popcount() - 2;
                 for (int j = 0; j < chainCount; ++j)
                     gain += (chains[j] & table.cell[cell]).any();
                 if (gain > bestGain || (reverse && gain == bestGain && gain >= 0)) {
@@ -131,9 +123,9 @@ bool Beginner::tryBoard(BoardDraw &draw, Ratio target, bool verifyDom, EffBoardR
             clicks -= bestGain;
             const Bits point = table.cell[bestCell];
             Bits merged = table.area[bestCell];
-            isolated = isolated.without(merged);
+            uncovered = uncovered.without(merged);
             unpaidMines = unpaidMines.without(merged);
-            digits = digits.without(point);
+            candidates = candidates.without(point);
             // 把所有接触该中心的旧链合并为一条新链，保证整条链永远只计 1 次启动费。
             for (int j = chainCount - 1; j >= 0; --j) {
                 if (!(chains[j] & point).any()) continue;
@@ -144,23 +136,26 @@ bool Beginner::tryBoard(BoardDraw &draw, Ratio target, bool verifyDom, EffBoardR
         }
         return clicks;
     };
-    int clicks = greedyClicks(isolated, mines, digits, bv, budget, false);
-    if (clicks > budget) clicks = std::min(clicks, greedyClicks(isolated, mines, digits, bv, budget, true));
+    int clicks = greedyClicks(false);
+    if (clicks > budget) clicks = std::min(clicks, greedyClicks(true));
     if (clicks > budget) {
         if (!verifyDom) return false;
-        const int verifyCut = high ? kLinear.verifyCutHigh : kLinear.verifyCutLow;
-        if (screen && estGap + kLinear.verifyGapSlope * (clicks - budget) > verifyCut) return false;
+        const int verifyCut = high ? w.verifyCutHigh : w.verifyCutLow;
+        if (screen && estGap + w.verifyGapSlope * (clicks - budget) > verifyCut) return false;
     }
 
     result.mines.resize(9, 9, 0);
     mines.forEachSetBit([&](int cell) { result.mines[0][cell] = 1; });
-    if (verifyDom && (clicks > budget || !work.groups)) {
+    result.dom = -1;
+    if (verifyDom && (clicks > budget || !groups)) {
         ++domCalls;
         result.dom = Dom().minimum(result.mines, budget);
         if (result.dom < 0) return false;
     }
+    result.seed = draw.seed;
     result.threeBV = bv;
-    work.largest.forEachSetBit([&](int cell) { result.opening.push_back(cell); });
+    result.opening.clear();
+    largest.forEachSetBit([&](int cell) { result.opening.push_back(cell); });
     return true;
 }
 

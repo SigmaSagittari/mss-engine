@@ -33,7 +33,7 @@ struct Dom::Workspace {
 
     // 计费项来自中心及其八邻格。已揭中心以一个免费起点替代自身的单开。
     struct Chord {
-        // 危险：按格批量预留；initialize 只填候选中心的有效项和邻边，容量与余量分别在下界及排序前写入。
+        // 危险：connect 为全盘写 bit，只为候选中心填前 size 项和前 degree 条边。容量与余量在下界和排序前分别写入。
         int items[9], size;
         int edges[8], degree; // 能直接互开的候选中心。归约后去掉已由零区或起点连接的边。
         int capacity, left;
@@ -86,7 +86,7 @@ struct Dom::Workspace {
     };
 
     struct Graph {
-        Topology topology;
+        Neighbors neighbors;
         ClickPlans::Frontier frontier;
         DynamicBitset mines, zeros, candidates;
         vector<Chord> chords;
@@ -106,7 +106,7 @@ struct Dom::Workspace {
         bool reserve(int rows, int cols, std::uint64_t &left) {
             const mss::size_t n = (mss::size_t)rows * cols;
             // 五个位集均从空缓冲开始，首次按实际字数分配。
-            if (!topology.reset(rows, cols, left)) return false;
+            if (!neighbors.reset(rows, cols, left)) return false;
             const std::uint64_t bytes = 5ULL * ((n - 1) / 64 + 1) * sizeof(std::uint64_t);
             if (bytes > left || n >= std::numeric_limits<mss::size_t>::max() / (mss::size_t)sizeof(Chord)) return false;
             left -= bytes;
@@ -122,12 +122,12 @@ struct Dom::Workspace {
         }
 
         void initialize(int rows, int cols, const Position::State *position) {
-            topology.reset(rows, cols);
-            cells = topology.cellCount();
+            neighbors.reset(rows, cols);
+            cells = neighbors.cellCount();
             if (position) {
                 const probability::ObservedBoard::Result &board = position->board;
                 assert_(board.cells.rows() == rows && board.cells.cols() == cols, "雷图与观测尺寸不同");
-                ClickPlans().build(topology, board, frontier);
+                ClickPlans().build(neighbors, board, frontier);
             } else clearBoard();
         }
 
@@ -210,7 +210,7 @@ void Dom::buildGraph(Graph &graph, const Position::State *position) {
     graph.zeros = graph.candidates;
     graph.mines.forEachSetBit([&](int i) {
         if (!position || !position->usedFlags.test(i)) graph.items[i].kind = Workspace::Kind::Flag;
-        for (int n : graph.topology.adjacent(i)) graph.zeros.reset(n);
+        for (int n : graph.neighbors.adjacent(i)) graph.zeros.reset(n);
     });
     graph.candidates.andNot(graph.zeros);
     graph.candidates.forEachSetBit([&](int c) { graph.items[c].kind = Workspace::Kind::Number; });
@@ -224,7 +224,7 @@ void Dom::buildGraph(Graph &graph, const Position::State *position) {
         graph.queue.clear();
         graph.queue.push_back(start);
         for (int j = 0; j < graph.queue.size; ++j)
-            for (int n : graph.topology.adjacent(graph.queue[j])) {
+            for (int n : graph.neighbors.adjacent(graph.queue[j])) {
                 if (!graph.zeros.test(n))
                     graph.items[n].kind = Workspace::Kind::None;
                 else if (graph.zeroId[n] == n && n != start) {
@@ -244,8 +244,8 @@ void Dom::connect(Graph &graph) {
     graph.queue.clear();
     graph.chords.resize(graph.cells);
     // 同一中心的数字和旗只能接触其周围 5×5 内的中心，行列各取低三位在此范围无冲突。
-    for (int r = 0, i = 0; r < graph.topology.rows(); ++r)
-        for (int col = 0; col < graph.topology.cols(); ++col) graph.chords[i++].bit = 1ULL << ((r & 7) * 8 + (col & 7));
+    for (int r = 0, i = 0; r < graph.neighbors.rows(); ++r)
+        for (int col = 0; col < graph.neighbors.cols(); ++col) graph.chords[i++].bit = 1ULL << ((r & 7) * 8 + (col & 7));
     graph.candidates.forEachSetBit([&](int c) {
         Workspace::Chord &chord = graph.chords[c];
         chord.size = chord.degree = 0;
@@ -267,7 +267,7 @@ void Dom::connect(Graph &graph) {
         };
         if (graph.frontier.centers.test(c)) attach(graph.cells);
         else attach(c);
-        for (int n : graph.topology.adjacent(c)) {
+        for (int n : graph.neighbors.adjacent(c)) {
             if (graph.candidates.test(n)) chord.edges[chord.degree++] = n;
             attach(graph.zeroId[n]);
         }
@@ -362,7 +362,7 @@ int Dom::partition(Graph &graph, bool reduce) {
             graph.items[id].contacts &= ~from.bit;
             --graph.items[id].count;
             if (graph.items[id].kind == Workspace::Kind::Flag && (reduce || graph.items[id].count == 1))
-                for (int n : graph.topology.adjacent(id))
+                for (int n : graph.neighbors.adjacent(id))
                     enqueue(n);
         }
     }
@@ -502,7 +502,7 @@ int Dom::schedule(Graph &graph, const Component &part) {
             }
         }
     };
-    const int count = part.count, cols = graph.topology.cols();
+    const int count = part.count, cols = graph.neighbors.cols();
     int *start = graph.order.data + part.first;
     graph.items[graph.cells].slot = -1;
     graph.best.resize(count);
@@ -517,7 +517,7 @@ int Dom::schedule(Graph &graph, const Component &part) {
         else if (direction >= 2) {
             for (int i = 0; i < count; ++i) {
                 const int c = start[i];
-                graph.rank[c] = (direction == 2 ? c % cols : cols - 1 - c % cols) * graph.topology.rows() + c / cols;
+                graph.rank[c] = (direction == 2 ? c % cols : cols - 1 - c % cols) * graph.neighbors.rows() + c / cols;
             }
             std::sort(start, start + count, [&](int a, int b) { return graph.rank[a] < graph.rank[b]; });
         }
@@ -695,20 +695,20 @@ bool Dom::runMasks(Cancellation *task, const Sequence &sequence, const Branch &b
     using Word = FrontierRule::Word;
     using Masks = Workspace::Masks;
     const Workspace::Path &path = sequence.paths[branch.first];
-    const int width = path.width;
+    const int words = path.width;
     vector<int> &buckets = search.buckets;
     vector<Word> &buffer = search.buffer;
     if (!branch.depth) {
         Workspace::Layer &root = search.layers[0];
         root.clear();
-        if (!root.data.resize(2 * width, left) || !root.entries.push_back({0, 0, 0, 0, -1, false}, left)) return false;
+        if (!root.data.resize(2 * words, left) || !root.entries.push_back({0, 0, 0, 0, -1, false}, left)) return false;
         std::fill_n(root.data.data, root.data.size, 0);
     }
     for (int i = branch.depth; i < end; ++i) {
         if constexpr (Cancellable)
             if (i && !(i & 255) && !task->running()) return false;
         const int lookahead = trace == Trace::None ? end - i : 0;
-        const Masks *masks = sequence.masks.data + path.first + (mss::size_t)i * width;
+        const Masks *masks = sequence.masks.data + path.first + (mss::size_t)i * words;
         Workspace::Cost step = sequence.costs[path.cost + i];
         for (mss::size_t j = branch.first + 1; j < branch.end; ++j)
             step.limit = std::max(step.limit, sequence.costs[sequence.paths[j].cost + i].limit);
@@ -718,27 +718,27 @@ bool Dom::runMasks(Cancellation *task, const Sequence &sequence, const Branch &b
         const mss::size_t start = resume ? branch.entries : 0;
         const Workspace::Entry *entries = input.entries.data + start;
         const mss::size_t size = input.entries.size - start;
-        const Word *data = input.data.data + (resume ? branch.data : 0);
+        const Word *source = input.data.data + (resume ? branch.data : 0);
         Workspace::Layer &to = search.layers[1 - (i & 1)];
         const unsigned long long capacity = std::bit_ceil(2ULL * size);
         const Workspace::Entry &last = entries[size - 1];
-        const mss::size_t used = last.offset + (mss::size_t)(last.groups + 2) * width;
-        const mss::size_t rows = 2 * used + 10LL * size * width;
-        if (capacity > (unsigned long long)std::numeric_limits<int>::max() || (width > 1 && !buffer.resize(width, left)) ||
-            !buckets.resize(capacity, left) || !to.entries.resize(2LL * size, left) || !to.data.resize(rows, left))
+        const mss::size_t used = last.offset + (mss::size_t)(last.groups + 2) * words;
+        const mss::size_t capacityWords = 2 * used + 10LL * size * words;
+        if (capacity > (unsigned long long)std::numeric_limits<int>::max() || (words > 1 && !buffer.resize(words, left)) ||
+            !buckets.resize(capacity, left) || !to.entries.resize(2LL * size, left) || !to.data.resize(capacityWords, left))
             return false;
         to.clear();
         std::fill_n(buckets.data, buckets.size, -1);
         FrontierRule rule;
         FrontierRule::Charge initial{};
-        for (int w = 0; w < width; ++w) {
+        for (int w = 0; w < words; ++w) {
             const Masks &m = masks[w];
             initial.delta -= CountBits()(m.newSeeds | m.numbers);
             initial.newGroups += CountBits()(m.newSeeds & ~m.close);
         }
         // 后续每次支付一面旗时都能覆盖某数字，或覆盖一个数字时都必须支付某面旗。
         Word chargeMask = 0, lossMask = 0, paying = 0, paid = 0;
-        if (width == 1 && lookahead > 1 && masks->flags && masks->numbers) {
+        if (words == 1 && lookahead > 1 && masks->flags && masks->numbers) {
             const Word digits = masks->numbers & ~masks->close;
             const Word flags = masks->flags & ~masks->close;
             auto forced = [&](Word chosen, Word other) {
@@ -800,12 +800,12 @@ bool Dom::runMasks(Cancellation *task, const Sequence &sequence, const Branch &b
                 layer.entries.data[layer.entries.size++] = entry;
                 layer.data.size = entry.offset + (entry.groups + 2) * width;
             };
-            for (mss::size_t i = 0; i < size; ++i) {
+            for (mss::size_t index = 0; index < size; ++index) {
                 if constexpr (Cancellable)
-                    if (i && !(i & 1023) && !task->running()) return false;
-                const Workspace::Entry &entry = entries[i];
+                    if (index && !(index & 1023) && !task->running()) return false;
+                const Workspace::Entry &entry = entries[index];
                 if (entry.cost < 0) continue;
-                const Word *old = data + entry.offset;
+                const Word *old = source + entry.offset;
                 FrontierRule::Charge charge = initial;
                 auto contact = [&](int w) {
                     const Masks &m = masks[w];
@@ -814,9 +814,9 @@ bool Dom::runMasks(Cancellation *task, const Sequence &sequence, const Branch &b
                 };
                 for (int w = 0; w < width; ++w) {
                     const Masks &m = masks[w];
-                    const Word paid = m.flags & ~old[w], gain = contact(w).gain;
-                    charge.delta += CountBits()(paid | (m.numbers & ~gain));
-                    charge.shared += CountBits()(paid & ~m.close);
+                    const Word newFlags = m.flags & ~old[w], gain = contact(w).gain;
+                    charge.delta += CountBits()(newFlags | (m.numbers & ~gain));
+                    charge.shared += CountBits()(newFlags & ~m.close);
                     charge.overlap += CountBits()(gain & ~m.close);
                     charge.centerGain |= (gain & m.center & ~m.close) != 0;
                 }
@@ -846,7 +846,7 @@ bool Dom::runMasks(Cancellation *task, const Sequence &sequence, const Branch &b
             }
             return true;
         };
-        if (width == 1 ? !expand(std::integral_constant<int, 1>{}) : !expand(width)) return false;
+        if (words == 1 ? !expand(std::integral_constant<int, 1>{}) : !expand(words)) return false;
         if (!to.entries.size) {
             search.layers[end & 1].clear();
             return true;
@@ -1009,7 +1009,7 @@ Move Dom::replay(Graph &graph, DynamicBitset &chosen, const Position::State *pos
         if (graph.order.size) {
             const int c = graph.order[--graph.order.size];
             chosen.reset(c);
-            const span<const int> near = graph.topology.adjacent(c);
+            const span<const int> near = graph.neighbors.adjacent(c);
             int target = 0;
             bool opens = false;
             for (int i = 0; i < near.size; ++i) {
@@ -1018,7 +1018,7 @@ Move Dom::replay(Graph &graph, DynamicBitset &chosen, const Position::State *pos
             }
             if (!opens) continue;
             graph.frontier.centers.set(c);
-            const ClickPlans::Plan plan = plans.chord(graph.topology, graph.frontier, flags, c, (std::uint8_t)target);
+            const ClickPlans::Plan plan = plans.chord(graph.neighbors, graph.frontier, flags, c, (std::uint8_t)target);
             if constexpr (trace == Trace::First) return plan.move;
             moves->push_back(plan.move);
             for (int i = 0; i < near.size; ++i) {
@@ -1029,7 +1029,7 @@ Move Dom::replay(Graph &graph, DynamicBitset &chosen, const Position::State *pos
             int seed;
             if (chosen.any()) {
                 seed = chosen.firstSetBit();
-                for (int n : graph.topology.adjacent(seed))
+                for (int n : graph.neighbors.adjacent(seed))
                     if (graph.zeros.test(n)) {
                         seed = n;
                         break;
@@ -1047,7 +1047,7 @@ Move Dom::replay(Graph &graph, DynamicBitset &chosen, const Position::State *pos
             reveal(seed);
         }
         for (int i = 0; i < graph.queue.size; ++i)
-            for (int n : graph.topology.adjacent(graph.queue[i])) reveal(n);
+            for (int n : graph.neighbors.adjacent(graph.queue[i])) reveal(n);
         graph.queue.clear();
     }
 }
@@ -1156,12 +1156,12 @@ void Dom::plan(const Position::State &position, const DynamicBitset &island, con
     island.forEachSetBit([&](int cell) {
         assert_(graph.frontier.hidden.test(cell), "孤岛只能包含未揭格");
         if (mines.test(cell)) return;
-        for (int n : graph.topology.adjacent(cell))
+        for (int n : graph.neighbors.adjacent(cell))
             assert_(!graph.frontier.hidden.test(n) || island.test(n), "孤岛与岛外未揭格相邻");
     });
     for (int i = 0; i < graph.cells; ++i) {
         if (!graph.frontier.centers.test(i)) continue;
-        for (int n : graph.topology.adjacent(i))
+        for (int n : graph.neighbors.adjacent(i))
             if (graph.frontier.hidden.test(n) && !island.test(n)) {
                 graph.frontier.centers.reset(i);
                 break;

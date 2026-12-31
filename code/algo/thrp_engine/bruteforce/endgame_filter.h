@@ -32,6 +32,7 @@ struct EndgameFilter {
     struct Workspace;
     Workspace &getWorkspace();
 
+    struct Merge;
     template <class Graph>
     bool order(Graph &graph, int mines, int minimum, zini::Ratio minThrP, std::uint64_t &left);
     template <bool Cancellable, class Graph>
@@ -43,9 +44,6 @@ struct EndgameFilter {
     bool transition(Window &window, unsigned state, Cell cell, const Layer &layer, std::uint64_t &left);
     template <bool Cancellable, class Graph, class Diagram, class Plan>
     bool prepare(Cancellation *task, const Graph &graph, Diagram &bv, Plan &plan, std::uint64_t &left);
-    template <bool filtering, bool Cancellable, class Diagram, class Edge>
-    bool apply(Cancellation *task, Diagram &output, const Diagram &other, Edge &answer, Edge b,
-               long long balance, typename Diagram::Weights weights, std::uint64_t &left);
     template <bool Cancellable, class Plan, class Diagram>
     bool solve(Cancellation *task, Plan &plan, const Diagram &bv, Diagram &output, int spent, zini::Ratio minThrP, std::uint64_t &left);
     template <bool Cancellable, class Graph, class Diagram>

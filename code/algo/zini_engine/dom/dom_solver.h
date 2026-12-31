@@ -4,7 +4,7 @@
 
 #include "algo/zini_engine/base/move.h"
 #include "algo/zini_engine/base/ratio.h"
-#include "algo/zini_engine/base/topology.h"
+#include "core/algorithm/neighbors.h"
 #include "core/cancellation.h"
 #include "core/datastructure/dynamic_bitset.h"
 #include "core/datastructure/grid.h"

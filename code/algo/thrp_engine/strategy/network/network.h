@@ -1,98 +1,64 @@
 #pragma once
 
+#include "algo/thrp_engine/strategy/network/network_cpu.h"
+#include "algo/thrp_engine/strategy/network/network_prepare.h"
 #include "algo/zini_engine/base/move.h"
-#include "core/datastructure/grid.h"
-#include "core/datastructure/span.h"
-#include "core/datastructure/vector.h"
-#include "game/position.h"
 
 namespace mss::thrp {
 
 struct Network {
     struct Config {
-        int rows, cols;
-        float manualLambda; // 0 由条件模型自动估计，手动范围 [0.15, 1.20]。
+        float manualLambda; // 中级传 0 自动估计，手动指定时取 [0.15, 1.20]。
 
-        Config(int rows, int cols, float manualLambda = 0) : rows(rows), cols(cols), manualLambda(manualLambda) {}
+        Config(float manualLambda) : manualLambda(manualLambda) {}
     };
 
-    // 标准初级只走证优和暴力。
-    bool supports(int rows, int cols, int mines) const;
-
-    struct Model {
-        Model(int rows, int cols);
-        // 离线训练工具读取独立的 FP32 单网。
-        bool loadWeights(span<const float> weights);
-        // 版本 03 只包含中级条件策略和自动估分网。失败保留原模型。
-        bool loadBundle(span<const unsigned char> bytes);
-        bool conditional() const;
-        int rows() const;
-        int cols() const;
-        bool hasWeights() const;
-
-      private:
-        friend struct Network;
-        float scoreScale(float lambda) const;
-        int rows_, cols_;
-        int width_, blocks_, policySize_, knots_;
-        bool expSlope_;
-        float boost_;
-        vector<float> tables_, weights_;
-    };
-
-    // 一次推理的完整输入。可独占移交给其他线程，不借用模型、局面或临时存储。
+    // 可独占移交给其他线程。需要推理时读取 prepared.input 和 lambda，不借用原局面或池。
     struct Decision {
-        struct Candidate {
-            zini::Move move;
-            bool safe; // 该招直接揭开的格子全部概率必安，不计零区展开。
-            std::uint8_t opened; // 双击直接揭开的邻格，单开为 0。
-        };
+        NetworkPrepare::Result prepared;
+        float lambda; // 0 表示需要模型估计。
 
-        int rows, cols, mines;
-        float manualLambda; // 含义与 Config 一致。
-        vector<Candidate> moves;       // 只保留已通过精确校验的候选，顺序与推理输出一致。
-        vector<float> boardFeatures;   // 全盘共享一行，size 为特征维度及步长，单位为 float。
-        Grid<float> candidateFeatures; // 每招一行，rows() == moves.size，cols() 为特征维度及行步长，单位为 float。
-
-        Decision() : rows(0), cols(0), mines(40), manualLambda(0) {}
-        Decision(const Decision &) = delete;
-        Decision &operator=(const Decision &) = delete;
-        bool intermediate() const { return rows == 16 && cols == 16 && mines == 40; }
-        bool expert() const { return rows == 16 && cols == 30 && mines == 99; }
-        bool safeOnly() const { return !intermediate() && !expert(); }
-        void swap(Decision &other);
+        Decision() : lambda(0) {}
+        bool ready() const;
+        void clear();
     };
 
     struct Result {
+        enum class Status { Empty, UseWinRate, Unique, Scored, Cancelled };
         struct Score {
             zini::Move move;
             float score;
-            bool safe; // 沿用对应候选的单招安全性。
+            bool safe;
+            bool betterThan(const Score &other) const;
         };
 
-        vector<Score> moves; // 全部存活候选，顺序与 Decision 相同。
-        int recommended;     // moves 中的下标，空结果为 -1。
-        float lambda; // 本次条件推理实际使用的斜率，0 表示未使用条件网。
+        Status status;
+        zini::Move unique;   // 仅 Unique 有效，全盘只有这一招。
+        vector<Score> moves; // 仅 Scored 有效，按输入顺序排列。只求推荐时仅保留最佳招。
+        int recommended;     // moves 中的下标，无评分时为 -1。
+        float lambda;        // 实际斜率，未推理或外部只传回分数时为 0。
 
-        Result() : recommended(-1), lambda(0) {}
+        Result() : status(Status::Empty), recommended(-1), lambda(0) {}
     };
 
-    // 自定义盘只保留必安招。先清空 decision，返回通过精确存活校验的招数。
-    // 只有一招时只写 unique，至少两招时按 decision.moves.size 推理。
-    int prepare(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
-                const Config &config, zini::Move &unique, Decision &decision);
-    // 同步推理要求 model.hasWeights()，否则触发 assert_。按候选顺序覆写 scores，条件网还原到 v5 分数尺度。
-    // 返回本次使用的斜率，非条件网返回 0。取消时不发布分数。
-    float infer(const Model &model, const Decision &decision, vector<float> &scores);
-    // 同步与外部推理共用。按候选顺序传入分值，直接返回选中的招，仅在需要时覆写完整快照。
-    zini::Move finish(const Decision &decision, span<const float> scores);
-    zini::Move finish(const Decision &decision, span<const float> scores, Result &result);
+    // 标准初级只走证优和暴力。以下入口要求盘面受支持，probability 来自同一局面和池。
+    bool supports(int rows, int cols, int mines) const;
+
+    // 同步推理。
+    enum class Detail { Best, All };
+    void solve(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
+               const Config &config, const NetworkType::Model &model, Detail detail, Result &result);
+
+    // 外部推理只处理 ready() 的决策，分数须与输入同序。其余决策可直接交给 finish，无需预测。
+    void prepare(Position::State &position, Position::Pool &positions, const Position::ProbabilityResult &probability,
+                 const Config &config, Decision &decision);
+    void finish(const Decision &decision, const NetworkType::Prediction *prediction, Detail detail, Result &result);
 
   private:
+    enum class Board;
+    Board board(int rows, int cols, int mines) const;
     struct Workspace;
     Workspace &getWorkspace();
-    void features(const Position::State &position, Decision &decision);
-    int best(const Decision &decision, span<const float> scores);
 };
 
 } // 命名空间 mss::thrp

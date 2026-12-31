@@ -2,8 +2,8 @@
 
 #include <cstdint>
 
+#include "core/algorithm/neighbors.h"
 #include "core/cancellation.h"
-#include "algo/zini_engine/base/topology.h"
 #include "core/datastructure/dynamic_bitset.h"
 #include "core/datastructure/vector_pool.h"
 
@@ -45,23 +45,23 @@ struct PlanTable {
     };
 
     // digits 按原格号排列，负值为雷。optimum 和 budget 均为根余击，负预算表示不限。
-    Result build(const zini::Topology &topology, const signed char *digits, const vector<int> &hidden,
+    Result build(const Neighbors &neighbors, const signed char *digits, const vector<int> &hidden,
                  const DynamicBitset &used, int optimum, int budget, Pool &pool);
     // 仅对完整表求子局面最少余击。若已超出根预算，结果只保证超过剩余预算。
-    int minimum(const zini::Topology &topology, const signed char *digits, const DynamicBitset &revealed,
+    int minimum(const Neighbors &neighbors, const signed char *digits, const DynamicBitset &revealed,
                 const DynamicBitset &used, const Result &result, const Pool &pool);
     // 已知当前最优余击时，对所有首招一次计价。根最优表只在尚未亏击时使用。
-    void estimate(const zini::Topology &topology, const signed char *digits, const DynamicBitset &revealed,
+    void estimate(const Neighbors &neighbors, const signed char *digits, const DynamicBitset &revealed,
                   const DynamicBitset &used, const Result &result, const Pool &pool, Cost *costs);
 
   private:
     struct Workspace;
     Workspace &getWorkspace();
     template <bool Cancellable, class Cells>
-    Result::Coverage enumerate(Cancellation *task, const zini::Topology &topology, const signed char *digits, int &least, int slack,
+    Result::Coverage enumerate(Cancellation *task, const Neighbors &neighbors, const signed char *digits, int &least, int slack,
                                span<const int> region, Cells &cells, Pool &pool, vectorPool<Pool::Plan>::vector &plans);
     template <bool Estimate, bool Cancellable>
-    int scan(Cancellation *task, const zini::Topology &topology, const signed char *digits, const DynamicBitset &revealed,
+    int scan(Cancellation *task, const Neighbors &neighbors, const signed char *digits, const DynamicBitset &revealed,
              const DynamicBitset &used, const Result &result, const Pool &pool, Cost *costs);
 };
 

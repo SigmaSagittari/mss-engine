@@ -12,9 +12,10 @@ namespace mss::zini {
 // 均匀随机发盘器（内部使用 xoshiro256++，由单盘 128 位种子经 splitmix64 展开）。
 // 每次找盘只需保存 128 位起点即可支持分批续搜与取消后精确重试，并针对不同盘面尺寸提供专用的等概率布雷重载。
 struct BoardDraw {
+    const U128 seed; // 单盘的随机起点，命中时随雷图交给调用方。
     unsigned long long a, b, c, d;
 
-    BoardDraw(U128 seed) : a(splitmix64(seed.lo)), b(splitmix64(seed.hi)),
+    BoardDraw(U128 initial) : seed(initial), a(splitmix64(seed.lo)), b(splitmix64(seed.hi)),
         c(splitmix64(seed.lo + 0x9e3779b97f4a7c15ULL)), d(splitmix64(seed.hi + 0xd1b54a32d192ed03ULL)) {}
 
     unsigned long long next() {

@@ -13,9 +13,6 @@ struct Beginner {
     // 用 draw 发一张初级雷盘并判定是否达到 target；命中时填充 result（雷图、最大零区、3BV、dom）并返回 true。
     // 只要实际触发了精确 DOM 复核，无论是否命中都会递增 domCalls。
     bool tryBoard(BoardDraw &draw, Ratio target, bool verifyDom, EffBoardResult &result, long long &domCalls);
-
-  private:
-    struct Workspace;
 };
 
 } // 命名空间 mss::zini

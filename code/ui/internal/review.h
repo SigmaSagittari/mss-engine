@@ -2,6 +2,7 @@
 
 #include "core/cancellation.h"
 
+#include "algo/thrp_engine/strategy/network/network.h"
 #include "algo/thrp_engine/thrp.h"
 #include "algo/winrate_engine/winrate.h"
 #include "game/game.h"
@@ -83,18 +84,10 @@ struct Review {
 
     // 每次仅评估当前局面的一手合法操作，保留对局和历史，仅允许分析缓存更新。
     // 结果自持，下一手可复用同一输出。效率模式使用网络后备时须传入已加载权重的模型。
-    void analyze(Game &game, const zini::Move &move, const ThrP::Config &config, EfficiencyResult &result);
-    template <class KeepRunning>
-    bool analyze(Game &game, const zini::Move &move, const ThrP::Config &config, EfficiencyResult &result, KeepRunning &&keepRunning) {
-        if (!keepRunning()) return false;
-        Cancellation task(keepRunning);
-        analyze(game, move, config, result);
-        return !task.cancelled();
-    }
-    void analyze(Game &game, const zini::Move &move, const ThrP::Config &config, const thrp::Network::Model &model,
+    void analyze(Game &game, const zini::Move &move, const ThrP::Config &config, const thrp::NetworkType::Model *model,
                  EfficiencyResult &result);
     template <class KeepRunning>
-    bool analyze(Game &game, const zini::Move &move, const ThrP::Config &config, const thrp::Network::Model &model,
+    bool analyze(Game &game, const zini::Move &move, const ThrP::Config &config, const thrp::NetworkType::Model *model,
                  EfficiencyResult &result, KeepRunning &&keepRunning) {
         if (!keepRunning()) return false;
         Cancellation task(keepRunning);
@@ -114,8 +107,6 @@ struct Review {
     struct Workspace;
     Workspace &getWorkspace();
     bool opening(const Position::State &position);
-    void efficiency(Game &game, const zini::Move &move, const ThrP::Config &config, const thrp::Network::Model *model,
-                    EfficiencyResult &result);
     template <class Board>
     void prepare(const Position::State &source, Position::State &position, Position::Pool &positions, Board &board);
     template <class Board>

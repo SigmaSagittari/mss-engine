@@ -96,6 +96,9 @@
     <ClCompile Include="..\code\algo\thrp_engine\move_proof\move_proof.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\strategy\java_safe_eff\java_safe_eff.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\strategy\network\network.cpp" />
+    <ClCompile Include="..\code\algo\thrp_engine\strategy\network\network_cpu.cpp" />
+    <ClCompile Include="..\code\algo\thrp_engine\strategy\network\network_prepare.cpp" />
+    <ClCompile Include="..\code\algo\thrp_engine\strategy\network\network_type.cpp" />
     <ClCompile Include="..\code\algo\thrp_engine\thrp.cpp" />
     <ClCompile Include="..\code\algo\winrate_engine\bruteforce\bruteforce.cpp" />
     <ClCompile Include="..\code\algo\winrate_engine\bruteforce\cache.cpp" />
@@ -115,7 +118,6 @@
     <ClCompile Include="..\code\algo\zini_engine\base\move.cpp" />
     <ClCompile Include="..\code\algo\zini_engine\base\scoring.cpp" />
     <ClCompile Include="..\code\algo\zini_engine\base\three_bv.cpp" />
-    <ClCompile Include="..\code\algo\zini_engine\base\topology.cpp" />
     <ClCompile Include="..\code\algo\zini_engine\board_gen\astras_zini.cpp" />
     <ClCompile Include="..\code\algo\zini_engine\board_gen\beginner.cpp" />
     <ClCompile Include="..\code\algo\zini_engine\board_gen\eff_board_gen.cpp" />
@@ -123,6 +125,7 @@
     <ClCompile Include="..\code\algo\zini_engine\board_gen\intermediate.cpp" />
     <ClCompile Include="..\code\algo\zini_engine\dom\dom_solver.cpp" />
     <ClCompile Include="..\code\core\algorithm\combination.cpp" />
+    <ClCompile Include="..\code\core\algorithm\neighbors.cpp" />
     <ClCompile Include="..\code\game\game.cpp" />
     <ClCompile Include="..\code\game\position.cpp" />
     <ClCompile Include="..\code\main.cpp" />
@@ -152,6 +155,9 @@
     <ClInclude Include="..\code\algo\thrp_engine\move_proof\move_proof.h" />
     <ClInclude Include="..\code\algo\thrp_engine\strategy\java_safe_eff\java_safe_eff.h" />
     <ClInclude Include="..\code\algo\thrp_engine\strategy\network\network.h" />
+    <ClInclude Include="..\code\algo\thrp_engine\strategy\network\network_cpu.h" />
+    <ClInclude Include="..\code\algo\thrp_engine\strategy\network\network_prepare.h" />
+    <ClInclude Include="..\code\algo\thrp_engine\strategy\network\network_type.h" />
     <ClInclude Include="..\code\algo\thrp_engine\thrp.h" />
     <ClInclude Include="..\code\algo\winrate_engine\bruteforce\bruteforce.h" />
     <ClInclude Include="..\code\algo\winrate_engine\bruteforce\cache.h" />
@@ -173,7 +179,6 @@
     <ClInclude Include="..\code\algo\zini_engine\base\ratio.h" />
     <ClInclude Include="..\code\algo\zini_engine\base\scoring.h" />
     <ClInclude Include="..\code\algo\zini_engine\base\three_bv.h" />
-    <ClInclude Include="..\code\algo\zini_engine\base\topology.h" />
     <ClInclude Include="..\code\algo\zini_engine\board_gen\astras_zini.h" />
     <ClInclude Include="..\code\algo\zini_engine\board_gen\beginner.h" />
     <ClInclude Include="..\code\algo\zini_engine\board_gen\board_bits.h" />
@@ -186,6 +191,7 @@
     <ClInclude Include="..\code\algo\zini_engine\dom\dom_solver.h" />
     <ClInclude Include="..\code\algo\zini_engine\dom\frontier_rule.h" />
     <ClInclude Include="..\code\core\algorithm\combination.h" />
+    <ClInclude Include="..\code\core\algorithm\count_bits.h" />
     <ClInclude Include="..\code\core\algorithm\neighbors.h" />
     <ClInclude Include="..\code\core\algorithm\poly.h" />
     <ClInclude Include="..\code\core\algorithm\rng.h" />

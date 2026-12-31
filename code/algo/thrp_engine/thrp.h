@@ -1,14 +1,12 @@
 #pragma once
 
-#include "core/cancellation.h"
-
 #include "algo/zini_engine/base/move.h"
 #include "algo/thrp_engine/bruteforce/bruteforce.h"
 #include "algo/thrp_engine/move_proof/move_proof.h"
 #include "algo/thrp_engine/strategy/java_safe_eff/java_safe_eff.h"
 #include "algo/thrp_engine/strategy/network/network.h"
+#include "core/cancellation.h"
 #include "core/datastructure/optional.h"
-#include "core/datastructure/span.h"
 #include "core/datastructure/vector.h"
 #include "game/position.h"
 
@@ -16,7 +14,7 @@ namespace mss {
 
 // 概率分析后依次尝试局部证优、孤岛证优、暴力接管和所选后备策略。
 struct ThrP {
-    // 已发布的结果自持全部数据，可独立复制和读取。engine 指定唯一有值项，None 时没有推荐。
+    // 已发布的结果自持全部数据，可独立复制和读取。只有 engine 选中的策略有结果。
     struct Result {
         enum class Engine { None = 0, MoveProof = 1, BruteForce = 2, JavaSafeEff = 3, Network = 4, WinRate = 5 };
 
@@ -38,44 +36,36 @@ struct ThrP {
         enum class Fallback { None, Network, JavaSafeEff };
 
         optional<thrp::BruteForce::Config> exact; // 为空时关闭暴力接管。
-        WinRate::Config winRate; // 自定义盘 Network 的猜测策略。
+        struct Network {
+            thrp::Network::Config policy;
+            WinRate::Config winRate; // 自定义盘没有必安招时使用。
+        };
 
-        Config() = default; // 无后备策略。
-        Config(const thrp::Network::Config &config) : network(thrp::Network::Config(config.rows, config.cols)) {}
-        Config(const thrp::JavaSafeEff::Config &config) : javaSafeEff(config) {}
+        Config(const optional<thrp::BruteForce::Config> &brute) : exact(brute) {}
+        Config(const optional<thrp::BruteForce::Config> &brute, const Network &strategy) : exact(brute), network(strategy) {}
+        Config(const optional<thrp::BruteForce::Config> &brute, const thrp::JavaSafeEff::Config &strategy)
+            : exact(brute), javaSafeEff(strategy) {}
         Fallback fallback() const;
 
       private:
         friend struct ThrP;
-        optional<thrp::Network::Config> network;
+        optional<Network> network;
         optional<thrp::JavaSafeEff::Config> javaSafeEff;
     };
 
     // recommend、prepare 和 start 在暴力证明零达标时直接结束，禁止回退。分析结果保留 BruteForce。
     // recommend 和 prepare 使用 solve。存在达标雷图但首批完成前用尽 queryLimit 时，必须走配置的后备策略。
     // 网络后备须传入已加载的模型，标准初级按 None 处理。
-    bool recommend(Position::State &position, Position::Pool &positions, const Config &config, zini::Move &move);
-    bool recommend(Position::State &position, Position::Pool &positions, const Config &config, const thrp::Network::Model &model,
-                   zini::Move &move);
+    bool recommend(Position::State &position, Position::Pool &positions, const Config &config, zini::Move &move,
+                   const thrp::NetworkType::Model *model);
 
-    // 结束旧搜索并覆写 result。暴力接管先收集雷图，后续由 advance 推进。需要网络时同步推理。
-    // requested 为空时自动分析。非空时须为互异盘内格号，跳过 MoveProof，
-    // 直接交给暴力搜索，仅评估这些格上的合法单开和双击。
-    void start(Position::State &position, Position::Pool &positions, const Config &config,
-               const vector<probability::ObservedBoard::CellId> &requested, thrp::BruteForce::Pool &search, Result &result);
+    // 结束旧搜索并覆写 result。requested 为空时自动选招，否则只评估指定格的单开和双击。
+    // 指定格须在盘内且互异，跳过前置证优。网络仍按全盘存活招数判定唯一招。
+    void start(Position::State &position, Position::Pool &positions, const Config &config, const thrp::NetworkType::Model *model,
+               const vector<int> &requested, thrp::BruteForce::Pool &search, Result &result);
     template <class KeepRunning>
-    bool start(Position::State &position, Position::Pool &positions, const Config &config,
-               const vector<probability::ObservedBoard::CellId> &requested, thrp::BruteForce::Pool &search, Result &result, KeepRunning &&keepRunning) {
-        if (!keepRunning()) return false;
-        Cancellation task(keepRunning);
-        start(position, positions, config, requested, search, result);
-        return !task.cancelled();
-    }
-    void start(Position::State &position, Position::Pool &positions, const Config &config, const thrp::Network::Model &model,
-               const vector<probability::ObservedBoard::CellId> &requested, thrp::BruteForce::Pool &search, Result &result);
-    template <class KeepRunning>
-    bool start(Position::State &position, Position::Pool &positions, const Config &config, const thrp::Network::Model &model,
-               const vector<probability::ObservedBoard::CellId> &requested, thrp::BruteForce::Pool &search, Result &result, KeepRunning &&keepRunning) {
+    bool start(Position::State &position, Position::Pool &positions, const Config &config, const thrp::NetworkType::Model *model,
+               const vector<int> &requested, thrp::BruteForce::Pool &search, Result &result, KeepRunning &&keepRunning) {
         if (!keepRunning()) return false;
         Cancellation task(keepRunning);
         start(position, positions, config, model, requested, search, result);
@@ -95,15 +85,16 @@ struct ThrP {
     // 返回 false 时 result 已定，含无招情形。唯一存活候选归 MoveProof。
     bool prepare(Position::State &position, Position::Pool &positions, const Config &config, thrp::Network::Decision &decision,
                  Result &result);
-    // scores 与 decision.moves 一一对应。覆写为 Network 结果，无需原局面。
-    void finish(const thrp::Network::Decision &decision, span<const float> scores, Result &result);
+    // 外部评分与 decision.prepared.input.moves 一一对应。无需原局面，取消时不发布推荐。
+    void finish(const thrp::Network::Decision &decision, const thrp::NetworkType::Prediction &prediction, Result &result);
 
   private:
     struct Workspace;
     Workspace &getWorkspace();
-    bool dispatch(Position::State &position, Position::Pool &positions, const Config &config, const thrp::Network::Model *model,
-                  const vector<int> &requested, thrp::BruteForce::Pool *search, thrp::Network::Decision &decision,
-                  zini::Move *move, Result *result);
+    // 只求推荐时 result 为空，直接返回选中的招。没有推荐时 cell 为 -1。
+    template <class RunNetwork>
+    zini::Move analyze(Position::State &position, Position::Pool &positions, const Config &config, const vector<int> &requested,
+                       thrp::BruteForce::Pool *search, Result *result, RunNetwork runNetwork);
 };
 
 } // 命名空间 mss

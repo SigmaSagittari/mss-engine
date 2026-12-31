@@ -19,7 +19,7 @@ struct MoveProof::Workspace {
     };
 
     struct Graph {
-        zini::Topology topology;
+        Neighbors neighbors;
         zini::ClickPlans::Frontier frontier;
         DynamicBitset safe, mines, hidden, zeros, eligible, recorded;
         vector<Payment> payments;
@@ -37,7 +37,7 @@ MSS_NOINLINE MoveProof::Workspace &MoveProof::getWorkspace() {
 template <class Graph>
 bool MoveProof::prepare(Graph &graph, const Position::State &position, const Position::ProbabilityResult &probability,
                         const probability::Probability::Pool &probabilities) {
-    zini::Topology &topology = graph.topology;
+    Neighbors &neighbors = graph.neighbors;
     zini::ClickPlans::Frontier &frontier = graph.frontier;
     DynamicBitset &safe = graph.safe;
     DynamicBitset &mines = graph.mines;
@@ -45,8 +45,8 @@ bool MoveProof::prepare(Graph &graph, const Position::State &position, const Pos
     DynamicBitset &zeros = graph.zeros;
 
     const probability::ObservedBoard::Result &board = position.board;
-    topology.reset(board.cells.rows(), board.cells.cols());
-    const int cells = topology.cellCount();
+    neighbors.reset(board.cells.rows(), board.cells.cols());
+    const int cells = neighbors.cellCount();
     safe.resize(cells);
     safe.clear();
     mines.resize(cells);
@@ -83,7 +83,7 @@ bool MoveProof::prepare(Graph &graph, const Position::State &position, const Pos
     // 双击也必须至少含一个这样的目标，只收集它们邻接的已揭中心。
     zeros = hidden;
     mines.forEachSetBit([&](int mine) {
-        for (int n : topology.adjacent(mine))
+        for (int n : neighbors.adjacent(mine))
             zeros.reset(n);
     });
     return prepareLocal(graph);
@@ -93,7 +93,7 @@ bool MoveProof::localCheck(const Position::State &position, const DynamicBitset 
                            const DynamicBitset &safe, const DynamicBitset &zeros, zini::Move &move) {
     Workspace &workspace = getWorkspace();
     Workspace::Graph &graph = workspace.graph;
-    graph.topology.reset(position.board.cells.rows(), position.board.cells.cols());
+    graph.neighbors.reset(position.board.cells.rows(), position.board.cells.cols());
     graph.mines = mines;
     graph.safe = safe;
     graph.zeros = zeros;
@@ -105,17 +105,17 @@ bool MoveProof::localCheck(const Position::State &position, const DynamicBitset 
 
 template <class Graph>
 bool MoveProof::prepareLocal(Graph &graph) {
-    zini::Topology &topology = graph.topology;
+    Neighbors &neighbors = graph.neighbors;
     zini::ClickPlans::Frontier &frontier = graph.frontier;
     DynamicBitset &eligible = graph.eligible, &safe = graph.safe, &zeros = graph.zeros;
-    int cells = topology.cellCount();
+    int cells = neighbors.cellCount();
     frontier.centers.resize(cells);
     frontier.centers.clear();
     eligible.resize(cells);
     eligible.clear();
     safe.forEachSetBit([&](int cell) {
         if (zeros.test(cell)) return;
-        const span<const int> near = topology.adjacent(cell);
+        const span<const int> near = neighbors.adjacent(cell);
         for (int n : near)
             if (zeros.test(n)) return;
         eligible.set(cell);
@@ -129,9 +129,9 @@ bool MoveProof::prepareLocal(Graph &graph) {
 // 检查双击时，hidden 临时移除了这次双击的直接目标，只剩可能在目标外揭开的格。
 template <class Graph>
 bool MoveProof::hasOutside(Graph &graph, int center) {
-    zini::Topology &topology = graph.topology;
+    Neighbors &neighbors = graph.neighbors;
     DynamicBitset &hidden = graph.hidden;
-    for (int n : topology.adjacent(center))
+    for (int n : neighbors.adjacent(center))
         if (hidden.test(n)) return true;
     return false;
 }
@@ -140,13 +140,13 @@ bool MoveProof::hasOutside(Graph &graph, int center) {
 // 除本次新增的旗外，能被目标外的操作复用的旗不能抵扣。
 template <class Graph>
 bool MoveProof::pays(Graph &graph, int center, int added, const DynamicBitset &used) {
-    zini::Topology &topology = graph.topology;
+    Neighbors &neighbors = graph.neighbors;
     DynamicBitset &mines = graph.mines;
-    for (int mine : topology.adjacent(center)) {
+    for (int mine : neighbors.adjacent(center)) {
         if (mine == added) return true;
         if (!mines.test(mine) || used.test(mine)) continue;
         bool shared = false;
-        for (int other : topology.adjacent(mine))
+        for (int other : neighbors.adjacent(mine))
             if (!mines.test(other) && hasOutside(graph, other)) {
                 shared = true;
                 break;
@@ -158,7 +158,7 @@ bool MoveProof::pays(Graph &graph, int center, int added, const DynamicBitset &u
 
 template <class Graph>
 bool MoveProof::witness(Graph &graph, int target, int added, const DynamicBitset &used, unsigned bit, unsigned &prior) {
-    zini::Topology &topology = graph.topology;
+    Neighbors &neighbors = graph.neighbors;
     zini::ClickPlans::Frontier &frontier = graph.frontier;
     DynamicBitset &mines = graph.mines;
     DynamicBitset &hidden = graph.hidden;
@@ -177,7 +177,7 @@ bool MoveProof::witness(Graph &graph, int target, int added, const DynamicBitset
         seen |= (std::uint8_t)bit;
     };
     record(target, false);
-    for (int c : topology.adjacent(target)) {
+    for (int c : neighbors.adjacent(target)) {
         if (mines.test(c)) continue;
         record(c, true);
         if (!hasOutside(graph, c)) continue;
@@ -185,10 +185,10 @@ bool MoveProof::witness(Graph &graph, int target, int added, const DynamicBitset
         // c 自身必须是目标，且其原来的揭开方式不能再承担额外的外部覆盖。
         if (!frontier.hidden.test(c) || hidden.test(c)) return false;
         record(c, false);
-        const span<const int> near = topology.adjacent(c);
+        const span<const int> near = neighbors.adjacent(c);
         for (int other : near) {
             if (mines.test(other)) continue;
-            const span<const int> covered = topology.adjacent(other);
+            const span<const int> covered = neighbors.adjacent(other);
             bool covers = true;
             for (int n : near)
                 if (hidden.test(n) && n != other && std::find(covered.begin(), covered.end(), n) == covered.end()) {
@@ -206,7 +206,7 @@ bool MoveProof::witness(Graph &graph, int target, int added, const DynamicBitset
 
 template <class Graph>
 bool MoveProof::chord(Graph &graph, int center, const Position::State &position, zini::Move &move) {
-    zini::Topology &topology = graph.topology;
+    Neighbors &neighbors = graph.neighbors;
     zini::ClickPlans::Frontier &frontier = graph.frontier;
     DynamicBitset &mines = graph.mines;
     DynamicBitset &hidden = graph.hidden;
@@ -216,7 +216,7 @@ bool MoveProof::chord(Graph &graph, int center, const Position::State &position,
     // 插拔实旗免费，只有第一次用于双击的雷位计击。
     const int digit = probability::ObservedBoard().numberValue(position.board.cells[0][center]);
     if (!digit) return false;
-    const span<const int> near = topology.adjacent(center);
+    const span<const int> near = neighbors.adjacent(center);
     int added = -1;
     unsigned flags = 0, targets = 0, witnesses = 0;
     for (int i = 0; i < near.size; ++i) {
@@ -234,8 +234,8 @@ bool MoveProof::chord(Graph &graph, int center, const Position::State &position,
     }
     if (CountBits()(flags) != digit || CountBits()(witnesses) < 1 + (added >= 0)) return false;
     if (added >= 0) {
-        payments.resize(topology.cellCount());
-        graph.recorded.resize(topology.cellCount());
+        payments.resize(neighbors.cellCount());
+        graph.recorded.resize(neighbors.cellCount());
         graph.recorded.clear();
     }
 
@@ -245,7 +245,7 @@ bool MoveProof::chord(Graph &graph, int center, const Position::State &position,
     for (unsigned bits = witnesses; bits; bits &= bits - 1) {
         const int i = std::countr_zero(bits);
         if (!witness(graph, near[i], added, position.usedFlags, 1u << i, prior)) continue;
-        move = zini::ClickPlans().chord(topology, frontier, position.flags, center, (std::uint8_t)flags).move;
+        move = zini::ClickPlans().chord(neighbors, frontier, position.flags, center, (std::uint8_t)flags).move;
         return true;
     }
     for (unsigned bits = targets; bits; bits &= bits - 1)
@@ -255,12 +255,12 @@ bool MoveProof::chord(Graph &graph, int center, const Position::State &position,
 
 template <class Graph>
 bool MoveProof::single(Graph &graph, int cell) {
-    zini::Topology &topology = graph.topology;
+    Neighbors &neighbors = graph.neighbors;
     DynamicBitset &mines = graph.mines;
     DynamicBitset &hidden = graph.hidden;
-    for (int center : topology.adjacent(cell)) {
+    for (int center : neighbors.adjacent(cell)) {
         if (mines.test(center)) continue;
-        for (int n : topology.adjacent(center))
+        for (int n : neighbors.adjacent(center))
             if (n != cell && hidden.test(n)) return false;
     }
     return true;
@@ -282,7 +282,7 @@ bool MoveProof::localCheck(Graph &graph, const Position::State &position, zini::
 template <class Graph>
 bool MoveProof::closed(Graph &graph, int start, const Position::State &position, DynamicBitset &island, DynamicBitset &visited,
                        vector<int> &queue) {
-    const zini::Topology &topology = graph.topology;
+    const Neighbors &neighbors = graph.neighbors;
     const DynamicBitset &hidden = graph.frontier.hidden, &mines = graph.mines;
     island.clear();
     queue.clear();
@@ -298,21 +298,21 @@ bool MoveProof::closed(Graph &graph, int start, const Position::State &position,
     if (!visit(start)) return false;
     for (int i = 0; i < queue.size; ++i) {
         int c = queue[i];
-        for (int n : topology.adjacent(c))
+        for (int n : neighbors.adjacent(c))
             if ((hidden.test(c) || hidden.test(n)) && !visit(n)) return false;
     }
     island &= hidden;
     // 能省击的中心至少有两个目标。新旗若也能服务岛外双击，岛内费用就不能独立结算。
     for (int i = 0; i < queue.size; ++i) {
         int center = queue[i], targets = 0;
-        for (int n : topology.adjacent(center)) targets += island.test(n) && !mines.test(n);
+        for (int n : neighbors.adjacent(center)) targets += island.test(n) && !mines.test(n);
         if (targets < 2) continue;
         if (position.board.cells[0][center] == probability::ObservedBoard::CellState::Num0) return false;
-        for (int mine : topology.adjacent(center)) {
+        for (int mine : neighbors.adjacent(center)) {
             if (!mines.test(mine) || position.usedFlags.test(mine)) continue;
-            for (int other : topology.adjacent(mine)) {
+            for (int other : neighbors.adjacent(mine)) {
                 if (mines.test(other)) continue;
-                for (int n : topology.adjacent(other))
+                for (int n : neighbors.adjacent(other))
                     if (graph.hidden.test(n) && !island.test(n)) return false;
             }
         }
@@ -326,7 +326,7 @@ bool MoveProof::isolatedIsland(Graph &graph, const Position::State &position, zi
     DynamicBitset &island = workspace.island, &visited = workspace.visited;
     vector<int> &queue = workspace.queue;
     vector<zini::Move> &moves = workspace.moves;
-    visited.resize(graph.topology.cellCount());
+    visited.resize(graph.neighbors.cellCount());
     visited.clear();
     island.resize(visited.size());
     if (!firstMatch(graph.safe, [&](int c) { return !visited.test(c) && closed(graph, c, position, island, visited, queue); }))

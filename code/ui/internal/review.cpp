@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "algo/thrp_engine/strategy/network/network.h"
 #include "algo/zini_engine/base/click_plans.h"
 #include "algo/zini_engine/dom/dom_solver.h"
 #include "core/compiler.h"
@@ -11,7 +12,7 @@ namespace mss {
 
 struct Review::Workspace {
     struct Board {
-        zini::Topology topology;
+        Neighbors neighbors;
         zini::ClickPlans::Frontier frontier;
         DynamicBitset safe, mines;
     } board;
@@ -23,8 +24,6 @@ struct Review::Workspace {
     Position::Pool positions;
     thrp::BruteForce::Pool exact;
     winrate::AnytimeSearch::Pool search;
-    ThrP::Result efficiency;
-    WinRate::Result winRate;
 };
 
 MSS_NOINLINE Review::Workspace &Review::getWorkspace() {
@@ -56,10 +55,10 @@ bool Review::next(Game &game, const vector<Action> &actions, int first, Frame &f
     }
 
     Workspace &workspace = getWorkspace();
-    zini::Topology &topology = workspace.board.topology;
+    Neighbors &neighbors = workspace.board.neighbors;
     const probability::ObservedBoard::Result &board = game.position().board;
-    topology.reset(board.cells.rows(), board.cells.cols());
-    const span<const int> near = topology.adjacent(action.cell);
+    neighbors.reset(board.cells.rows(), board.cells.cols());
+    const span<const int> near = neighbors.adjacent(action.cell);
     int start = decision;
     int changed = 0;
     while (start > first) {
@@ -104,9 +103,9 @@ void Review::prepare(const Position::State &source, Position::State &position, P
     position.usedFlags = source.usedFlags;
     position.opens = source.opens;
     Position().rebuild(position, positions);
-    board.topology.reset(position.board.cells.rows(), position.board.cells.cols());
-    zini::ClickPlans().build(board.topology, position.board, board.frontier);
-    const int count = board.topology.cellCount();
+    board.neighbors.reset(position.board.cells.rows(), position.board.cells.cols());
+    zini::ClickPlans().build(board.neighbors, position.board, board.frontier);
+    const int count = board.neighbors.cellCount();
     board.safe.resize(count);
     board.safe.clear();
     board.mines.resize(count);
@@ -124,7 +123,7 @@ void Review::prepare(const Position::State &source, Position::State &position, P
 // 双击目标必在同一分量：中心若未揭则直接相邻，若已揭则通过该中心连接。
 template <class Board>
 void Review::islands(const Board &board, DynamicBitset &island) {
-    const zini::Topology &topology = board.topology;
+    const Neighbors &neighbors = board.neighbors;
     const DynamicBitset &hidden = board.frontier.hidden;
     Workspace &workspace = getWorkspace();
     DynamicBitset &visited = workspace.visited;
@@ -145,12 +144,12 @@ void Review::islands(const Board &board, DynamicBitset &island) {
         };
         visit(seed);
         for (int i = 0; i < queue.size; ++i) {
-            for (int n : topology.adjacent(queue[i])) {
+            for (int n : neighbors.adjacent(queue[i])) {
                 if (visited.test(n)) continue;
                 if (hidden.test(n)) visit(n);
                 else {
                     visited.set(n);
-                    for (int other : topology.adjacent(n)) visit(other);
+                    for (int other : neighbors.adjacent(n)) visit(other);
                 }
             }
         }
@@ -170,7 +169,7 @@ int Review::cost(const Board &board, const Position::State &position, const Dyna
     int clicks = (int)plan.size;
     for (int i = 0; i < plan.size; ++i) {
         if (plan[i].kind != zini::Move::Kind::Chord) continue;
-        for (int cell : board.topology.adjacent(plan[i].cell))
+        for (int cell : board.neighbors.adjacent(plan[i].cell))
             if (board.mines.test(cell) && !used.test(cell)) {
                 used.set(cell);
                 ++clicks;
@@ -182,30 +181,30 @@ int Review::cost(const Board &board, const Position::State &position, const Dyna
 // MoveProof 只发布首个证明。对玩家指定的另一招，直接检查其目标能否抵消单开、双击及新旗的费用。
 template <class Board>
 bool Review::local(const Board &board, const Position::State &position, const zini::Move &move) {
-    const zini::Topology &topology = board.topology;
+    const Neighbors &neighbors = board.neighbors;
     const DynamicBitset &hidden = board.frontier.hidden, &mines = board.mines;
     auto possibleZero = [&](int cell) {
         if (!hidden.test(cell) || mines.test(cell)) return false;
-        for (int n : topology.adjacent(cell))
+        for (int n : neighbors.adjacent(cell))
             if (mines.test(n)) return false;
         return true;
     };
     auto eligible = [&](int cell) {
         if (!board.safe.test(cell) || possibleZero(cell)) return false;
-        for (int n : topology.adjacent(cell))
+        for (int n : neighbors.adjacent(cell))
             if (possibleZero(n)) return false;
         return true;
     };
     if (move.kind == zini::Move::Kind::Open) {
         if (!eligible(move.cell)) return false;
-        for (int center : topology.adjacent(move.cell))
+        for (int center : neighbors.adjacent(move.cell))
             if (!mines.test(center))
-                for (int n : topology.adjacent(center))
+                for (int n : neighbors.adjacent(center))
                     if (n != move.cell && hidden.test(n) && !mines.test(n)) return false;
         return true;
     }
 
-    const span<const int> near = topology.adjacent(move.cell);
+    const span<const int> near = neighbors.adjacent(move.cell);
     Workspace &workspace = getWorkspace();
     DynamicBitset &targets = workspace.targets;
     targets.resize(hidden.size());
@@ -228,15 +227,15 @@ bool Review::local(const Board &board, const Position::State &position, const zi
     }
     auto outside = [&](int cell) { return hidden.test(cell) && !mines.test(cell) && !targets.test(cell); };
     auto extends = [&](int center) {
-        for (int n : topology.adjacent(center))
+        for (int n : neighbors.adjacent(center))
             if (outside(n)) return true;
         return false;
     };
     auto pays = [&](int center) {
-        for (int m : topology.adjacent(center)) {
+        for (int m : neighbors.adjacent(center)) {
             if (m == added) return true;
             if (!mines.test(m) || position.usedFlags.test(m)) continue;
-            const span<const int> adjacent = topology.adjacent(m);
+            const span<const int> adjacent = neighbors.adjacent(m);
             if (std::none_of(adjacent.begin(), adjacent.end(), [&](int c) { return !mines.test(c) && extends(c); })) return true;
         }
         return false;
@@ -263,17 +262,17 @@ bool Review::local(const Board &board, const Position::State &position, const zi
         };
         auto witness = [&]() {
             charge(target, false);
-            for (int center : topology.adjacent(target)) {
+            for (int center : neighbors.adjacent(target)) {
                 if (mines.test(center)) continue;
                 charge(center, true);
                 if (!extends(center)) continue;
                 if (!targets.test(center)) return false;
                 charge(center, false);
                 // 原双击还要负责外围时，改查揭开中心本身的那一击能否省下。
-                for (int other : topology.adjacent(center)) {
+                for (int other : neighbors.adjacent(center)) {
                     if (mines.test(other)) continue;
-                    const span<const int> adjacent = topology.adjacent(other);
-                    for (int n : topology.adjacent(center)) {
+                    const span<const int> adjacent = neighbors.adjacent(other);
+                    for (int n : neighbors.adjacent(center)) {
                         if (!outside(n) || n == other || std::find(adjacent.begin(), adjacent.end(), n) != adjacent.end()) continue;
                         if (possibleZero(other) || extends(other)) return false;
                         charge(other, true);
@@ -315,17 +314,8 @@ Review::Grade Review::classify(long double loss, long double lead, double tolera
     return Grade::Good;
 }
 
-void Review::analyze(Game &game, const zini::Move &move, const ThrP::Config &config, EfficiencyResult &result) {
-    efficiency(game, move, config, nullptr, result);
-}
-
-void Review::analyze(Game &game, const zini::Move &move, const ThrP::Config &config, const thrp::Network::Model &model,
+void Review::analyze(Game &game, const zini::Move &move, const ThrP::Config &config, const thrp::NetworkType::Model *model,
                      EfficiencyResult &result) {
-    efficiency(game, move, config, &model, result);
-}
-
-void Review::efficiency(Game &game, const zini::Move &move, const ThrP::Config &config, const thrp::Network::Model *model,
-                        EfficiencyResult &result) {
     using Engine = ThrP::Result::Engine;
     using Kind = EfficiencyResult::Island::Kind;
     const Cancellation::Check check;
@@ -351,7 +341,7 @@ void Review::efficiency(Game &game, const zini::Move &move, const ThrP::Config &
         if (!check.running()) return;
         bool inside = island.test(move.cell);
         if (move.kind == zini::Move::Kind::Chord) {
-            const span<const int> near = board.topology.adjacent(move.cell);
+            const span<const int> near = board.neighbors.adjacent(move.cell);
             for (int i = 0; i < near.size; ++i)
                 if (island.test(near[i]) && (!position.flags.test(near[i]) || (move.removeFlags & (1 << i)))) inside = true;
         }
@@ -379,12 +369,11 @@ void Review::efficiency(Game &game, const zini::Move &move, const ThrP::Config &
         state.opens += info.before;
         Position().rebuild(state, positions);
     }
-    ThrP::Result &answer = workspace.efficiency;
+    ThrP::Result answer;
     thrp::BruteForce::Pool &search = workspace.exact;
     vector<int> &requested = workspace.requested;
     requested.clear();
-    if (model) ThrP().start(state, positions, config, *model, requested, search, answer);
-    else ThrP().start(state, positions, config, requested, search, answer);
+    ThrP().start(state, positions, config, model, requested, search, answer);
     if (!check.running()) return;
     result.engine = answer.engine;
     result.outOfRange = answer.outOfRange;
@@ -395,7 +384,7 @@ void Review::efficiency(Game &game, const zini::Move &move, const ThrP::Config &
         if (!result.proved && answer.moveProof->kind == thrp::MoveProof::Result::Kind::LocalCheck) {
             if (info.kind == Kind::Skipped) {
                 board.safe.andNot(island);
-                zini::ClickPlans().build(board.topology, state.board, board.frontier);
+                zini::ClickPlans().build(board.neighbors, state.board, board.frontier);
             }
             result.proved = local(board, state, move);
             if (result.proved) result.candidates.push_back({move, false, 0});
@@ -471,7 +460,7 @@ void Review::analyze(Game &game, const zini::Move &move, const WinRate::Config &
         if (move.kind == zini::Move::Kind::Open) result.playedSafe = board.safe.test(move.cell);
         else {
             result.playedSafe = true;
-            const span<const int> near = board.topology.adjacent(move.cell);
+            const span<const int> near = board.neighbors.adjacent(move.cell);
             for (int i = 0; i < near.size; ++i) {
                 const int n = near[i];
                 if (!board.frontier.hidden.test(n)) continue;
@@ -483,7 +472,7 @@ void Review::analyze(Game &game, const zini::Move &move, const WinRate::Config &
         return;
     }
 
-    WinRate::Result &answer = workspace.winRate;
+    WinRate::Result answer;
     winrate::AnytimeSearch::Pool &search = workspace.search;
     vector<int> &requested = workspace.requested;
     WinRate::Config eval = config;

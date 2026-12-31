@@ -20,7 +20,7 @@
 
 namespace mss::zini {
 
-bool EffBoardGen::tryOnce(int rows, int cols, int mines, BoardDraw &draw, const Config &config, Result &result,
+bool EffBoardGen::tryOnce(int rows, int cols, int mines, BoardDraw &draw, const Config &config, EffBoardResult &result,
                           long long &domCalls) {
     const Ratio target = config.target;
     const bool middle = rows == 16 && cols == 16 && mines == 40;
@@ -37,6 +37,7 @@ bool EffBoardGen::tryOnce(int rows, int cols, int mines, BoardDraw &draw, const 
     const Astras_zini::Result scan = Astras_zini().solve(candidate, target, extraClicks);
     if (scan.clicks - scan.budget > extraClicks && !(middle && config.verifyDom)) return false;
 
+    result.dom = -1;
     auto verify = [&] {
         ++domCalls;
         result.dom = Dom().minimum(candidate, scan.budget);
@@ -46,6 +47,7 @@ bool EffBoardGen::tryOnce(int rows, int cols, int mines, BoardDraw &draw, const 
     if (scan.clicks > scan.budget && !verify()) return false;
     ThreeBV().largestOpening(candidate, result.opening);
     if (config.verifyDom && !result.opening.size && result.dom < 0 && !verify()) return false;
+    result.seed = draw.seed;
     result.threeBV = scan.threeBV;
     return true;
 }
@@ -57,29 +59,24 @@ U128 EffBoardGen::find(int rows, int cols, int mines, U128 seed, const Config &c
     assert_(threads > 0 && attemptBudget >= 0, "线程数或找盘额度无效");
     auto workerLoop = [&](U128 next, int quota, const Callbacks &cb) {
         Cancellation task(cb.keepRunning);
-        Result local;
+        EffBoardResult local;
         Progress count{};
         long long reportedCalls = 0;
         bool running = task.running();
         while (running && (!quota || count.attempts < quota)) {
             BoardDraw draw(next);
-            local.seed = next;
-            local.dom = -1;
             const long long calls = count.domCalls;
             const bool hit = tryOnce(rows, cols, mines, draw, config, local, count.domCalls);
             // DOM 中途取消时保留本盘起点，已发起的复核仍计入调用次数。
-            if (task.cancelled()) break;
+            if (task.cancelled() || (hit && !task.running())) break;
             ++count.attempts;
             next = {draw.next(), draw.next()};
-            if (hit) {
-                if (!cb.onHit(local)) break;
-                local.opening.clear();
-            }
+            if (hit && !cb.onHit(local)) break;
             if (!(count.attempts & 1023) || count.domCalls - reportedCalls >= 32) {
                 cb.onProgress(count);
                 reportedCalls = count.domCalls;
             }
-            if (hit || !(count.attempts & 31) || calls != count.domCalls) running = task.running();
+            if (!(count.attempts & 31) || calls != count.domCalls) running = task.running();
         }
         cb.onProgress(count);
         return next;
@@ -94,7 +91,7 @@ U128 EffBoardGen::find(int rows, int cols, int mines, U128 seed, const Config &c
     std::atomic<bool> done{false}, failed{false};
     std::mutex mutex;
     Progress total{};
-    auto onHit = [&](Result &hit) {
+    auto onHit = [&](EffBoardResult &hit) {
         std::lock_guard<std::mutex> lock(mutex);
         if (done.load()) return false;
         if (callbacks.onHit(hit)) return true;

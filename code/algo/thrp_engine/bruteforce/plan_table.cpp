@@ -81,10 +81,10 @@ MSS_NOINLINE PlanTable::Workspace &PlanTable::getWorkspace() {
     return workspace;
 }
 
-PlanTable::Result PlanTable::build(const zini::Topology &topology, const signed char *digits, const vector<int> &hidden,
+PlanTable::Result PlanTable::build(const Neighbors &neighbors, const signed char *digits, const vector<int> &hidden,
                                    const DynamicBitset &used, int optimum, int budget, Pool &pool) {
     using Coverage = Result::Coverage;
-    const int count = topology.cellCount();
+    const int count = neighbors.cellCount();
     Workspace &workspace = getWorkspace();
     vector<Workspace::Cell> &cells = workspace.cells;
     cells.resize(count);
@@ -98,7 +98,7 @@ PlanTable::Result PlanTable::build(const zini::Topology &topology, const signed 
     for (int i = 0; i < hidden.size; ++i) {
         int c = hidden[i];
         if (digits[c] < 0) continue;
-        for (int n : topology.adjacent(c)) {
+        for (int n : neighbors.adjacent(c)) {
             if (!digits[c]) cells[n].single = false;
             if (digits[n] > 0 && ++cells[n].targets == 2) cells[n].center = true;
         }
@@ -121,7 +121,7 @@ PlanTable::Result PlanTable::build(const zini::Topology &topology, const signed 
         region.push_back(c);
         for (int i = first; i < region.size; ++i) {
             int x = region[i];
-            for (int n : topology.adjacent(x)) {
+            for (int n : neighbors.adjacent(x)) {
                 Workspace::Cell &y = cells[n];
                 if (y.region) continue;
                 if (!y.center && !(cells[x].center && (y.single || y.flag)) &&
@@ -153,7 +153,7 @@ PlanTable::Result PlanTable::build(const zini::Topology &topology, const signed 
                     flags = pool.masks.size;
                     pool.masks.resize(flags + width);
                     std::fill_n(pool.masks.data + flags, width, std::uint64_t{});
-                    for (int n : topology.adjacent(c))
+                    for (int n : neighbors.adjacent(c))
                         if (cells[n].flag) {
                             int bit = cells[n].local;
                             pool.masks[flags + bit / 64] |= std::uint64_t{1} << (bit % 64);
@@ -161,9 +161,9 @@ PlanTable::Result PlanTable::build(const zini::Topology &topology, const signed 
                 }
                 pool.cells.push_back(group.cells, {c, flags});
             }
-            auto &plans = group.plans;
+            vectorPool<Pool::Plan>::vector &plans = group.plans;
             int least = i + 1 == ends.size ? optimum : -1;
-            Coverage coverage = enumerate<Cancellable>(task, topology, digits, least, slack, part, cells, pool, plans);
+            Coverage coverage = enumerate<Cancellable>(task, neighbors, digits, least, slack, part, cells, pool, plans);
             if (coverage == Coverage::RootOptimum) result.coverage = coverage;
             if (coverage == Coverage::Unavailable) {
                 pool.masks.size = firstMask;
@@ -194,7 +194,7 @@ PlanTable::Result PlanTable::build(const zini::Topology &topology, const signed 
 }
 
 template <bool Cancellable, class Cells>
-PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const zini::Topology &topology, const signed char *digits,
+PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const Neighbors &neighbors, const signed char *digits,
                                                 int &least, int slack, span<const int> region, Cells &cells,
                                                 Pool &pool, vectorPool<Pool::Plan>::vector &plans) {
     using Coverage = Result::Coverage;
@@ -211,7 +211,7 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const zini:
     }
     constexpr int planLimit = 8192;
     const int count = centers.size;
-    const int cols = topology.cols();
+    const int cols = neighbors.cols();
     int minCol = cols, maxCol = 0;
     for (int i = 0; i < count; ++i) {
         minCol = std::min(minCol, centers[i] % cols);
@@ -226,7 +226,7 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const zini:
     auto factors = [&](int i, auto visit) {
         int center = centers[i];
         if (cells[center].single) visit(cells[center]);
-        for (int n : topology.adjacent(center))
+        for (int n : neighbors.adjacent(center))
             if (cells[n].single || cells[n].flag) visit(cells[n]);
     };
     for (int i = 0; i < count; ++i)
@@ -287,7 +287,7 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const zini:
                 if (!cells[centers[i]].hidden) add(i);
         } else {
             for (int i = 0; i < queue.size; ++i)
-                for (int n : topology.adjacent(queue[i])) {
+                for (int n : neighbors.adjacent(queue[i])) {
                     if (!digits[n] && cells[n].hidden && !cells[n].selected) {
                         cells[n].selected = true;
                         queue.push_back(n);
@@ -348,7 +348,7 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const zini:
             const int bit = cells[c].local;
             masks[offset + bit / 64] |= Mask{1} << (bit % 64);
         };
-        int cost = selected.size, size = selected.size;
+        int cost = selected.size, length = selected.size;
         // 每个不含已揭中心的连通块都要单开一次，块中任意中心或零格均可启动。
         for (int i = 0; i < selected.size + zeros.size; ++i) {
             int x = i < selected.size ? selected[i] : zeros[i - selected.size];
@@ -360,14 +360,14 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const zini:
             for (int j = 0; j < queue.size; ++j) {
                 int c = queue[j];
                 anchored |= !cells[c].hidden;
-                for (int n : topology.adjacent(c)) {
+                for (int n : neighbors.adjacent(c)) {
                     Workspace::Cell &cell = cells[n];
                     if (cell.mark == stamp || cell.region != cells[c].region) continue;
                     if (cell.selected) queue.push_back(n);
                     else if (cell.flag) {
                         set(plan.offset + 2 * width, n);
                         ++cost;
-                        ++size;
+                        ++length;
                     }
                     cell.mark = stamp;
                 }
@@ -375,7 +375,7 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const zini:
             if (!anchored) {
                 ++cost;
                 ++plan.seeds;
-                size += 1 + queue.size;
+                length += 1 + queue.size;
                 int offset = masks.size;
                 masks.resize(offset + width);
                 std::fill_n(masks.data + offset, width, Mask{});
@@ -386,7 +386,7 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const zini:
             if (cells[singles[i]].mark != stamp) {
                 set(plan.offset, singles[i]);
                 ++cost;
-                ++size;
+                ++length;
             }
         if (cost > limit) {
             masks.size = plan.offset;
@@ -395,7 +395,7 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const zini:
         for (int i = 0; i < selected.size; ++i) set(plan.offset + width, selected[i]);
         pool.plans.push_back(plans, plan);
         // 沿用原先按格号和启动块长度计的枚举额度，压缩存储不改变覆盖范围。
-        entries += size;
+        entries += length;
         if (plans.count > planLimit || entries > 262144) stopped = true;
     };
     // 逆序合并后缀中心。即便允许任选所有未来双击，互不连通的启动分量仍须分别付费。
@@ -411,7 +411,7 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const zini:
     for (int i = count - 1; i >= 0; --i) {
         ++components;
         labels[i] = parent[i] = i;
-        for (int n : topology.adjacent(centers[i])) {
+        for (int n : neighbors.adjacent(centers[i])) {
             int j = cells[n].order - 1;
             if (j <= i || cells[n].region != cells[centers[i]].region) continue;
             if (words == 1) layers[i].next |= Mask{1} << j;
@@ -463,7 +463,7 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const zini:
             if (take && words == 1) scratch[0] = layers[i].next;
             else if (take) {
                 std::fill_n(scratch.data, words, 0);
-                for (int n : topology.adjacent(centers[i])) {
+                for (int n : neighbors.adjacent(centers[i])) {
                     int j = cells[n].order - 1;
                     if (j > i && cells[n].region == cells[centers[i]].region)
                         scratch[j / 64] |= Mask{1} << (j % 64);
@@ -599,10 +599,10 @@ PlanTable::Result::Coverage PlanTable::enumerate(Cancellation *task, const zini:
 }
 
 template <bool Estimate, bool Cancellable>
-int PlanTable::scan(Cancellation *task, const zini::Topology &topology, const signed char *digits, const DynamicBitset &revealed,
+int PlanTable::scan(Cancellation *task, const Neighbors &neighbors, const signed char *digits, const DynamicBitset &revealed,
                     const DynamicBitset &used, const Result &result, const Pool &pool, Cost *costs) {
     using Mask = Workspace::Mask;
-    const int infinity = 3 * topology.cellCount() + 1;
+    const int infinity = 3 * neighbors.cellCount() + 1;
     Workspace &workspace = getWorkspace();
     vector<Workspace::Projection> &projections = workspace.projection;
     vector<Workspace::Bucket> &buckets = workspace.buckets;
@@ -626,7 +626,7 @@ int PlanTable::scan(Cancellation *task, const zini::Topology &topology, const si
             p.revealed |= Mask(revealed.test(c)) << (i % 64);
             p.used |= Mask(used.test(c)) << (i % 64);
             if (cells[i].flags >= 0)
-                for (int n : topology.adjacent(c))
+                for (int n : neighbors.adjacent(c))
                     if (digits[n] >= 0 && !revealed.test(n)) {
                         p.active |= bit;
                         break;
@@ -747,17 +747,17 @@ int PlanTable::scan(Cancellation *task, const zini::Topology &topology, const si
     return total;
 }
 
-int PlanTable::minimum(const zini::Topology &topology, const signed char *digits, const DynamicBitset &revealed,
+int PlanTable::minimum(const Neighbors &neighbors, const signed char *digits, const DynamicBitset &revealed,
                        const DynamicBitset &used, const Result &result, const Pool &pool) {
     return Cancellation::Check().dispatch([&]<bool Cancellable>(Cancellation *task) {
-        return scan<false, Cancellable>(task, topology, digits, revealed, used, result, pool, nullptr);
+        return scan<false, Cancellable>(task, neighbors, digits, revealed, used, result, pool, nullptr);
     });
 }
 
-void PlanTable::estimate(const zini::Topology &topology, const signed char *digits, const DynamicBitset &revealed,
+void PlanTable::estimate(const Neighbors &neighbors, const signed char *digits, const DynamicBitset &revealed,
                          const DynamicBitset &used, const Result &result, const Pool &pool, Cost *costs) {
     Cancellation::Check().dispatch([&]<bool Cancellable>(Cancellation *task) {
-        scan<true, Cancellable>(task, topology, digits, revealed, used, result, pool, costs);
+        scan<true, Cancellable>(task, neighbors, digits, revealed, used, result, pool, costs);
     });
 }
 
